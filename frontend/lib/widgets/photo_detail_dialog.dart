@@ -1,0 +1,592 @@
+import 'package:flutter/services.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../models/photo_models.dart';
+import 'video_player_view.dart';
+import 'video_rescue_dialog.dart';
+
+class PhotoDetailDialog extends StatefulWidget {
+  final List<PhotoItem> items;
+  final int initialIndex;
+  final bool isDemo;
+  final AiConfig aiConfig;
+  final String Function(String uuid) thumbnailUrlBuilder;
+  final String Function(String uuid, {bool download}) fullImageUrlBuilder;
+  final String Function(String uuid) videoUrlBuilder;
+  final String Function(String uuid) storyboardUrlBuilder;
+  final Future<void> Function(String uuid, String status) onSetTriage;
+  final Future<bool> Function(PhotoItem item) onDeleteItem;
+  final Future<void> Function(String uuid) onOpenInPhotos;
+  final Future<PhotoItem> Function(PhotoItem item) onAnalyzeItem;
+  final Future<VideoRescueOutcome> Function(PhotoItem item, String destDir, bool compress1080p)
+      onRescueVideo;
+
+  const PhotoDetailDialog({
+    required this.items,
+    required this.initialIndex,
+    required this.isDemo,
+    required this.aiConfig,
+    required this.thumbnailUrlBuilder,
+    required this.fullImageUrlBuilder,
+    required this.videoUrlBuilder,
+    required this.storyboardUrlBuilder,
+    required this.onSetTriage,
+    required this.onDeleteItem,
+    required this.onOpenInPhotos,
+    required this.onAnalyzeItem,
+    required this.onRescueVideo,
+    super.key,
+  });
+
+  @override
+  State<PhotoDetailDialog> createState() => _PhotoDetailDialogState();
+}
+
+class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
+  late int _index;
+  final FocusNode _focusNode = FocusNode();
+  final TransformationController _transformController = TransformationController();
+  double _zoomScale = 1.0;
+  bool _playingVideo = false;
+  bool _fetchOriginal = false;
+  bool _analyzing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _index = widget.initialIndex.clamp(0, widget.items.length - 1);
+    _transformController.addListener(_syncZoomScale);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _preloadNext();
+  }
+
+  @override
+  void dispose() {
+    _transformController.removeListener(_syncZoomScale);
+    _transformController.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _preloadNext() {
+    if (_index + 1 >= widget.items.length) return;
+    final nextItem = widget.items[_index + 1];
+    final nextUrl = nextItem.mediaType == 'video'
+        ? widget.storyboardUrlBuilder(nextItem.uuid)
+        : widget.fullImageUrlBuilder(nextItem.uuid, download: false);
+    if (nextUrl.isNotEmpty) {
+      precacheImage(NetworkImage(nextUrl), context);
+    }
+  }
+
+  void _syncZoomScale() {
+    final scale = _transformController.value.getMaxScaleOnAxis();
+    if ((scale - _zoomScale).abs() > 0.02 && mounted) {
+      setState(() => _zoomScale = scale);
+    }
+  }
+
+  void _setZoom(double targetScale) {
+    final clamped = targetScale.clamp(1.0, 8.0);
+    _transformController.value = Matrix4.diagonal3Values(clamped, clamped, 1.0);
+    setState(() => _zoomScale = clamped);
+  }
+
+  void _resetZoom() {
+    _transformController.value = Matrix4.identity();
+    setState(() => _zoomScale = 1.0);
+  }
+
+  PhotoItem get _current => widget.items[_index];
+
+  void _step(int delta) {
+    final next = _index + delta;
+    if (next >= 0 && next < widget.items.length) {
+      _resetZoom();
+      setState(() {
+        _index = next;
+        _playingVideo = false;
+        _fetchOriginal = false;
+      });
+      _preloadNext();
+    }
+  }
+
+  Future<void> _mark(String status) async {
+    final target = _current;
+    await widget.onSetTriage(target.uuid, status);
+    if (!mounted) return;
+    setState(() {
+      widget.items[_index] = target.copyWith(triageStatus: status);
+    });
+    if (_index < widget.items.length - 1) {
+      _step(1);
+    }
+  }
+
+  Future<void> _analyzeCurrent() async {
+    if (_analyzing) return;
+    setState(() => _analyzing = true);
+    try {
+      final updated = await widget.onAnalyzeItem(_current);
+      if (!mounted) return;
+      setState(() {
+        widget.items[_index] = updated;
+      });
+    } finally {
+      if (mounted) setState(() => _analyzing = false);
+    }
+  }
+
+  void _openVideoRescue() {
+    final item = _current;
+    showFDialog<void>(
+      context: context,
+      builder: (context, _, _) => VideoRescueDialog(
+        item: item,
+        isDemo: widget.isDemo,
+        onRescue: (destDir, compress) => widget.onRescueVideo(item, destDir, compress),
+      ),
+    );
+  }
+
+  Future<void> _deleteCurrent() async {
+    final target = _current;
+    final deleted = await widget.onDeleteItem(target);
+    if (!deleted || !mounted) return;
+
+    setState(() {
+      widget.items.removeAt(_index);
+      _playingVideo = false;
+      _fetchOriginal = false;
+      _resetZoom();
+      if (widget.items.isNotEmpty && _index >= widget.items.length) {
+        _index = widget.items.length - 1;
+      }
+    });
+
+    if (widget.items.isEmpty && mounted) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  KeyEventResult _handleKey(FocusNode _, KeyEvent event) {
+    if (event is! KeyDownEvent) return .ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowRight) {
+      _step(1);
+      return .handled;
+    }
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      _step(-1);
+      return .handled;
+    }
+    if (key == LogicalKeyboardKey.keyK) {
+      _mark('keep');
+      return .handled;
+    }
+    if (key == LogicalKeyboardKey.keyD) {
+      _mark('trash');
+      return .handled;
+    }
+    if (key == LogicalKeyboardKey.keyP) {
+      _mark('protect');
+      return .handled;
+    }
+    if (key == LogicalKeyboardKey.keyO) {
+      widget.onOpenInPhotos(_current.uuid);
+      return .handled;
+    }
+    if (key == LogicalKeyboardKey.equal || key == LogicalKeyboardKey.add) {
+      _setZoom(_zoomScale + 0.5);
+      return .handled;
+    }
+    if (key == LogicalKeyboardKey.minus) {
+      _setZoom(_zoomScale - 0.5);
+      return .handled;
+    }
+    if (key == LogicalKeyboardKey.digit0) {
+      _resetZoom();
+      return .handled;
+    }
+    if (key == LogicalKeyboardKey.escape) {
+      Navigator.of(context).pop();
+      return .handled;
+    }
+    return .ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = _current;
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+    final viewportHeight = MediaQuery.sizeOf(context).height;
+    final mediaHeight = (viewportHeight * 0.58).clamp(320.0, 620.0);
+
+    return Focus(
+      focusNode: _focusNode,
+      autofocus: true,
+      onKeyEvent: _handleKey,
+      child: FDialog(
+        constraints: const BoxConstraints(minWidth: 680, maxWidth: 1160),
+        builder: (context, _) => Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: .min,
+            crossAxisAlignment: .stretch,
+            spacing: 14,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: .start,
+                      spacing: 2,
+                      children: [
+                        Text(item.filename, style: typography.display.sm.copyWith(fontWeight: .w600)),
+                        Text(
+                          '${item.mediaType.toUpperCase()}  •  ${qualityTierLabel(item.qualityTier)}  •  '
+                          '${formatShortDate(item.dateIso)}  •  ${formatBytes(item.sizeBytes)}  •  '
+                          '${_index + 1} of ${widget.items.length}',
+                          style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                        ),
+                      ],
+                    ),
+                  ),
+                  FButton(
+                    variant: .primary,
+                    size: .sm,
+                    mainAxisSize: .min,
+                    prefix: const Icon(Icons.open_in_new, size: 15),
+                    onPress: () => widget.onOpenInPhotos(item.uuid),
+                    child: const Text('Open in Photos (O)'),
+                  ),
+                  const SizedBox(width: 8),
+                  if (item.mediaType == 'photo') ...[
+                    FButton(
+                      variant: .outline,
+                      size: .xs,
+                      mainAxisSize: .min,
+                      prefix: const Icon(FLucideIcons.sparkles, size: 13),
+                      onPress: _analyzing ? null : _analyzeCurrent,
+                      child: Text(_analyzing ? 'Analyzing...' : 'AI / OCR'),
+                    ),
+                    const SizedBox(width: 6),
+                    if (!_fetchOriginal) ...[
+                      FButton(
+                        variant: .outline,
+                        size: .xs,
+                        mainAxisSize: .min,
+                        onPress: () => setState(() => _fetchOriginal = true),
+                        child: const Text('HD Original'),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    FButton.icon(
+                      variant: .outline,
+                      size: .sm,
+                      semanticsLabel: 'Zoom out',
+                      onPress: _zoomScale > 1.05 ? () => _setZoom(_zoomScale - 0.5) : null,
+                      child: const Icon(Icons.zoom_out, size: 16),
+                    ),
+                    const SizedBox(width: 6),
+                    FButton(
+                      variant: .outline,
+                      size: .xs,
+                      mainAxisSize: .min,
+                      onPress: _resetZoom,
+                      child: Text('${(_zoomScale * 100).round()}%'),
+                    ),
+                    const SizedBox(width: 6),
+                    FButton.icon(
+                      variant: .outline,
+                      size: .sm,
+                      semanticsLabel: 'Zoom in',
+                      onPress: _zoomScale < 7.5 ? () => _setZoom(_zoomScale + 0.5) : null,
+                      child: const Icon(Icons.zoom_in, size: 16),
+                    ),
+                    const SizedBox(width: 10),
+                  ] else ...[
+                    FButton(
+                      variant: .outline,
+                      size: .sm,
+                      mainAxisSize: .min,
+                      prefix: const Icon(FLucideIcons.hardDrive, size: 14),
+                      onPress: _openVideoRescue,
+                      child: const Text('Archive / Shrink'),
+                    ),
+                    const SizedBox(width: 6),
+                    FButton(
+                      variant: _playingVideo ? .secondary : .outline,
+                      size: .sm,
+                      mainAxisSize: .min,
+                      prefix: Icon(_playingVideo ? FLucideIcons.image : Icons.play_arrow, size: 15),
+                      onPress: () => setState(() => _playingVideo = !_playingVideo),
+                      child: Text(_playingVideo ? 'Show Storyboard' : 'Play in Browser'),
+                    ),
+                    const SizedBox(width: 10),
+                  ],
+                  FButton.icon(
+                    variant: .outline,
+                    size: .sm,
+                    onPress: _index > 0 ? () => _step(-1) : null,
+                    child: const Icon(FLucideIcons.chevronLeft, size: 16),
+                  ),
+                  const SizedBox(width: 6),
+                  FButton.icon(
+                    variant: .outline,
+                    size: .sm,
+                    onPress: _index < widget.items.length - 1 ? () => _step(1) : null,
+                    child: const Icon(FLucideIcons.chevronRight, size: 16),
+                  ),
+                  const SizedBox(width: 8),
+                  FButton.icon(
+                    variant: .ghost,
+                    size: .sm,
+                    onPress: () => Navigator.of(context).pop(),
+                    child: const Icon(FLucideIcons.x, size: 16),
+                  ),
+                ],
+              ),
+              SizedBox(
+                height: mediaHeight,
+                child: Row(
+                  spacing: 16,
+                  crossAxisAlignment: .stretch,
+                  children: [
+                    Expanded(
+                      flex: 3,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: colors.muted,
+                            border: Border.all(color: colors.border),
+                          ),
+                          child: _buildMediaStage(context, item),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      flex: 1,
+                      child: SingleChildScrollView(
+                        child: Column(
+                          crossAxisAlignment: .start,
+                          spacing: 10,
+                          children: [
+                            Text('Apple ML Scores', style: typography.body.sm.copyWith(fontWeight: .w600)),
+                            _scoreRow(context, 'Overall', item.scores.overall),
+                            _scoreRow(context, 'Failure', item.scores.failure),
+                            _scoreRow(context, 'Noise', item.scores.noise),
+                            _scoreRow(context, 'Low Light', item.scores.lowLight),
+                            _scoreRow(context, 'Curation', item.scores.curation),
+                            _scoreRow(context, 'Behavioral', item.scores.behavioral),
+                            if (item.placeName != null ||
+                                item.cameraModel != null ||
+                                item.isLivePhoto ||
+                                item.isNonCamera) ...[
+                              const FDivider(),
+                              Text('Capture & Location', style: typography.body.sm.copyWith(fontWeight: .w600)),
+                              if (item.placeName != null)
+                                Text('Place: ${item.placeName}', style: typography.body.xs),
+                              if (item.cameraModel != null || item.cameraMake != null)
+                                Text(
+                                  'Camera: ${[item.cameraMake, item.cameraModel].whereType<String>().join(' ')}',
+                                  style: typography.body.xs,
+                                ),
+                              if (item.isNonCamera)
+                                Text(
+                                  'No camera EXIF (downloaded/forwarded image)',
+                                  style: typography.body.xs.copyWith(color: colors.destructive),
+                                ),
+                              if (item.isLivePhoto)
+                                Text(
+                                  'Live Photo (${formatBytes(item.liveVideoBytes)} paired MOV clip)',
+                                  style: typography.body.xs,
+                                ),
+                            ],
+                            if (item.aiReason != null || (item.ocrText != null && item.ocrText!.isNotEmpty)) ...[
+                              const FDivider(),
+                              Text('AI & OCR Analysis', style: typography.body.sm.copyWith(fontWeight: .w600)),
+                              if (item.aiVerdict != null)
+                                FBadge(variant: .secondary, child: Text('${item.aiVerdict} (${item.aiModel ?? ''})')),
+                              if (item.aiReason != null)
+                                Text(item.aiReason!, style: typography.body.xs),
+                              if (item.ocrText != null && item.ocrText!.isNotEmpty)
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: colors.muted,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    item.ocrText!,
+                                    maxLines: 6,
+                                    overflow: .ellipsis,
+                                    style: typography.body.xs,
+                                  ),
+                                ),
+                            ],
+                            const FDivider(),
+                            if (item.protectedReasons.isNotEmpty) ...[
+                              Text('Guardrails', style: typography.body.sm.copyWith(fontWeight: .w600)),
+                              for (final reason in item.protectedReasons)
+                                Text('• $reason', style: typography.body.xs.copyWith(color: colors.primary)),
+                            ],
+                            if (item.cleanupReasons.isNotEmpty) ...[
+                              Text('Cleanup Signals', style: typography.body.sm.copyWith(fontWeight: .w600)),
+                              for (final reason in item.cleanupReasons)
+                                Text('• $reason', style: typography.body.xs.copyWith(color: colors.destructive)),
+                            ],
+                            if (item.albums.isNotEmpty) ...[
+                              Text('Albums', style: typography.body.sm.copyWith(fontWeight: .w600)),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  for (final alb in item.albums) FBadge(variant: .outline, child: Text(alb)),
+                                ],
+                              ),
+                            ],
+                            if (item.labels.isNotEmpty) ...[
+                              Text('Labels', style: typography.body.sm.copyWith(fontWeight: .w600)),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  for (final lbl in item.labels.take(8))
+                                    FBadge(variant: .outline, child: Text(lbl)),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Row(
+                mainAxisAlignment: .spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      item.mediaType == 'photo'
+                          ? 'Double-click to zoom • O=Open in Photos • K=Keep • D=Trash • P=Protect • ←/→=Next'
+                          : '6-frame storyboard preview • O=Play in Photos.app • K=Keep • D=Trash • ←/→=Next',
+                      style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Row(
+                    mainAxisSize: .min,
+                    spacing: 8,
+                    children: [
+                      FButton(
+                        variant: item.triageStatus == 'protect' ? .secondary : .outline,
+                        size: .sm,
+                        mainAxisSize: .min,
+                        prefix: const Icon(FLucideIcons.shieldCheck, size: 15),
+                        onPress: () => _mark('protect'),
+                        child: const Text('Protect (P)'),
+                      ),
+                      FButton(
+                        variant: item.triageStatus == 'keep' ? .primary : .outline,
+                        size: .sm,
+                        mainAxisSize: .min,
+                        prefix: const Icon(FLucideIcons.check, size: 15),
+                        onPress: () => _mark('keep'),
+                        child: const Text('Keep (K)'),
+                      ),
+                      FButton(
+                        variant: item.triageStatus == 'trash' ? .secondary : .outline,
+                        size: .sm,
+                        mainAxisSize: .min,
+                        prefix: const Icon(FLucideIcons.folderPlus, size: 15),
+                        onPress: () => _mark('trash'),
+                        child: const Text('Mark Trash (D)'),
+                      ),
+                      FButton(
+                        variant: .destructive,
+                        size: .sm,
+                        mainAxisSize: .min,
+                        prefix: const Icon(FLucideIcons.trash2, size: 15),
+                        onPress: _deleteCurrent,
+                        child: const Text('Delete Now'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMediaStage(BuildContext context, PhotoItem item) {
+    final posterUrl = item.mediaType == 'video'
+        ? widget.storyboardUrlBuilder(item.uuid)
+        : widget.fullImageUrlBuilder(item.uuid, download: _fetchOriginal);
+
+    if (item.mediaType == 'video' && _playingVideo) {
+      return VideoPlayerView(
+        videoUrl: widget.videoUrlBuilder(item.uuid),
+        posterUrl: posterUrl,
+      );
+    }
+
+    return GestureDetector(
+      onDoubleTap: () => _zoomScale > 1.2 ? _resetZoom() : _setZoom(2.5),
+      child: InteractiveViewer(
+        transformationController: _transformController,
+        minScale: 1.0,
+        maxScale: 8.0,
+        panEnabled: true,
+        scaleEnabled: true,
+        child: Image.network(
+          posterUrl,
+          key: ValueKey(posterUrl),
+          fit: .contain,
+          loadingBuilder: (context, child, progress) {
+            if (progress == null) return child;
+            return Stack(
+              fit: .expand,
+              children: [
+                Image.network(widget.thumbnailUrlBuilder(item.uuid), fit: .contain),
+                const Center(child: FCircularProgress()),
+              ],
+            );
+          },
+          errorBuilder: (_, _, _) => Image.network(
+            widget.thumbnailUrlBuilder(item.uuid),
+            fit: .contain,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _scoreRow(BuildContext context, String label, double? value) {
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+    return Row(
+      mainAxisAlignment: .spaceBetween,
+      children: [
+        Text(label, style: typography.body.xs.copyWith(color: colors.mutedForeground)),
+        Text(
+          value != null ? value.toStringAsFixed(3) : 'n/a',
+          style: typography.body.xs.copyWith(fontWeight: .w600),
+        ),
+      ],
+    );
+  }
+}

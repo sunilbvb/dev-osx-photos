@@ -1,0 +1,545 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from backend.ai_analyzer import (
+    analyze_item_with_ai,
+    is_apple_vision_available,
+    is_mlx_vlm_available,
+    pick_best_cluster_with_ai,
+    probe_ollama,
+)
+from backend.cache import LibraryCache
+from backend.clustering import build_similarity_clusters
+from backend.models import (
+    AiAnalyzeRequest,
+    AiAnalyzeResponse,
+    AiClusterPickRequest,
+    AiStatusResponse,
+    AlbumListResponse,
+    AnalyticsResponse,
+    AuditLogResponse,
+    ClusterBuildRequest,
+    ClusterListResponse,
+    DeletePhotosRequest,
+    DeletePhotosResponse,
+    GoalPlanRequest,
+    GoalPlanResponse,
+    LibrarySummary,
+    NaturalSearchRequest,
+    NaturalSearchResponse,
+    PhotoCluster,
+    PhotoListResponse,
+    ScanRequest,
+    ScanResponse,
+    SortOption,
+    StageAlbumRequest,
+    StageAlbumResponse,
+    TriageUpdateRequest,
+    TriageUpdateResponse,
+    TripListResponse,
+    VideoRescueRequest,
+    VideoRescueResponse,
+)
+from backend.nl_search import natural_language_search
+from backend.trips import build_trips
+from backend.video_rescue import (
+    get_video_storyboard_jpeg,
+    is_avconvert_available,
+    rescue_video_to_folder,
+)
+from backend.photos_adapter import (
+    delete_uuids_from_photos,
+    get_full_image_jpeg,
+    get_thumbnail_jpeg,
+    get_video_file_path,
+    open_in_photos_app,
+    scan_photos_library,
+    stage_uuids_to_album,
+)
+
+DEFAULT_CACHE_PATH = Path(__file__).resolve().parents[2] / ".cache" / "dev_osx_photos.db"
+DEFAULT_WEB_DIR = Path(__file__).resolve().parents[3] / "frontend" / "build" / "web"
+
+
+def create_app(
+    cache_path: Path | None = None,
+    web_dir: Path | None = None,
+) -> FastAPI:
+    """Create and configure the FastAPI application."""
+    db_path = cache_path or Path(os.environ.get("DEV_OSX_PHOTOS_DB", DEFAULT_CACHE_PATH))
+    resolved_web_dir = web_dir or Path(os.environ.get("DEV_OSX_PHOTOS_WEB_DIR", DEFAULT_WEB_DIR))
+    has_web_ui = (resolved_web_dir / "index.html").is_file()
+    cache = LibraryCache(db_path)
+
+    app = FastAPI(
+        title="dev-osx-photos API",
+        version="0.1.0",
+        description="Read-only Apple Photos quality & storage-ROI analyzer with safe album staging.",
+    )
+
+    extra_origins = [
+        origin.strip()
+        for origin in os.environ.get("DEV_OSX_PHOTOS_CORS_ORIGINS", "").split(",")
+        if origin.strip()
+    ]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=extra_origins,
+        allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.get("/api/health")
+    def health() -> dict[str, object]:
+        return {
+            "status": "ok",
+            "source_mode": cache.get_source_mode(),
+            "web_ui": has_web_ui,
+        }
+
+    @app.get("/api/summary", response_model=LibrarySummary)
+    def summary() -> LibrarySummary:
+        return cache.get_summary()
+
+    @app.get("/api/albums", response_model=AlbumListResponse)
+    def list_albums() -> AlbumListResponse:
+        return AlbumListResponse(albums=cache.list_albums())
+
+    @app.post("/api/scan", response_model=ScanResponse)
+    def scan(request: ScanRequest) -> ScanResponse:
+        try:
+            items, resolved_mode, resolved_path, warning = scan_photos_library(
+                mode=request.mode,
+                library_path=request.library_path,
+                thresholds=request.thresholds,
+            )
+        except RuntimeError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        cache.replace_scan(items, source_mode=resolved_mode, library_path=resolved_path)
+        return ScanResponse(summary=cache.get_summary(), warning=warning)
+
+    @app.get("/api/photos", response_model=PhotoListResponse)
+    def list_photos(
+        bucket: str = Query(default="all"),
+        quality_tier: str = Query(default="all"),
+        media_type: str = Query(default="all"),
+        album: str = Query(default="all"),
+        year: str = Query(default="all"),
+        live_only: bool = Query(default=False),
+        non_camera_only: bool = Query(default=False),
+        start_date: str | None = Query(default=None),
+        end_date: str | None = Query(default=None),
+        place: str | None = Query(default=None),
+        triage_status: str = Query(default="all"),
+        search: str | None = Query(default=None),
+        sort: SortOption = Query(default="roi"),
+        offset: int = Query(default=0, ge=0),
+        limit: int = Query(default=60, ge=1, le=200),
+    ) -> PhotoListResponse:
+        items, total = cache.list_photos(
+            bucket=bucket,
+            quality_tier=quality_tier,
+            media_type=media_type,
+            album=album,
+            year=year,
+            live_only=live_only,
+            non_camera_only=non_camera_only,
+            start_date=start_date,
+            end_date=end_date,
+            place=place,
+            triage_status=triage_status,
+            search=search,
+            sort=sort,
+            offset=offset,
+            limit=limit,
+        )
+        return PhotoListResponse(items=items, total=total, offset=offset, limit=limit)
+
+    @app.get("/api/photos/{uuid}/thumbnail")
+    def thumbnail(uuid: str) -> Response:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        jpeg_bytes = get_thumbnail_jpeg(item, cache.get_source_mode())
+        return Response(
+            content=jpeg_bytes,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+
+    @app.get("/api/photos/{uuid}/full")
+    def full_image(uuid: str, download: bool = Query(default=False)) -> Response:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        jpeg_bytes = get_full_image_jpeg(item, cache.get_source_mode(), download=download)
+        return Response(
+            content=jpeg_bytes,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+
+    @app.post("/api/photos/{uuid}/open")
+    def open_photo(uuid: str) -> dict[str, object]:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        try:
+            simulated, message = open_in_photos_app(
+                uuid=item.uuid,
+                source_mode=cache.get_source_mode(),
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        return {"uuid": item.uuid, "simulated": simulated, "message": message}
+
+    @app.get("/api/photos/{uuid}/video")
+    def stream_video(uuid: str, download: bool = Query(default=True)) -> FileResponse:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        try:
+            video_path, media_type = get_video_file_path(
+                item,
+                cache.get_source_mode(),
+                download=download,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        return FileResponse(path=video_path, media_type=media_type, filename=item.filename)
+
+    @app.get("/api/photos/{uuid}/storyboard")
+    def video_storyboard(uuid: str) -> Response:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        jpeg_bytes = get_video_storyboard_jpeg(item, cache.get_source_mode())
+        return Response(
+            content=jpeg_bytes,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+
+    @app.post("/api/photos/{uuid}/rescue", response_model=VideoRescueResponse)
+    def rescue_video(uuid: str, request: VideoRescueRequest) -> VideoRescueResponse:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        try:
+            out_path, orig_bytes, out_bytes, simulated, message = rescue_video_to_folder(
+                item,
+                source_mode=cache.get_source_mode(),
+                dest_dir=Path(request.dest_dir),
+                compress_1080p=request.compress_1080p,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+        return VideoRescueResponse(
+            output_path=str(out_path),
+            original_bytes=orig_bytes,
+            output_bytes=out_bytes,
+            saved_bytes=max(0, orig_bytes - out_bytes),
+            compressed=request.compress_1080p,
+            simulated=simulated,
+            message=message,
+        )
+
+    @app.post("/api/triage", response_model=TriageUpdateResponse)
+    def triage(request: TriageUpdateRequest) -> TriageUpdateResponse:
+        updated = cache.update_triage(request.uuids, request.status)
+        return TriageUpdateResponse(updated_count=updated, summary=cache.get_summary())
+
+    @app.post("/api/stage", response_model=StageAlbumResponse)
+    def stage(request: StageAlbumRequest) -> StageAlbumResponse:
+        if request.uuids is not None:
+            items = cache.get_items_by_uuids(request.uuids)
+            target_uuids = [item.uuid for item in items]
+            estimated_bytes = sum(item.size_bytes for item in items)
+        else:
+            trash_pairs = cache.get_trash_uuids()
+            target_uuids = [u for u, _ in trash_pairs]
+            estimated_bytes = sum(sz for _, sz in trash_pairs)
+
+        if not target_uuids:
+            raise HTTPException(
+                status_code=400,
+                detail="No items marked as trash to stage.",
+            )
+
+        try:
+            staged_count, simulated, message = stage_uuids_to_album(
+                uuids=target_uuids,
+                album_name=request.album_name,
+                source_mode=cache.get_source_mode(),
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to stage album in Photos.app: {exc}",
+            ) from exc
+
+        return StageAlbumResponse(
+            album_name=request.album_name,
+            staged_count=staged_count,
+            estimated_bytes=estimated_bytes,
+            simulated=simulated,
+            message=message,
+        )
+
+    @app.post("/api/delete", response_model=DeletePhotosResponse)
+    def delete_photos(request: DeletePhotosRequest) -> DeletePhotosResponse:
+        if request.uuids is not None:
+            items = cache.get_items_by_uuids(request.uuids)
+            target_uuids = [item.uuid for item in items]
+            estimated_bytes = sum(item.size_bytes for item in items)
+        else:
+            trash_pairs = cache.get_trash_uuids()
+            target_uuids = [u for u, _ in trash_pairs]
+            items = cache.get_items_by_uuids(target_uuids)
+            estimated_bytes = sum(sz for _, sz in trash_pairs)
+
+        if not target_uuids:
+            raise HTTPException(
+                status_code=400,
+                detail="No items selected or marked as trash to delete.",
+            )
+
+        try:
+            deleted_count, simulated, message = delete_uuids_from_photos(
+                uuids=target_uuids,
+                source_mode=cache.get_source_mode(),
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to delete items in Apple Photos: {exc}",
+            ) from exc
+
+        if deleted_count > 0:
+            reason_summary = sorted({r for item in items for r in item.cleanup_reasons})
+            cache.record_deletion_audit(
+                deleted_count=deleted_count,
+                total_bytes=estimated_bytes,
+                simulated=simulated,
+                filenames=[item.filename for item in items],
+                reasons=reason_summary,
+            )
+            cache.delete_photos(target_uuids)
+
+        return DeletePhotosResponse(
+            deleted_count=deleted_count,
+            estimated_bytes=estimated_bytes,
+            simulated=simulated,
+            message=message,
+            summary=cache.get_summary(),
+        )
+
+    @app.get("/api/clusters", response_model=ClusterListResponse)
+    def get_clusters() -> ClusterListResponse:
+        clusters = cache.list_clusters()
+        return ClusterListResponse(
+            clusters=clusters,
+            total_recoverable_bytes=sum(c.recoverable_bytes for c in clusters),
+        )
+
+    @app.post("/api/clusters/build", response_model=ClusterListResponse)
+    def build_clusters(request: ClusterBuildRequest) -> ClusterListResponse:
+        items, _ = cache.list_photos(
+            bucket="all",
+            media_type="photo",
+            album=request.album,
+            sort="newest",
+            offset=0,
+            limit=request.limit,
+        )
+        clusters = build_similarity_clusters(
+            items,
+            source_mode=cache.get_source_mode(),
+            time_window_sec=request.time_window_sec,
+            distance_threshold=request.distance_threshold,
+        )
+        cache.replace_clusters(clusters)
+        return ClusterListResponse(
+            clusters=clusters,
+            total_recoverable_bytes=sum(c.recoverable_bytes for c in clusters),
+        )
+
+    @app.post("/api/clusters/{cluster_id}/trash-extras", response_model=TriageUpdateResponse)
+    def trash_cluster_extras(cluster_id: str) -> TriageUpdateResponse:
+        cluster = cache.get_cluster(cluster_id)
+        if cluster is None:
+            raise HTTPException(status_code=404, detail=f"Unknown cluster: {cluster_id}")
+        keep_uuid = cluster.ai_pick_uuid or cluster.winner_uuid
+        to_trash = [
+            item.uuid
+            for item in cluster.items
+            if item.uuid != keep_uuid and item.triage_status != "protect"
+        ]
+        updated = cache.update_triage(to_trash, "trash")
+        return TriageUpdateResponse(updated_count=updated, summary=cache.get_summary())
+
+    @app.post("/api/clusters/{cluster_id}/ai-pick", response_model=PhotoCluster)
+    def ai_pick_cluster(cluster_id: str, request: AiClusterPickRequest) -> PhotoCluster:
+        cluster = cache.get_cluster(cluster_id)
+        if cluster is None:
+            raise HTTPException(status_code=404, detail=f"Unknown cluster: {cluster_id}")
+        try:
+            pick_uuid, reason = pick_best_cluster_with_ai(
+                cluster,
+                source_mode=cache.get_source_mode(),
+                provider=request.provider,
+                model=request.model,
+                api_key=request.api_key,
+                ollama_url=request.ollama_url,
+                respect_pii_gate=request.respect_pii_gate,
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"AI provider error: {exc}") from exc
+
+        cache.update_cluster_ai_pick(cluster_id, pick_uuid, reason)
+        updated_cluster = cache.get_cluster(cluster_id)
+        if updated_cluster is None:
+            raise HTTPException(status_code=404, detail=f"Cluster missing after update: {cluster_id}")
+        return updated_cluster
+
+    @app.get("/api/ai/status", response_model=AiStatusResponse)
+    def ai_status(ollama_url: str = Query(default="http://127.0.0.1:11434")) -> AiStatusResponse:
+        ollama_ok, ollama_models = probe_ollama(ollama_url)
+        return AiStatusResponse(
+            apple_vision_available=is_apple_vision_available(),
+            ollama_running=ollama_ok,
+            ollama_models=ollama_models,
+            mlx_vlm_available=is_mlx_vlm_available(),
+            avconvert_available=is_avconvert_available(),
+        )
+
+    @app.post("/api/ai/analyze", response_model=AiAnalyzeResponse)
+    def ai_analyze(request: AiAnalyzeRequest) -> AiAnalyzeResponse:
+        if request.uuids:
+            targets = cache.get_items_by_uuids(request.uuids)
+        else:
+            targets, _ = cache.list_photos(
+                bucket="candidates",
+                media_type="photo",
+                triage_status="pending",
+                sort="roi",
+                offset=0,
+                limit=request.limit,
+            )
+
+        updated_items = []
+        skipped_pii = 0
+        source_mode = cache.get_source_mode()
+        for item in targets[: request.limit]:
+            try:
+                updated, pii_blocked = analyze_item_with_ai(
+                    item,
+                    source_mode=source_mode,
+                    provider=request.provider,
+                    model=request.model,
+                    api_key=request.api_key,
+                    ollama_url=request.ollama_url,
+                    respect_pii_gate=request.respect_pii_gate,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=f"AI analysis error: {exc}") from exc
+
+            if pii_blocked:
+                skipped_pii += 1
+            cache.update_ai_metadata(
+                updated.uuid,
+                ocr_text=updated.ocr_text,
+                doc_category=updated.doc_category,
+                ai_verdict=updated.ai_verdict,
+                ai_reason=updated.ai_reason,
+                ai_model=updated.ai_model,
+            )
+            updated_items.append(updated)
+
+        return AiAnalyzeResponse(
+            analyzed_count=len(updated_items),
+            skipped_pii_count=skipped_pii,
+            provider=request.provider,
+            items=updated_items,
+        )
+
+    @app.get("/api/analytics", response_model=AnalyticsResponse)
+    def analytics() -> AnalyticsResponse:
+        return AnalyticsResponse(years=cache.get_year_analytics())
+
+    @app.post("/api/goal-plan", response_model=GoalPlanResponse)
+    def goal_plan(request: GoalPlanRequest) -> GoalPlanResponse:
+        allowed: set[str] = set()
+        if request.include_large_videos:
+            allowed.add("large_video")
+        if request.include_blurry:
+            allowed.add("blurry")
+        if request.include_screenshots:
+            allowed.add("screenshot")
+        if request.include_downloaded_junk:
+            allowed.add("downloaded_junk")
+        if request.include_bursts:
+            allowed.add("burst_extra")
+
+        target_bytes = int(request.target_gb * (1024**3))
+        items, planned_bytes = cache.build_goal_plan(
+            target_bytes=target_bytes,
+            allowed_buckets=allowed,
+        )
+        return GoalPlanResponse(
+            target_bytes=target_bytes,
+            planned_bytes=planned_bytes,
+            item_count=len(items),
+            items=items,
+        )
+
+    @app.get("/api/trips", response_model=TripListResponse)
+    def list_trips() -> TripListResponse:
+        return TripListResponse(trips=build_trips(cache.list_all_photos()))
+
+    @app.post("/api/search/nl", response_model=NaturalSearchResponse)
+    def search_natural_language(request: NaturalSearchRequest) -> NaturalSearchResponse:
+        return natural_language_search(cache, request.query, limit=request.limit)
+
+    @app.get("/api/audit-log", response_model=AuditLogResponse)
+    def audit_log() -> AuditLogResponse:
+        entries, total_deleted, total_reclaimed = cache.list_audit_log()
+        return AuditLogResponse(
+            total_deleted_count=total_deleted,
+            total_reclaimed_bytes=total_reclaimed,
+            entries=entries,
+        )
+
+    if has_web_ui:
+        app.mount("/", StaticFiles(directory=resolved_web_dir, html=True), name="web-ui")
+
+    return app
+
+
+app = create_app()

@@ -1,0 +1,447 @@
+from __future__ import annotations
+
+import hashlib
+import io
+import mimetypes
+import subprocess
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageOps, UnidentifiedImageError
+
+from backend.demo_data import build_demo_items, render_demo_thumbnail
+from backend.models import PhotoItem, ScanMode, ScanThresholds, ScoreBreakdown
+from backend.scoring import classify_and_score
+
+CACHE_ROOT = Path(__file__).resolve().parents[2] / ".cache"
+THUMB_CACHE_DIR = CACHE_ROOT / "thumbs"
+FULL_CACHE_DIR = CACHE_ROOT / "full"
+VIDEO_CACHE_DIR = CACHE_ROOT / "videos"
+
+
+def scan_photos_library(
+    *,
+    mode: ScanMode,
+    library_path: str | None,
+    thresholds: ScanThresholds,
+) -> tuple[list[PhotoItem], str, str | None, str | None]:
+    """Scan Apple Photos via osxphotos (read-only) or fall back to demo items."""
+    if mode == "demo":
+        return build_demo_items(thresholds), "demo", None, None
+
+    try:
+        import osxphotos  # Lazy import: avoids AppleScript init unless Photos is queried.
+
+        db = osxphotos.PhotosDB(dbfile=library_path) if library_path else osxphotos.PhotosDB()
+        resolved_path = getattr(db, "library_path", None) or library_path
+        photos = db.photos(images=True, movies=True)
+
+        items: list[PhotoItem] = []
+        for p in photos:
+            if getattr(p, "intrash", False) or getattr(p, "hidden", False):
+                continue
+
+            preview_path = _pick_local_preview_path(p)
+            original_path = _pick_local_original_path(p)
+            score_obj = getattr(p, "score", None)
+            scores = ScoreBreakdown(
+                overall=_safe_float(getattr(score_obj, "overall", None)),
+                failure=_safe_float(getattr(score_obj, "failure", None)),
+                noise=_safe_float(getattr(score_obj, "noise", None)),
+                low_light=_safe_float(getattr(score_obj, "low_light", None)),
+                curation=_safe_float(getattr(score_obj, "curation", None)),
+                behavioral=_safe_float(getattr(score_obj, "behavioral", None)),
+            )
+
+            dt = getattr(p, "date", None)
+            date_iso = dt.isoformat() if dt is not None else ""
+            exif = getattr(p, "exif_info", None)
+            camera_make = getattr(exif, "camera_make", None) if exif is not None else None
+            camera_model = getattr(exif, "camera_model", None) if exif is not None else None
+            is_live = bool(getattr(p, "live_photo", False))
+            live_bytes = _live_video_size(p) if is_live else 0
+            place_name = _extract_place_name(getattr(p, "place", None))
+            lat, lon = _extract_location(getattr(p, "location", None))
+
+            raw = PhotoItem(
+                uuid=str(p.uuid),
+                filename=str(getattr(p, "original_filename", None) or getattr(p, "filename", "unknown")),
+                media_type="video" if getattr(p, "ismovie", False) else "photo",
+                date_iso=date_iso,
+                size_bytes=int(getattr(p, "original_filesize", 0) or 0),
+                is_favorite=bool(getattr(p, "favorite", False)),
+                is_screenshot=bool(getattr(p, "screenshot", False)),
+                is_burst=bool(getattr(p, "burst", False)),
+                is_live_photo=is_live,
+                live_video_bytes=live_bytes,
+                camera_make=str(camera_make) if camera_make else None,
+                camera_model=str(camera_model) if camera_model else None,
+                place_name=place_name,
+                latitude=lat,
+                longitude=lon,
+                albums=[str(a) for a in (getattr(p, "albums", None) or [])],
+                persons=[str(person) for person in (getattr(p, "persons", None) or []) if person],
+                labels=[str(lbl) for lbl in (getattr(p, "labels", None) or [])],
+                scores=scores,
+                has_local_preview=preview_path is not None or original_path is not None,
+                preview_path=preview_path,
+                original_path=original_path,
+            )
+            items.append(classify_and_score(raw, thresholds))
+
+        return items, "photos", str(resolved_path) if resolved_path else None, None
+    except Exception as exc:
+        if mode == "photos":
+            raise RuntimeError(
+                f"Could not read Apple Photos library ({exc}). "
+                "Verify Photos.app is synced and Terminal has Full Disk Access."
+            ) from exc
+
+        warning = (
+            f"Apple Photos unavailable in this environment ({exc}); "
+            "loaded demo library so you can preview the workflow."
+        )
+        return build_demo_items(thresholds), "demo", None, warning
+
+
+def _pick_local_original_path(photo: object) -> str | None:
+    """Return local edited or original file path if present on disk."""
+    for attr in ("path_edited", "path"):
+        candidate = getattr(photo, attr, None)
+        if candidate and Path(candidate).is_file():
+            return str(candidate)
+    return None
+
+
+def _pick_local_preview_path(photo: object) -> str | None:
+    """Return the largest cached local derivative without downloading from iCloud."""
+    derivatives = getattr(photo, "path_derivatives", None) or []
+    existing: list[tuple[int, str]] = []
+    for candidate in derivatives:
+        if candidate:
+            p = Path(candidate)
+            if p.is_file():
+                try:
+                    existing.append((p.stat().st_size, str(p)))
+                except OSError:
+                    continue
+
+    if existing:
+        existing.sort(key=lambda entry: entry[0], reverse=True)
+        return existing[0][1]
+
+    return _pick_local_original_path(photo)
+
+
+def _safe_float(value: object) -> float | None:
+    if value is None:
+        return None
+    try:
+        return round(float(value), 4)
+    except (TypeError, ValueError):
+        return None
+
+
+def _live_video_size(photo: object) -> int:
+    live_path = getattr(photo, "path_live_photo", None)
+    if live_path:
+        p = Path(live_path)
+        if p.is_file():
+            try:
+                return int(p.stat().st_size)
+            except OSError:
+                return 0
+    return 0
+
+
+def _extract_place_name(place: object) -> str | None:
+    if place is None:
+        return None
+    address = getattr(place, "address", None)
+    if address is not None:
+        parts = [
+            getattr(address, "city", None),
+            getattr(address, "state_province", None),
+            getattr(address, "country", None),
+        ]
+        cleaned = [str(part).strip() for part in parts if part]
+        if cleaned:
+            return ", ".join(dict.fromkeys(cleaned))
+    name = getattr(place, "name", None)
+    return str(name).strip() if name else None
+
+
+def _extract_location(location: object) -> tuple[float | None, float | None]:
+    if not isinstance(location, (tuple, list)) or len(location) != 2:
+        return None, None
+    lat, lon = location
+    if lat is None or lon is None:
+        return None, None
+    try:
+        return float(lat), float(lon)
+    except (TypeError, ValueError):
+        return None, None
+
+
+def get_thumbnail_jpeg(item: PhotoItem, source_mode: str) -> bytes:
+    """Load and resize a cached local preview into a compact 480px JPEG."""
+    if source_mode == "demo" or item.uuid.startswith("DEMO-"):
+        return render_demo_thumbnail(item)
+
+    src = _first_existing_path(item.preview_path, item.original_path)
+    if src is not None:
+        try:
+            return _load_or_transcode_jpeg(src, item.uuid, max_edge=480, quality=82, cache_dir=THUMB_CACHE_DIR)
+        except Exception:
+            pass
+
+    return _render_icloud_placeholder(item)
+
+
+def get_full_image_jpeg(item: PhotoItem, source_mode: str, *, download: bool = True) -> bytes:
+    """Return a high-resolution (up to 2400px) JPEG for clear photo inspection & zooming."""
+    if source_mode == "demo" or item.uuid.startswith("DEMO-"):
+        return render_demo_thumbnail(item)
+
+    # Prefer full original on disk first, otherwise fetch from iCloud via PhotoKit if requested.
+    src = _first_existing_path(item.original_path)
+    if src is None and download and item.media_type == "photo":
+        src = _download_asset_via_photokit(item.uuid, dest_dir=FULL_CACHE_DIR, is_video=False)
+
+    if src is None:
+        src = _first_existing_path(item.preview_path)
+
+    if src is not None:
+        try:
+            return _load_or_transcode_jpeg(src, item.uuid, max_edge=2400, quality=90, cache_dir=FULL_CACHE_DIR)
+        except Exception:
+            pass
+
+    return _render_icloud_placeholder(item)
+
+
+def get_video_file_path(item: PhotoItem, source_mode: str, *, download: bool = True) -> tuple[Path, str]:
+    """Locate or fetch a playable local video file for streaming in the detail viewer."""
+    if source_mode == "demo" or item.uuid.startswith("DEMO-"):
+        raise FileNotFoundError("Demo mode items do not contain real video streams.")
+    if item.media_type != "video":
+        raise ValueError("Requested item is not a video.")
+
+    src = _first_existing_path(item.original_path)
+    if src is None:
+        cached = _find_cached_media(VIDEO_CACHE_DIR, item.uuid)
+        if cached is not None:
+            src = cached
+        elif download:
+            src = _download_asset_via_photokit(item.uuid, dest_dir=VIDEO_CACHE_DIR, is_video=True)
+
+    if src is None or not src.is_file():
+        raise FileNotFoundError(
+            "Video original is offloaded to iCloud and could not be downloaded right now."
+        )
+
+    mime, _ = mimetypes.guess_type(str(src))
+    if src.suffix.lower() in {".mov", ".qt"}:
+        mime = "video/mp4" if mime is None else mime
+    return src, mime or "video/mp4"
+
+
+def _first_existing_path(*candidates: str | None) -> Path | None:
+    for raw in candidates:
+        if raw:
+            p = Path(raw)
+            if p.is_file():
+                return p
+    return None
+
+
+def _find_cached_media(cache_dir: Path, uuid: str) -> Path | None:
+    if not cache_dir.is_dir():
+        return None
+    for candidate in cache_dir.glob(f"{uuid}.*"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _download_asset_via_photokit(uuid: str, *, dest_dir: Path, is_video: bool) -> Path | None:
+    """Fetch a single offloaded photo/video from iCloud using Apple's PhotoKit."""
+    cached = _find_cached_media(dest_dir, uuid)
+    if cached is not None:
+        return cached
+
+    try:
+        from osxphotos.photokit import PhotoLibrary
+        from osxphotos.photokit_utils import wait_for_photokit_authorization
+
+        if not wait_for_photokit_authorization():
+            return None
+
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        photolib = PhotoLibrary()
+        asset = None
+        for candidate_id in (uuid, f"{uuid}/L0/001"):
+            try:
+                asset = photolib.fetch_uuid(candidate_id)
+                break
+            except Exception:
+                continue
+
+        if asset is None:
+            return None
+
+        exported = asset.export(str(dest_dir), filename=f"{uuid}.bin", overwrite=True, video=is_video)
+        if exported:
+            exported_path = Path(exported[0])
+            if exported_path.is_file():
+                return exported_path
+    except Exception:
+        return None
+    return None
+
+
+def _load_or_transcode_jpeg(
+    src: Path,
+    uuid: str,
+    *,
+    max_edge: int,
+    quality: int,
+    cache_dir: Path,
+) -> bytes:
+    """Serve cached JPEG immediately when present, else resize/transcode once."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha1(f"{uuid}:{src}:{max_edge}:{quality}".encode()).hexdigest()[:16]
+    cached_jpg = cache_dir / f"{digest}.jpg"
+    if cached_jpg.is_file():
+        return cached_jpg.read_bytes()
+
+    try:
+        with Image.open(src) as img:
+            img = ImageOps.exif_transpose(img).convert("RGB")
+            img.thumbnail((max_edge, max_edge))
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=quality)
+            data = buf.getvalue()
+            cached_jpg.write_bytes(data)
+            return data
+    except UnidentifiedImageError:
+        subprocess.run(
+            ["sips", "-s", "format", "jpeg", "-Z", str(max_edge), str(src), "--out", str(cached_jpg)],
+            check=True,
+            capture_output=True,
+        )
+        return cached_jpg.read_bytes()
+
+
+def _render_icloud_placeholder(item: PhotoItem) -> bytes:
+    """Render a clean placeholder when an iCloud asset has no local thumbnail on disk."""
+    img = Image.new("RGB", (480, 360), (26, 28, 34))
+    draw = ImageDraw.Draw(img)
+    size_mb = item.size_bytes / (1024 * 1024)
+    draw.text((28, 120), item.filename, fill=(242, 242, 246))
+    draw.text((28, 152), f"{item.media_type.upper()}  •  {size_mb:.1f} MB", fill=(160, 168, 184))
+    draw.text((28, 184), "No local derivative cached (iCloud)", fill=(120, 126, 142))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=80)
+    return buf.getvalue()
+
+
+def stage_uuids_to_album(
+    *,
+    uuids: list[str],
+    album_name: str,
+    source_mode: str,
+) -> tuple[int, bool, str]:
+    """Add staged UUIDs to an Apple Photos album via photoscript (never deletes assets)."""
+    if source_mode == "demo":
+        return (
+            len(uuids),
+            True,
+            f"Simulated staging {len(uuids)} demo item(s) to album '{album_name}'.",
+        )
+
+    import photoscript
+
+    library = photoscript.PhotosLibrary()
+    album = library.album(album_name, create=True)
+    photos = list(library.photos(uuid=uuids))
+    if not photos:
+        return 0, False, "No matching photos found in Apple Photos for the selected UUIDs."
+
+    album.add(photos)
+    return (
+        len(photos),
+        False,
+        f"Staged {len(photos)} item(s) to Apple Photos album '{album_name}'. "
+        "Review and delete them safely inside Photos.app.",
+    )
+
+
+def open_in_photos_app(*, uuid: str, source_mode: str) -> tuple[bool, str]:
+    """Activate Apple Photos.app and spotlight the exact photo or video."""
+    if source_mode == "demo" or uuid.startswith("DEMO-"):
+        return True, "Simulated opening demo item in Apple Photos.app."
+
+    import photoscript
+
+    last_error: Exception | None = None
+    for candidate_id in (uuid, f"{uuid}/L0/001"):
+        try:
+            photoscript.Photo(candidate_id).spotlight()
+            return False, "Opened in Apple Photos.app."
+        except Exception as exc:
+            last_error = exc
+            continue
+
+    raise RuntimeError(f"Could not reveal asset in Photos.app: {last_error}")
+
+
+def delete_uuids_from_photos(
+    *,
+    uuids: list[str],
+    source_mode: str,
+) -> tuple[int, bool, str]:
+    """Move selected UUIDs to Apple Photos 'Recently Deleted' via native PhotoKit."""
+    if source_mode == "demo":
+        return (
+            len(uuids),
+            True,
+            f"Simulated deleting {len(uuids)} demo item(s).",
+        )
+
+    import Photos
+    from osxphotos.photokit_utils import wait_for_photokit_authorization
+
+    if not wait_for_photokit_authorization():
+        raise PermissionError(
+            "Photos permission is required to delete items. "
+            "Allow Photos access for Terminal in System Settings → Privacy & Security → Photos."
+        )
+
+    expanded_ids = list(dict.fromkeys([*uuids, *(f"{u}/L0/001" for u in uuids)]))
+    fetch_options = Photos.PHFetchOptions.alloc().init()
+    fetch_result = Photos.PHAsset.fetchAssetsWithLocalIdentifiers_options_(
+        expanded_ids,
+        fetch_options,
+    )
+    count = fetch_result.count() if fetch_result is not None else 0
+    if count == 0:
+        return 0, False, "No matching assets found in Apple Photos for deletion."
+
+    assets = [fetch_result.objectAtIndex_(idx) for idx in range(count)]
+
+    def change_block() -> None:
+        Photos.PHAssetChangeRequest.deleteAssets_(assets)
+
+    success, error = Photos.PHPhotoLibrary.sharedPhotoLibrary().performChangesAndWait_error_(
+        change_block,
+        None,
+    )
+    if not success:
+        raise RuntimeError(f"Apple Photos declined or failed deletion: {error}")
+
+    return (
+        len(assets),
+        False,
+        f"Moved {len(assets)} item(s) to Apple Photos 'Recently Deleted' "
+        "(recoverable for 30 days, or empty Recently Deleted in Photos.app to free iCloud space now).",
+    )

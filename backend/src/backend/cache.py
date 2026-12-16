@@ -1,0 +1,838 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+from backend.models import (
+    AlbumSummary,
+    AuditLogEntry,
+    BucketStats,
+    LibrarySummary,
+    PhotoCluster,
+    PhotoItem,
+    QualityBucket,
+    QualityTier,
+    ScoreBreakdown,
+    SortOption,
+    TierStats,
+    TriageStatus,
+    YearStats,
+)
+from backend.scoring import compute_quality_tier
+
+BUCKET_LABELS: dict[QualityBucket, str] = {
+    "blurry": "Blurry & Low Quality",
+    "large_video": "Large Videos",
+    "screenshot": "Screenshots",
+    "downloaded_junk": "Downloaded & Chat Junk",
+    "burst_extra": "Burst Extras",
+    "keeper": "Keepers & Protected",
+}
+
+BUCKET_ORDER: list[QualityBucket] = [
+    "large_video",
+    "blurry",
+    "screenshot",
+    "downloaded_junk",
+    "burst_extra",
+    "keeper",
+]
+
+TIER_LABELS: dict[QualityTier, str] = {
+    "worst": "Worst",
+    "bad": "Bad",
+    "average": "Average",
+    "best": "Best",
+    "unscored": "Unscored",
+}
+
+TIER_ORDER: list[QualityTier] = ["worst", "bad", "average", "best", "unscored"]
+
+
+class LibraryCache:
+    """SQLite cache storing scanned photo metadata and persistent user triage choices."""
+
+    def __init__(self, db_path: Path) -> None:
+        self.db_path = db_path
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_schema()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_schema(self) -> None:
+        with self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS scan_meta (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    source_mode TEXT NOT NULL,
+                    library_path TEXT,
+                    last_scanned_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS photos (
+                    uuid TEXT PRIMARY KEY,
+                    filename TEXT NOT NULL,
+                    media_type TEXT NOT NULL,
+                    date_iso TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    is_favorite INTEGER NOT NULL,
+                    is_screenshot INTEGER NOT NULL,
+                    is_burst INTEGER NOT NULL,
+                    is_live_photo INTEGER NOT NULL DEFAULT 0,
+                    live_video_bytes INTEGER NOT NULL DEFAULT 0,
+                    is_non_camera INTEGER NOT NULL DEFAULT 0,
+                    camera_make TEXT,
+                    camera_model TEXT,
+                    place_name TEXT,
+                    latitude REAL,
+                    longitude REAL,
+                    albums_json TEXT NOT NULL,
+                    persons_json TEXT NOT NULL,
+                    labels_json TEXT NOT NULL,
+                    scores_json TEXT NOT NULL,
+                    quality_bucket TEXT NOT NULL,
+                    quality_tier TEXT NOT NULL DEFAULT 'unscored',
+                    cleanup_reasons_json TEXT NOT NULL,
+                    protected_reasons_json TEXT NOT NULL,
+                    roi_score REAL NOT NULL,
+                    triage_status TEXT NOT NULL DEFAULT 'pending',
+                    has_local_preview INTEGER NOT NULL,
+                    preview_path TEXT,
+                    original_path TEXT,
+                    ocr_text TEXT,
+                    doc_category TEXT,
+                    ai_verdict TEXT,
+                    ai_reason TEXT,
+                    ai_model TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS clusters (
+                    cluster_id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    captured_at TEXT NOT NULL,
+                    winner_uuid TEXT NOT NULL,
+                    extra_uuids_json TEXT NOT NULL,
+                    member_uuids_json TEXT NOT NULL,
+                    recoverable_bytes INTEGER NOT NULL,
+                    ai_pick_uuid TEXT,
+                    ai_pick_reason TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS deletion_audit (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    deleted_at TEXT NOT NULL,
+                    deleted_count INTEGER NOT NULL,
+                    total_bytes INTEGER NOT NULL,
+                    simulated INTEGER NOT NULL,
+                    filenames_json TEXT NOT NULL,
+                    reasons_json TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_photos_bucket ON photos(quality_bucket);
+                CREATE INDEX IF NOT EXISTS idx_photos_triage ON photos(triage_status);
+                CREATE INDEX IF NOT EXISTS idx_photos_roi ON photos(roi_score DESC);
+                CREATE INDEX IF NOT EXISTS idx_photos_media ON photos(media_type);
+                """
+            )
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(photos)").fetchall()
+            }
+            for col_name, col_def in (
+                ("is_live_photo", "INTEGER NOT NULL DEFAULT 0"),
+                ("live_video_bytes", "INTEGER NOT NULL DEFAULT 0"),
+                ("is_non_camera", "INTEGER NOT NULL DEFAULT 0"),
+                ("camera_make", "TEXT"),
+                ("camera_model", "TEXT"),
+                ("place_name", "TEXT"),
+                ("latitude", "REAL"),
+                ("longitude", "REAL"),
+                ("original_path", "TEXT"),
+                ("ocr_text", "TEXT"),
+                ("doc_category", "TEXT"),
+                ("ai_verdict", "TEXT"),
+                ("ai_reason", "TEXT"),
+                ("ai_model", "TEXT"),
+            ):
+                if col_name not in cols:
+                    conn.execute(f"ALTER TABLE photos ADD COLUMN {col_name} {col_def}")
+            if "quality_tier" not in cols:
+                conn.execute("ALTER TABLE photos ADD COLUMN quality_tier TEXT NOT NULL DEFAULT ''")
+                self._backfill_quality_tiers(conn)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_tier ON photos(quality_tier)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_date ON photos(date_iso)")
+
+    @staticmethod
+    def _backfill_quality_tiers(conn: sqlite3.Connection) -> None:
+        rows = conn.execute("SELECT uuid, scores_json FROM photos WHERE quality_tier = ''").fetchall()
+        updates = []
+        for row in rows:
+            scores = ScoreBreakdown.model_validate_json(row["scores_json"])
+            updates.append((compute_quality_tier(scores), row["uuid"]))
+        if updates:
+            conn.executemany("UPDATE photos SET quality_tier = ? WHERE uuid = ?", updates)
+
+    def replace_scan(
+        self,
+        items: list[PhotoItem],
+        source_mode: str,
+        library_path: str | None,
+    ) -> None:
+        """Persist scanned items while preserving prior user triage decisions by UUID."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            existing_rows = {
+                row["uuid"]: row
+                for row in conn.execute(
+                    "SELECT uuid, triage_status, ocr_text, doc_category, ai_verdict, ai_reason, ai_model FROM photos"
+                )
+            }
+
+            conn.execute("DELETE FROM photos")
+            conn.execute("DELETE FROM clusters")
+            conn.execute(
+                """
+                INSERT INTO scan_meta (id, source_mode, library_path, last_scanned_at)
+                VALUES (1, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    source_mode = excluded.source_mode,
+                    library_path = excluded.library_path,
+                    last_scanned_at = excluded.last_scanned_at
+                """,
+                (source_mode, library_path, now_iso),
+            )
+
+            rows = []
+            for item in items:
+                prev = existing_rows.get(item.uuid)
+                status = prev["triage_status"] if prev else item.triage_status
+                if item.protected_reasons and status == "pending":
+                    status = "protect"
+                rows.append(
+                    (
+                        item.uuid,
+                        item.filename,
+                        item.media_type,
+                        item.date_iso,
+                        item.size_bytes,
+                        int(item.is_favorite),
+                        int(item.is_screenshot),
+                        int(item.is_burst),
+                        int(item.is_live_photo),
+                        item.live_video_bytes,
+                        int(item.is_non_camera),
+                        item.camera_make,
+                        item.camera_model,
+                        item.place_name,
+                        item.latitude,
+                        item.longitude,
+                        json.dumps(item.albums),
+                        json.dumps(item.persons),
+                        json.dumps(item.labels),
+                        item.scores.model_dump_json(),
+                        item.quality_bucket,
+                        item.quality_tier,
+                        json.dumps(item.cleanup_reasons),
+                        json.dumps(item.protected_reasons),
+                        item.roi_score,
+                        status,
+                        int(item.has_local_preview),
+                        item.preview_path,
+                        item.original_path,
+                        prev["ocr_text"] if prev else item.ocr_text,
+                        prev["doc_category"] if prev else item.doc_category,
+                        prev["ai_verdict"] if prev else item.ai_verdict,
+                        prev["ai_reason"] if prev else item.ai_reason,
+                        prev["ai_model"] if prev else item.ai_model,
+                    )
+                )
+
+            conn.executemany(
+                """
+                INSERT INTO photos (
+                    uuid, filename, media_type, date_iso, size_bytes,
+                    is_favorite, is_screenshot, is_burst,
+                    is_live_photo, live_video_bytes, is_non_camera,
+                    camera_make, camera_model, place_name, latitude, longitude,
+                    albums_json, persons_json, labels_json, scores_json,
+                    quality_bucket, quality_tier, cleanup_reasons_json, protected_reasons_json,
+                    roi_score, triage_status, has_local_preview, preview_path, original_path,
+                    ocr_text, doc_category, ai_verdict, ai_reason, ai_model
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+
+    def get_summary(self) -> LibrarySummary:
+        """Compute aggregate dashboard stats from the cached scan."""
+        with self._connect() as conn:
+            meta = conn.execute("SELECT * FROM scan_meta WHERE id = 1").fetchone()
+            if meta is None:
+                return LibrarySummary(
+                    source_mode="unscanned",
+                    total_items=0,
+                    total_bytes=0,
+                    recoverable_bytes=0,
+                    staged_trash_count=0,
+                    staged_trash_bytes=0,
+                    kept_count=0,
+                    protected_count=0,
+                    pending_cleanup_count=0,
+                    buckets=[
+                        BucketStats(bucket=b, label=BUCKET_LABELS[b], count=0, total_bytes=0)
+                        for b in BUCKET_ORDER
+                    ],
+                    tiers=[
+                        TierStats(tier=t, label=TIER_LABELS[t], count=0, total_bytes=0)
+                        for t in TIER_ORDER
+                    ],
+                )
+
+            totals = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS total_items,
+                    COALESCE(SUM(size_bytes), 0) AS total_bytes,
+                    COALESCE(SUM(CASE WHEN quality_bucket != 'keeper' AND triage_status != 'keep' AND triage_status != 'protect' THEN size_bytes ELSE 0 END), 0) AS recoverable_bytes,
+                    COALESCE(SUM(CASE WHEN triage_status = 'trash' THEN 1 ELSE 0 END), 0) AS trash_count,
+                    COALESCE(SUM(CASE WHEN triage_status = 'trash' THEN size_bytes ELSE 0 END), 0) AS trash_bytes,
+                    COALESCE(SUM(CASE WHEN triage_status = 'keep' THEN 1 ELSE 0 END), 0) AS kept_count,
+                    COALESCE(SUM(CASE WHEN triage_status = 'protect' THEN 1 ELSE 0 END), 0) AS protected_count,
+                    COALESCE(SUM(CASE WHEN quality_bucket != 'keeper' AND triage_status = 'pending' THEN 1 ELSE 0 END), 0) AS pending_cleanup_count,
+                    COALESCE(SUM(CASE WHEN is_live_photo = 1 THEN 1 ELSE 0 END), 0) AS live_photo_count,
+                    COALESCE(SUM(CASE WHEN is_live_photo = 1 THEN live_video_bytes ELSE 0 END), 0) AS live_video_bytes,
+                    COALESCE(SUM(CASE WHEN is_non_camera = 1 THEN 1 ELSE 0 END), 0) AS non_camera_count
+                FROM photos
+                """
+            ).fetchone()
+
+            bucket_rows = {
+                row["quality_bucket"]: (row["cnt"], row["bytes"])
+                for row in conn.execute(
+                    """
+                    SELECT quality_bucket, COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS bytes
+                    FROM photos
+                    GROUP BY quality_bucket
+                    """
+                )
+            }
+
+            tier_rows = {
+                row["quality_tier"]: (row["cnt"], row["bytes"])
+                for row in conn.execute(
+                    """
+                    SELECT quality_tier, COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS bytes
+                    FROM photos
+                    GROUP BY quality_tier
+                    """
+                )
+            }
+
+        buckets = [
+            BucketStats(
+                bucket=b,
+                label=BUCKET_LABELS[b],
+                count=bucket_rows.get(b, (0, 0))[0],
+                total_bytes=bucket_rows.get(b, (0, 0))[1],
+            )
+            for b in BUCKET_ORDER
+        ]
+        tiers = [
+            TierStats(
+                tier=t,
+                label=TIER_LABELS[t],
+                count=tier_rows.get(t, (0, 0))[0],
+                total_bytes=tier_rows.get(t, (0, 0))[1],
+            )
+            for t in TIER_ORDER
+        ]
+
+        return LibrarySummary(
+            source_mode=meta["source_mode"],
+            library_path=meta["library_path"],
+            last_scanned_at=meta["last_scanned_at"],
+            total_items=totals["total_items"],
+            total_bytes=totals["total_bytes"],
+            recoverable_bytes=totals["recoverable_bytes"],
+            staged_trash_count=totals["trash_count"],
+            staged_trash_bytes=totals["trash_bytes"],
+            kept_count=totals["kept_count"],
+            protected_count=totals["protected_count"],
+            pending_cleanup_count=totals["pending_cleanup_count"],
+            live_photo_count=totals["live_photo_count"],
+            live_video_bytes=totals["live_video_bytes"],
+            non_camera_count=totals["non_camera_count"],
+            buckets=buckets,
+            tiers=tiers,
+        )
+
+    def list_albums(self) -> list[AlbumSummary]:
+        """Aggregate item counts, bytes, and quality tiers across existing Apple Photos albums."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    a.value AS album_name,
+                    p.quality_tier AS quality_tier,
+                    COUNT(*) AS cnt,
+                    COALESCE(SUM(p.size_bytes), 0) AS bytes
+                FROM photos p, json_each(p.albums_json) AS a
+                GROUP BY a.value, p.quality_tier
+                """
+            ).fetchall()
+
+        by_album: dict[str, dict[str, int]] = {}
+        for row in rows:
+            name = row["album_name"]
+            entry = by_album.setdefault(
+                name,
+                {
+                    "total_count": 0,
+                    "total_bytes": 0,
+                    "best": 0,
+                    "average": 0,
+                    "bad": 0,
+                    "worst": 0,
+                    "unscored": 0,
+                },
+            )
+            cnt = int(row["cnt"])
+            entry["total_count"] += cnt
+            entry["total_bytes"] += int(row["bytes"])
+            tier = row["quality_tier"]
+            if tier in entry:
+                entry[tier] += cnt
+
+        summaries = [
+            AlbumSummary(
+                name=name,
+                total_count=stats["total_count"],
+                total_bytes=stats["total_bytes"],
+                best_count=stats["best"],
+                average_count=stats["average"],
+                bad_count=stats["bad"],
+                worst_count=stats["worst"],
+                unscored_count=stats["unscored"],
+            )
+            for name, stats in by_album.items()
+        ]
+        summaries.sort(key=lambda a: (-a.total_count, a.name.lower()))
+        return summaries
+
+    def list_photos(
+        self,
+        *,
+        bucket: str | None = None,
+        quality_tier: str | None = None,
+        media_type: str | None = None,
+        album: str | None = None,
+        year: str | None = None,
+        live_only: bool = False,
+        non_camera_only: bool = False,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        place: str | None = None,
+        triage_status: str | None = None,
+        search: str | None = None,
+        sort: SortOption = "roi",
+        offset: int = 0,
+        limit: int = 60,
+    ) -> tuple[list[PhotoItem], int]:
+        """Query cached items with filtering, sorting, and pagination."""
+        where_clauses: list[str] = []
+        params: list[object] = []
+
+        if bucket and bucket != "all":
+            if bucket == "candidates":
+                where_clauses.append("quality_bucket != 'keeper'")
+            else:
+                where_clauses.append("quality_bucket = ?")
+                params.append(bucket)
+
+        if quality_tier and quality_tier != "all":
+            where_clauses.append("quality_tier = ?")
+            params.append(quality_tier)
+
+        if media_type and media_type != "all":
+            where_clauses.append("media_type = ?")
+            params.append(media_type)
+
+        if album and album != "all":
+            where_clauses.append("EXISTS (SELECT 1 FROM json_each(albums_json) WHERE value = ?)")
+            params.append(album)
+
+        if year and year != "all":
+            where_clauses.append("substr(date_iso, 1, 4) = ?")
+            params.append(year)
+
+        if live_only:
+            where_clauses.append("is_live_photo = 1")
+
+        if non_camera_only:
+            where_clauses.append("is_non_camera = 1")
+
+        if start_date:
+            where_clauses.append("substr(date_iso, 1, 10) >= ?")
+            params.append(start_date[:10])
+
+        if end_date:
+            where_clauses.append("substr(date_iso, 1, 10) <= ?")
+            params.append(end_date[:10])
+
+        if place:
+            where_clauses.append("COALESCE(place_name, '') LIKE ?")
+            params.append(f"%{place}%")
+
+        if triage_status and triage_status != "all":
+            where_clauses.append("triage_status = ?")
+            params.append(triage_status)
+
+        if search:
+            where_clauses.append(
+                "(filename LIKE ? OR labels_json LIKE ? OR cleanup_reasons_json LIKE ? OR albums_json LIKE ? OR COALESCE(ocr_text, '') LIKE ? OR COALESCE(ai_reason, '') LIKE ? OR COALESCE(place_name, '') LIKE ? OR COALESCE(camera_model, '') LIKE ?)"
+            )
+            like = f"%{search}%"
+            params.extend([like, like, like, like, like, like, like, like])
+
+        where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+
+        order_map: dict[SortOption, str] = {
+            "roi": "roi_score DESC, size_bytes DESC",
+            "size": "size_bytes DESC, roi_score DESC",
+            "worst_score": "COALESCE(json_extract(scores_json, '$.overall'), 1.0) ASC, size_bytes DESC",
+            "best_score": "COALESCE(json_extract(scores_json, '$.overall'), -1.0) DESC, size_bytes DESC",
+            "newest": "date_iso DESC",
+        }
+        order_sql = order_map.get(sort, order_map["roi"])
+
+        with self._connect() as conn:
+            total = conn.execute(
+                f"SELECT COUNT(*) FROM photos {where_sql}",
+                params,
+            ).fetchone()[0]
+
+            rows = conn.execute(
+                f"SELECT * FROM photos {where_sql} ORDER BY {order_sql} LIMIT ? OFFSET ?",
+                [*params, limit, offset],
+            ).fetchall()
+
+        return [self._row_to_item(r) for r in rows], total
+
+    def get_photo(self, uuid: str) -> PhotoItem | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM photos WHERE uuid = ?", (uuid,)).fetchone()
+            return self._row_to_item(row) if row else None
+
+    def get_trash_uuids(self) -> list[tuple[str, int]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT uuid, size_bytes FROM photos WHERE triage_status = 'trash'"
+            ).fetchall()
+            return [(r["uuid"], r["size_bytes"]) for r in rows]
+
+    def get_items_by_uuids(self, uuids: list[str]) -> list[PhotoItem]:
+        if not uuids:
+            return []
+        placeholders = ",".join("?" for _ in uuids)
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM photos WHERE uuid IN ({placeholders})",
+                uuids,
+            ).fetchall()
+            return [self._row_to_item(r) for r in rows]
+
+    def update_triage(self, uuids: list[str], status: TriageStatus) -> int:
+        if not uuids:
+            return 0
+        placeholders = ",".join("?" for _ in uuids)
+        with self._connect() as conn:
+            cursor = conn.execute(
+                f"UPDATE photos SET triage_status = ? WHERE uuid IN ({placeholders})",
+                [status, *uuids],
+            )
+            return cursor.rowcount
+
+    def delete_photos(self, uuids: list[str]) -> int:
+        if not uuids:
+            return 0
+        placeholders = ",".join("?" for _ in uuids)
+        with self._connect() as conn:
+            cursor = conn.execute(
+                f"DELETE FROM photos WHERE uuid IN ({placeholders})",
+                uuids,
+            )
+            return cursor.rowcount
+
+    def update_ai_metadata(
+        self,
+        uuid: str,
+        *,
+        ocr_text: str | None = None,
+        doc_category: str | None = None,
+        ai_verdict: str | None = None,
+        ai_reason: str | None = None,
+        ai_model: str | None = None,
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE photos
+                SET ocr_text = COALESCE(?, ocr_text),
+                    doc_category = COALESCE(?, doc_category),
+                    ai_verdict = COALESCE(?, ai_verdict),
+                    ai_reason = COALESCE(?, ai_reason),
+                    ai_model = COALESCE(?, ai_model)
+                WHERE uuid = ?
+                """,
+                (ocr_text, doc_category, ai_verdict, ai_reason, ai_model, uuid),
+            )
+
+    def replace_clusters(self, clusters: list[PhotoCluster]) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM clusters")
+            rows = [
+                (
+                    c.cluster_id,
+                    c.title,
+                    c.captured_at,
+                    c.winner_uuid,
+                    json.dumps(c.extra_uuids),
+                    json.dumps([item.uuid for item in c.items]),
+                    c.recoverable_bytes,
+                    c.ai_pick_uuid,
+                    c.ai_pick_reason,
+                )
+                for c in clusters
+            ]
+            conn.executemany(
+                """
+                INSERT INTO clusters (
+                    cluster_id, title, captured_at, winner_uuid,
+                    extra_uuids_json, member_uuids_json, recoverable_bytes,
+                    ai_pick_uuid, ai_pick_reason
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+
+    def list_clusters(self) -> list[PhotoCluster]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM clusters ORDER BY recoverable_bytes DESC"
+            ).fetchall()
+
+        result: list[PhotoCluster] = []
+        for row in rows:
+            member_uuids = json.loads(row["member_uuids_json"])
+            items = self.get_items_by_uuids(member_uuids)
+            item_map = {i.uuid: i for i in items}
+            ordered_items = [item_map[u] for u in member_uuids if u in item_map]
+            if len(ordered_items) < 2:
+                continue
+            extra_uuids = [u for u in json.loads(row["extra_uuids_json"]) if u in item_map]
+            recoverable = sum(item_map[u].size_bytes for u in extra_uuids)
+            result.append(
+                PhotoCluster(
+                    cluster_id=row["cluster_id"],
+                    title=row["title"],
+                    captured_at=row["captured_at"],
+                    winner_uuid=row["winner_uuid"] if row["winner_uuid"] in item_map else ordered_items[0].uuid,
+                    extra_uuids=extra_uuids,
+                    recoverable_bytes=recoverable,
+                    ai_pick_uuid=row["ai_pick_uuid"],
+                    ai_pick_reason=row["ai_pick_reason"],
+                    items=ordered_items,
+                )
+            )
+        return result
+
+    def get_cluster(self, cluster_id: str) -> PhotoCluster | None:
+        for cluster in self.list_clusters():
+            if cluster.cluster_id == cluster_id:
+                return cluster
+        return None
+
+    def update_cluster_ai_pick(self, cluster_id: str, pick_uuid: str, reason: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE clusters SET ai_pick_uuid = ?, ai_pick_reason = ? WHERE cluster_id = ?",
+                (pick_uuid, reason, cluster_id),
+            )
+
+    def get_year_analytics(self) -> list[YearStats]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    CASE WHEN length(date_iso) >= 4 THEN substr(date_iso, 1, 4) ELSE 'Unknown' END AS yr,
+                    COUNT(*) AS total_count,
+                    COALESCE(SUM(size_bytes), 0) AS total_bytes,
+                    COALESCE(SUM(CASE WHEN quality_bucket != 'keeper' AND triage_status != 'keep' AND triage_status != 'protect' THEN size_bytes ELSE 0 END), 0) AS recoverable_bytes,
+                    COALESCE(SUM(CASE WHEN quality_tier = 'worst' THEN 1 ELSE 0 END), 0) AS worst_count,
+                    COALESCE(SUM(CASE WHEN quality_tier = 'bad' THEN 1 ELSE 0 END), 0) AS bad_count,
+                    COALESCE(SUM(CASE WHEN quality_tier = 'average' THEN 1 ELSE 0 END), 0) AS average_count,
+                    COALESCE(SUM(CASE WHEN quality_tier = 'best' THEN 1 ELSE 0 END), 0) AS best_count
+                FROM photos
+                GROUP BY yr
+                ORDER BY yr DESC
+                """
+            ).fetchall()
+
+        return [
+            YearStats(
+                year=row["yr"],
+                total_count=int(row["total_count"]),
+                total_bytes=int(row["total_bytes"]),
+                recoverable_bytes=int(row["recoverable_bytes"]),
+                worst_count=int(row["worst_count"]),
+                bad_count=int(row["bad_count"]),
+                average_count=int(row["average_count"]),
+                best_count=int(row["best_count"]),
+            )
+            for row in rows
+        ]
+
+    def build_goal_plan(
+        self,
+        *,
+        target_bytes: int,
+        allowed_buckets: set[str],
+    ) -> tuple[list[PhotoItem], int]:
+        if not allowed_buckets:
+            return [], 0
+        placeholders = ",".join("?" for _ in allowed_buckets)
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT * FROM photos
+                WHERE quality_bucket IN ({placeholders})
+                  AND triage_status NOT IN ('keep', 'protect')
+                ORDER BY roi_score DESC, size_bytes DESC
+                """,
+                list(allowed_buckets),
+            ).fetchall()
+
+        selected: list[PhotoItem] = []
+        accumulated = 0
+        for row in rows:
+            item = self._row_to_item(row)
+            selected.append(item)
+            accumulated += item.size_bytes
+            if accumulated >= target_bytes:
+                break
+        return selected, accumulated
+
+    def list_all_photos(self) -> list[PhotoItem]:
+        """Load all cached photos ordered chronologically."""
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM photos ORDER BY date_iso ASC").fetchall()
+        return [self._row_to_item(r) for r in rows]
+
+    def record_deletion_audit(
+        self,
+        *,
+        deleted_count: int,
+        total_bytes: int,
+        simulated: bool,
+        filenames: list[str],
+        reasons: list[str],
+    ) -> None:
+        """Persist a permanent audit entry whenever items are deleted or simulated."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO deletion_audit (
+                    deleted_at, deleted_count, total_bytes, simulated, filenames_json, reasons_json
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    now_iso,
+                    deleted_count,
+                    total_bytes,
+                    int(simulated),
+                    json.dumps(filenames[:25]),
+                    json.dumps(reasons[:10]),
+                ),
+            )
+
+    def list_audit_log(self, limit: int = 50) -> tuple[list[AuditLogEntry], int, int]:
+        """Return recent deletion batches and cumulative lifetime reclaimed stats."""
+        with self._connect() as conn:
+            totals = conn.execute(
+                """
+                SELECT
+                    COALESCE(SUM(CASE WHEN simulated = 0 THEN deleted_count ELSE 0 END), 0) AS real_count,
+                    COALESCE(SUM(CASE WHEN simulated = 0 THEN total_bytes ELSE 0 END), 0) AS real_bytes
+                FROM deletion_audit
+                """
+            ).fetchone()
+            rows = conn.execute(
+                "SELECT * FROM deletion_audit ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+
+        entries = [
+            AuditLogEntry(
+                id=int(row["id"]),
+                deleted_at=row["deleted_at"],
+                deleted_count=int(row["deleted_count"]),
+                total_bytes=int(row["total_bytes"]),
+                simulated=bool(row["simulated"]),
+                filenames=json.loads(row["filenames_json"]),
+                reasons=json.loads(row["reasons_json"]),
+            )
+            for row in rows
+        ]
+        return entries, int(totals["real_count"]), int(totals["real_bytes"])
+
+    def get_source_mode(self) -> str:
+        with self._connect() as conn:
+            row = conn.execute("SELECT source_mode FROM scan_meta WHERE id = 1").fetchone()
+            return row["source_mode"] if row else "unscanned"
+
+    @staticmethod
+    def _row_to_item(row: sqlite3.Row) -> PhotoItem:
+        keys = set(row.keys())
+        return PhotoItem(
+            uuid=row["uuid"],
+            filename=row["filename"],
+            media_type=row["media_type"],
+            date_iso=row["date_iso"],
+            size_bytes=row["size_bytes"],
+            is_favorite=bool(row["is_favorite"]),
+            is_screenshot=bool(row["is_screenshot"]),
+            is_burst=bool(row["is_burst"]),
+            is_live_photo=bool(row["is_live_photo"]) if "is_live_photo" in keys else False,
+            live_video_bytes=int(row["live_video_bytes"]) if "live_video_bytes" in keys else 0,
+            is_non_camera=bool(row["is_non_camera"]) if "is_non_camera" in keys else False,
+            camera_make=row["camera_make"] if "camera_make" in keys else None,
+            camera_model=row["camera_model"] if "camera_model" in keys else None,
+            place_name=row["place_name"] if "place_name" in keys else None,
+            latitude=row["latitude"] if "latitude" in keys else None,
+            longitude=row["longitude"] if "longitude" in keys else None,
+            albums=json.loads(row["albums_json"]),
+            persons=json.loads(row["persons_json"]),
+            labels=json.loads(row["labels_json"]),
+            scores=ScoreBreakdown.model_validate_json(row["scores_json"]),
+            quality_bucket=row["quality_bucket"],
+            quality_tier=row["quality_tier"] or "unscored",
+            cleanup_reasons=json.loads(row["cleanup_reasons_json"]),
+            protected_reasons=json.loads(row["protected_reasons_json"]),
+            roi_score=row["roi_score"],
+            triage_status=row["triage_status"],
+            has_local_preview=bool(row["has_local_preview"]),
+            preview_path=row["preview_path"],
+            original_path=row["original_path"],
+            ocr_text=row["ocr_text"],
+            doc_category=row["doc_category"],
+            ai_verdict=row["ai_verdict"],
+            ai_reason=row["ai_reason"],
+            ai_model=row["ai_model"],
+        )

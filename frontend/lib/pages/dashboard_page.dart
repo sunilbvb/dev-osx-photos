@@ -1,0 +1,1581 @@
+import 'dart:async';
+
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../models/photo_models.dart';
+import '../services/api_client.dart';
+import '../widgets/ai_settings_dialog.dart';
+import '../widgets/analytics_goal_view.dart';
+import '../widgets/clusters_view.dart';
+import '../widgets/delete_photos_dialog.dart';
+import '../widgets/photo_card.dart';
+import '../widgets/photo_detail_dialog.dart';
+import '../widgets/stage_album_dialog.dart';
+import '../widgets/thresholds_dialog.dart';
+
+class DashboardPage extends StatefulWidget {
+  final ThemeMode themeMode;
+  final VoidCallback onCycleTheme;
+  final PhotosApiClient? apiClient;
+
+  const DashboardPage({
+    required this.themeMode,
+    required this.onCycleTheme,
+    this.apiClient,
+    super.key,
+  });
+
+  @override
+  State<DashboardPage> createState() => _DashboardPageState();
+}
+
+class _DashboardPageState extends State<DashboardPage> {
+  late final PhotosApiClient _api = widget.apiClient ?? const PhotosApiClient();
+  final TextEditingController _searchController = TextEditingController();
+
+  LibrarySummary _summary = LibrarySummary.empty();
+  List<AlbumSummary> _albums = const [];
+  List<PhotoItem> _items = const [];
+  int _totalFiltered = 0;
+
+  String _activeSection = 'triage'; // triage | clusters | analytics
+  String _bucket = 'candidates';
+  String _qualityTier = 'all';
+  String _mediaType = 'all';
+  String _selectedAlbum = 'all';
+  String _selectedYear = 'all';
+  bool _liveOnly = false;
+  bool _nonCameraOnly = false;
+  TripSummary? _activeTrip;
+  bool _nlSearchActive = false;
+  List<String> _nlInterpreted = const [];
+  String _triageFilter = 'all';
+  String _sort = 'roi';
+  String _searchQuery = '';
+  ScanThresholds _thresholds = const ScanThresholds();
+  AiConfig _aiConfig = const AiConfig();
+
+  bool _selectMode = false;
+  final Set<String> _selectedUuids = {};
+
+  List<PhotoCluster> _clusters = const [];
+  int _clustersRecoverableBytes = 0;
+  bool _clustersLoading = false;
+  bool _clustersBuilding = false;
+
+  List<YearStats> _yearStats = const [];
+  List<TripSummary> _trips = const [];
+  AuditLogOutcome? _auditLog;
+  GoalPlanOutcome? _goalPlan;
+  bool _analyticsLoading = false;
+
+  bool _loading = true;
+  bool _scanning = false;
+  bool _analyzingBatch = false;
+  String? _connectionError;
+  Timer? _searchDebounce;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadInitial();
+  }
+
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadInitial() async {
+    setState(() {
+      _loading = true;
+      _connectionError = null;
+    });
+    try {
+      final summary = await _api.getSummary();
+      if (!mounted) return;
+      _summary = summary;
+      if (summary.sourceMode != 'unscanned') {
+        await Future.wait([_fetchAlbums(), _fetchPhotos()]);
+      } else {
+        setState(() => _loading = false);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _connectionError = e.toString();
+      });
+    }
+  }
+
+  Future<void> _fetchAlbums() async {
+    try {
+      final albums = await _api.listAlbums();
+      if (!mounted) return;
+      setState(() => _albums = albums);
+    } catch (_) {}
+  }
+
+  Future<void> _fetchPhotos() async {
+    setState(() => _loading = true);
+    try {
+      if (_nlSearchActive && _searchQuery.trim().isNotEmpty) {
+        final nl = await _api.searchNaturalLanguage(_searchQuery.trim(), limit: 120);
+        if (!mounted) return;
+        setState(() {
+          _items = nl.items;
+          _totalFiltered = nl.total;
+          _nlInterpreted = nl.interpretedFilters;
+          _selectedUuids.removeWhere((u) => !_items.any((i) => i.uuid == u));
+          _loading = false;
+          _connectionError = null;
+        });
+        return;
+      }
+
+      final page = await _api.listPhotos(
+        bucket: _bucket,
+        qualityTier: _qualityTier,
+        mediaType: _mediaType,
+        album: _selectedAlbum,
+        year: _selectedYear,
+        liveOnly: _liveOnly,
+        nonCameraOnly: _nonCameraOnly,
+        startDate: _activeTrip?.startDate,
+        endDate: _activeTrip?.endDate,
+        place: _activeTrip?.placeName,
+        triageStatus: _triageFilter,
+        search: _searchQuery,
+        sort: _sort,
+        limit: 120,
+      );
+      if (!mounted) return;
+      setState(() {
+        _items = page.items;
+        _totalFiltered = page.total;
+        _nlInterpreted = const [];
+        _selectedUuids.removeWhere((u) => !_items.any((i) => i.uuid == u));
+        _loading = false;
+        _connectionError = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _connectionError = e.toString();
+      });
+    }
+  }
+
+  Future<void> _fetchClusters() async {
+    setState(() => _clustersLoading = true);
+    try {
+      final res = await _api.getClusters();
+      if (!mounted) return;
+      setState(() {
+        _clusters = res.clusters;
+        _clustersRecoverableBytes = res.totalRecoverableBytes;
+        _clustersLoading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _clustersLoading = false);
+    }
+  }
+
+  Future<void> _buildClusters() async {
+    if (_clustersBuilding) return;
+    setState(() => _clustersBuilding = true);
+    try {
+      final res = await _api.buildClusters(album: _selectedAlbum);
+      if (!mounted) return;
+      setState(() {
+        _clusters = res.clusters;
+        _clustersRecoverableBytes = res.totalRecoverableBytes;
+        _clustersBuilding = false;
+      });
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.layers),
+        title: Text('Found ${res.clusters.length} duplicate/burst cluster(s)'),
+        description: Text('Recoverable: ${formatBytes(res.totalRecoverableBytes)}'),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _clustersBuilding = false);
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Clustering failed'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  Future<void> _trashClusterExtras(String clusterId) async {
+    try {
+      final updated = await _api.trashClusterExtras(clusterId);
+      if (!mounted) return;
+      setState(() => _summary = updated);
+      await _fetchClusters();
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.trash2),
+        title: const Text('Marked cluster extras as Trash'),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Failed to trash cluster extras'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  Future<void> _aiPickCluster(String clusterId) async {
+    try {
+      final updated = await _api.aiPickCluster(clusterId, _aiConfig);
+      if (!mounted) return;
+      setState(() {
+        _clusters = _clusters
+            .map((c) => c.clusterId == clusterId ? updated : c)
+            .toList();
+      });
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.sparkles),
+        title: const Text('AI Contact-Sheet Pick Updated'),
+        description: updated.aiPickReason != null ? Text(updated.aiPickReason!) : null,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('AI Pick failed'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  Future<void> _fetchAnalytics() async {
+    setState(() => _analyticsLoading = true);
+    try {
+      final results = await Future.wait<Object?>([
+        _api.getAnalytics(),
+        _api.listTrips(),
+        _api.getAuditLog(),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _yearStats = results[0]! as List<YearStats>;
+        _trips = results[1]! as List<TripSummary>;
+        _auditLog = results[2]! as AuditLogOutcome;
+        _analyticsLoading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _analyticsLoading = false);
+    }
+  }
+
+  Future<void> _generateGoalPlan(
+    double targetGb,
+    bool videos,
+    bool blurry,
+    bool screenshots,
+    bool downloadedJunk,
+    bool bursts,
+  ) async {
+    try {
+      final plan = await _api.buildGoalPlan(
+        targetGb: targetGb,
+        includeLargeVideos: videos,
+        includeBlurry: blurry,
+        includeScreenshots: screenshots,
+        includeDownloadedJunk: downloadedJunk,
+        includeBursts: bursts,
+      );
+      if (!mounted) return;
+      setState(() => _goalPlan = plan);
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Could not build goal plan'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  Future<void> _runScan(String mode) async {
+    if (_scanning) return;
+    setState(() => _scanning = true);
+    try {
+      final outcome = await _api.scanLibrary(mode: mode, thresholds: _thresholds);
+      if (!mounted) return;
+      _summary = outcome.summary;
+      _clusters = const [];
+      _goalPlan = null;
+      await Future.wait([_fetchAlbums(), _fetchPhotos()]);
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        icon: Icon(
+          outcome.warning != null ? FLucideIcons.circleAlert : FLucideIcons.check,
+        ),
+        title: Text(
+          outcome.summary.sourceMode == 'photos'
+              ? 'Scanned Apple Photos (${outcome.summary.totalItems} items)'
+              : 'Loaded Demo Library (${outcome.summary.totalItems} items)',
+        ),
+        description: outcome.warning != null ? Text(outcome.warning!) : null,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        icon: const Icon(FLucideIcons.circleAlert),
+        title: const Text('Scan failed'),
+        description: Text(e.toString()),
+      );
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
+
+  Future<void> _setTriage(String uuid, String status) async {
+    await _setBatchTriage([uuid], status);
+  }
+
+  Future<void> _setBatchTriage(List<String> uuids, String status) async {
+    if (uuids.isEmpty) return;
+    try {
+      final updatedSummary = await _api.updateTriage(uuids: uuids, status: status);
+      if (!mounted) return;
+      final changed = uuids.toSet();
+      setState(() {
+        _summary = updatedSummary;
+        _items = _items
+            .map((item) => changed.contains(item.uuid) ? item.copyWith(triageStatus: status) : item)
+            .toList();
+      });
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Failed to update triage'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  Future<PhotoItem> _analyzeSingleItem(PhotoItem item) async {
+    final res = await _api.analyzeWithAi(config: _aiConfig, uuids: [item.uuid], limit: 1);
+    final updated = res.items.isNotEmpty ? res.items.first : item;
+    if (mounted) {
+      setState(() {
+        _items = _items.map((i) => i.uuid == updated.uuid ? updated : i).toList();
+      });
+    }
+    return updated;
+  }
+
+  Future<void> _analyzeBatch({List<String>? uuids}) async {
+    if (_analyzingBatch) return;
+    setState(() => _analyzingBatch = true);
+    try {
+      final targets = uuids ??
+          _items.where((i) => i.mediaType == 'photo').take(12).map((e) => e.uuid).toList();
+      if (targets.isEmpty) return;
+      final res = await _api.analyzeWithAi(
+        config: _aiConfig,
+        uuids: targets,
+        limit: targets.length.clamp(1, 50),
+      );
+      if (!mounted) return;
+      final byUuid = {for (final i in res.items) i.uuid: i};
+      setState(() {
+        _items = _items.map((i) => byUuid[i.uuid] ?? i).toList();
+        _analyzingBatch = false;
+      });
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.sparkles),
+        title: Text('Analyzed ${res.analyzedCount} item(s) (${res.provider})'),
+        description: res.skippedPiiCount > 0
+            ? Text('${res.skippedPiiCount} item(s) protected by PII gate.')
+            : null,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _analyzingBatch = false);
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('AI analysis failed'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  void _openDetailForList(List<PhotoItem> items, int index) {
+    if (items.isEmpty) return;
+    final mutableItems = List<PhotoItem>.from(items);
+    showFDialog<void>(
+      context: context,
+      builder: (context, _, _) => PhotoDetailDialog(
+        items: mutableItems,
+        initialIndex: index,
+        isDemo: _summary.sourceMode == 'demo',
+        aiConfig: _aiConfig,
+        thumbnailUrlBuilder: _api.thumbnailUrl,
+        fullImageUrlBuilder: _api.fullImageUrl,
+        videoUrlBuilder: _api.videoUrl,
+        storyboardUrlBuilder: _api.storyboardUrl,
+        onSetTriage: _setTriage,
+        onDeleteItem: _confirmDeleteSingle,
+        onOpenInPhotos: _openInPhotos,
+        onAnalyzeItem: _analyzeSingleItem,
+        onRescueVideo: (item, destDir, compress) =>
+            _api.rescueVideo(uuid: item.uuid, destDir: destDir, compress1080p: compress),
+      ),
+    );
+  }
+
+  Future<void> _openInPhotos(String uuid) async {
+    try {
+      final msg = await _api.openInPhotos(uuid);
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        icon: const Icon(Icons.open_in_new),
+        title: Text(msg),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        icon: const Icon(FLucideIcons.circleAlert),
+        title: const Text('Could not open in Photos'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  Future<bool> _confirmDeleteSingle(PhotoItem item) async {
+    final result = await showFDialog<bool>(
+      context: context,
+      builder: (context, _, _) => DeletePhotosDialog(
+        count: 1,
+        totalBytes: item.sizeBytes,
+        isDemo: _summary.sourceMode == 'demo',
+        singleFilename: item.filename,
+        onConfirm: () => _executeDelete(uuids: [item.uuid]),
+      ),
+    );
+    return result ?? false;
+  }
+
+  void _openBatchDeleteDialog({List<String>? explicitUuids}) {
+    final targetCount = explicitUuids != null ? explicitUuids.length : _summary.stagedTrashCount;
+    final targetBytes = explicitUuids != null
+        ? _items.where((i) => explicitUuids.contains(i.uuid)).fold(0, (s, i) => s + i.sizeBytes)
+        : _summary.stagedTrashBytes;
+
+    showFDialog<bool>(
+      context: context,
+      builder: (context, _, _) => DeletePhotosDialog(
+        count: targetCount,
+        totalBytes: targetBytes,
+        isDemo: _summary.sourceMode == 'demo',
+        onConfirm: () => _executeDelete(uuids: explicitUuids),
+      ),
+    );
+  }
+
+  Future<void> _executeDelete({List<String>? uuids}) async {
+    try {
+      final result = await _api.deletePhotos(uuids: uuids);
+      if (!mounted) return;
+      setState(() {
+        _summary = result.summary;
+        if (uuids != null) {
+          final removed = uuids.toSet();
+          _items = _items.where((i) => !removed.contains(i.uuid)).toList();
+          _selectedUuids.removeAll(removed);
+          _totalFiltered = (_totalFiltered - removed.length).clamp(0, _totalFiltered);
+        } else {
+          _items = _items.where((i) => i.triageStatus != 'trash').toList();
+        }
+      });
+      if (uuids == null) {
+        await _fetchPhotos();
+      }
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.trash2),
+        title: Text('Deleted ${result.deletedCount} item(s) (${formatBytes(result.estimatedBytes)})'),
+        description: Text(result.message),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        icon: const Icon(FLucideIcons.circleAlert),
+        title: const Text('Delete failed'),
+        description: Text(e.toString()),
+      );
+      rethrow;
+    }
+  }
+
+  void _openStageDialog() {
+    showFDialog<void>(
+      context: context,
+      builder: (context, _, _) => StageAlbumDialog(
+        trashCount: _summary.stagedTrashCount,
+        trashBytes: _summary.stagedTrashBytes,
+        isDemo: _summary.sourceMode == 'demo',
+        onConfirm: (albumName) async {
+          final result = await _api.stageToAlbum(albumName: albumName);
+          if (!mounted) return;
+          showFToast(
+            context: this.context,
+            icon: const Icon(FLucideIcons.folderPlus),
+            title: Text('Staged ${result.stagedCount} item(s) to "${result.albumName}"'),
+            description: Text(result.message),
+          );
+        },
+      ),
+    );
+  }
+
+  void _openThresholdsDialog() {
+    showFDialog<void>(
+      context: context,
+      builder: (context, _, _) => ThresholdsDialog(
+        initial: _thresholds,
+        onApplyAndRescan: (updated) async {
+          _thresholds = updated;
+          final mode = _summary.sourceMode == 'unscanned' ? 'auto' : _summary.sourceMode;
+          await _runScan(mode);
+        },
+      ),
+    );
+  }
+
+  void _openAiSettingsDialog() {
+    showFDialog<void>(
+      context: context,
+      builder: (context, _, _) => AiSettingsDialog(
+        initial: _aiConfig,
+        apiClient: _api,
+        onSave: (updated) {
+          setState(() => _aiConfig = updated);
+          showFToast(
+            context: context,
+            icon: const Icon(FLucideIcons.sparkles),
+            title: Text('AI provider set to ${updated.provider}'),
+          );
+        },
+      ),
+    );
+  }
+
+  void _switchSection(String section) {
+    setState(() => _activeSection = section);
+    if (section == 'clusters' && _clusters.isEmpty && _summary.sourceMode != 'unscanned') {
+      _fetchClusters();
+    } else if (section == 'analytics' && _summary.sourceMode != 'unscanned') {
+      _fetchAnalytics();
+    }
+  }
+
+  void _selectFilter({
+    String? bucket,
+    String? qualityTier,
+    String? mediaType,
+    String? album,
+    String? year,
+    bool? liveOnly,
+    bool? nonCameraOnly,
+    TripSummary? trip,
+    bool clearTrip = false,
+    String? triageFilter,
+  }) {
+    setState(() {
+      _activeSection = 'triage';
+      if (bucket != null) _bucket = bucket;
+      if (qualityTier != null) _qualityTier = qualityTier;
+      if (mediaType != null) _mediaType = mediaType;
+      if (year != null) _selectedYear = year;
+      if (liveOnly != null) _liveOnly = liveOnly;
+      if (nonCameraOnly != null) _nonCameraOnly = nonCameraOnly;
+      if (clearTrip) {
+        _activeTrip = null;
+      } else if (trip != null) {
+        _activeTrip = trip;
+      }
+      if (album != null) {
+        _selectedAlbum = album;
+        if (album != 'all' && bucket == null) {
+          _bucket = 'all';
+        }
+      }
+      if (triageFilter != null) _triageFilter = triageFilter;
+    });
+    _fetchPhotos();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    final showSidebar = width >= 920;
+
+    return FScaffold(
+      sidebar: showSidebar ? _buildSidebar(context) : null,
+      header: _buildHeader(context),
+      child: _buildBody(context),
+    );
+  }
+
+  Widget _buildSidebar(BuildContext context) {
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+
+    final sourceLabel = switch (_summary.sourceMode) {
+      'photos' => 'Apple Photos',
+      'demo' => 'Demo Mode',
+      _ => 'Not Scanned',
+    };
+
+    int countForBucket(String key) {
+      if (key == 'all') return _summary.totalItems;
+      if (key == 'candidates') {
+        return _summary.buckets
+            .where((b) => b.bucket != 'keeper')
+            .fold(0, (sum, b) => sum + b.count);
+      }
+      return _summary.buckets
+          .where((b) => b.bucket == key)
+          .fold(0, (sum, b) => sum + b.count);
+    }
+
+    return FSidebar(
+      header: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+        child: Column(
+          crossAxisAlignment: .start,
+          spacing: 8,
+          children: [
+            Row(
+              spacing: 8,
+              children: [
+                Icon(FLucideIcons.sparkles, size: 18, color: colors.primary),
+                Text(
+                  'dev-osx-photos',
+                  style: typography.body.md.copyWith(fontWeight: .w700),
+                ),
+              ],
+            ),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                FBadge(
+                  variant: _summary.sourceMode == 'photos' ? .primary : .secondary,
+                  child: Text(sourceLabel),
+                ),
+                FBadge(
+                  variant: .outline,
+                  child: Text(_aiConfig.provider),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      footer: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: .stretch,
+          spacing: 8,
+          children: [
+            FButton(
+              variant: .primary,
+              size: .sm,
+              prefix: const Icon(FLucideIcons.refreshCw, size: 14),
+              onPress: _scanning ? null : () => _runScan('auto'),
+              child: Text(_scanning ? 'Scanning...' : 'Scan Apple Photos'),
+            ),
+            Row(
+              spacing: 6,
+              children: [
+                Expanded(
+                  child: FButton(
+                    variant: .outline,
+                    size: .xs,
+                    onPress: _scanning ? null : () => _runScan('demo'),
+                    child: const Text('Demo'),
+                  ),
+                ),
+                Expanded(
+                  child: FButton(
+                    variant: .outline,
+                    size: .xs,
+                    onPress: _openThresholdsDialog,
+                    child: const Text('Rules'),
+                  ),
+                ),
+                Expanded(
+                  child: FButton(
+                    variant: .outline,
+                    size: .xs,
+                    onPress: _openAiSettingsDialog,
+                    child: const Text('AI'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      children: [
+        FSidebarGroup(
+          label: const Text('WORKSPACE'),
+          children: [
+            FSidebarItem(
+              icon: const Icon(FLucideIcons.image),
+              label: const Text('Library Triage'),
+              selected: _activeSection == 'triage',
+              onPress: () => _switchSection('triage'),
+            ),
+            FSidebarItem(
+              icon: const Icon(FLucideIcons.layers),
+              label: Text('Duplicates & Bursts (${_clusters.length})'),
+              selected: _activeSection == 'clusters',
+              onPress: () => _switchSection('clusters'),
+            ),
+            FSidebarItem(
+              icon: const Icon(FLucideIcons.hardDrive),
+              label: const Text('Timeline & Goal'),
+              selected: _activeSection == 'analytics',
+              onPress: () => _switchSection('analytics'),
+            ),
+          ],
+        ),
+        FSidebarGroup(
+          label: const Text('CLEANUP QUEUES'),
+          children: [
+            _sidebarBucketItem(
+              icon: FLucideIcons.layers,
+              label: 'All Candidates (${countForBucket('candidates')})',
+              bucket: 'candidates',
+            ),
+            _sidebarBucketItem(
+              icon: FLucideIcons.video,
+              label: 'Large Videos (${countForBucket('large_video')})',
+              bucket: 'large_video',
+            ),
+            _sidebarBucketItem(
+              icon: FLucideIcons.circleAlert,
+              label: 'Blurry & Low Score (${countForBucket('blurry')})',
+              bucket: 'blurry',
+            ),
+            _sidebarBucketItem(
+              icon: FLucideIcons.monitor,
+              label: 'Screenshots (${countForBucket('screenshot')})',
+              bucket: 'screenshot',
+            ),
+            _sidebarBucketItem(
+              icon: Icons.download_outlined,
+              label: 'Chat / Web Junk (${countForBucket('downloaded_junk')})',
+              bucket: 'downloaded_junk',
+            ),
+            _sidebarBucketItem(
+              icon: FLucideIcons.camera,
+              label: 'Burst Extras (${countForBucket('burst_extra')})',
+              bucket: 'burst_extra',
+            ),
+            _sidebarBucketItem(
+              icon: FLucideIcons.image,
+              label: 'All Media (${countForBucket('all')})',
+              bucket: 'all',
+            ),
+          ],
+        ),
+        FSidebarGroup(
+          label: const Text('TRIAGE STATUS'),
+          children: [
+            _sidebarTriageItem(
+              icon: FLucideIcons.eye,
+              label: 'All Statuses',
+              status: 'all',
+            ),
+            _sidebarTriageItem(
+              icon: FLucideIcons.trash2,
+              label: 'Marked Trash (${_summary.stagedTrashCount})',
+              status: 'trash',
+            ),
+            _sidebarTriageItem(
+              icon: FLucideIcons.check,
+              label: 'Kept (${_summary.keptCount})',
+              status: 'keep',
+            ),
+            _sidebarTriageItem(
+              icon: FLucideIcons.shieldCheck,
+              label: 'Protected (${_summary.protectedCount})',
+              status: 'protect',
+            ),
+          ],
+        ),
+        if (_albums.isNotEmpty)
+          FSidebarGroup(
+            label: Text('APPLE PHOTOS ALBUMS (${_albums.length})'),
+            children: [
+              FSidebarItem(
+                icon: const Icon(FLucideIcons.layers),
+                label: const Text('All Albums'),
+                selected: _selectedAlbum == 'all' && _activeSection == 'triage',
+                onPress: () => _selectFilter(album: 'all'),
+              ),
+              for (final alb in _albums)
+                FSidebarItem(
+                  icon: const Icon(FLucideIcons.folder),
+                  label: Text('${alb.name} (${alb.totalCount})'),
+                  selected: _selectedAlbum == alb.name && _activeSection == 'triage',
+                  onPress: () => _selectFilter(album: alb.name),
+                ),
+            ],
+          ),
+      ],
+    );
+  }
+
+  Widget _sidebarBucketItem({
+    required IconData icon,
+    required String label,
+    required String bucket,
+  }) => FSidebarItem(
+    icon: Icon(icon),
+    label: Text(label),
+    selected: _activeSection == 'triage' && _bucket == bucket,
+    onPress: () => _selectFilter(bucket: bucket),
+  );
+
+  Widget _sidebarTriageItem({
+    required IconData icon,
+    required String label,
+    required String status,
+  }) => FSidebarItem(
+    icon: Icon(icon),
+    label: Text(label),
+    selected: _activeSection == 'triage' && _triageFilter == status,
+    onPress: () => _selectFilter(triageFilter: status),
+  );
+
+  Widget _buildHeader(BuildContext context) {
+    final themeIcon = switch (widget.themeMode) {
+      ThemeMode.light => FLucideIcons.sun,
+      ThemeMode.dark => FLucideIcons.moon,
+      ThemeMode.system => FLucideIcons.monitor,
+    };
+
+    final baseTitle = switch (_activeSection) {
+      'clusters' => 'Duplicates & Bursts (${_clusters.length})',
+      'analytics' => 'Timeline & Storage Rescue Goal',
+      _ => _selectedAlbum == 'all'
+          ? '${bucketTitle(_bucket)} ($_totalFiltered)'
+          : '$_selectedAlbum — ${bucketTitle(_bucket)} ($_totalFiltered)',
+    };
+
+    return FHeader(
+      style: .delta(padding: .value(const EdgeInsets.fromLTRB(16, 14, 16, 10))),
+      title: Text(baseTitle),
+      suffixes: [
+        if (_activeSection == 'triage' && _items.isNotEmpty)
+          FButton(
+            variant: .outline,
+            size: .sm,
+            mainAxisSize: .min,
+            prefix: const Icon(Icons.play_arrow, size: 15),
+            onPress: () => _openDetailForList(_items, 0),
+            child: const Text('Rapid Triage'),
+          ),
+        FButton(
+          variant: .outline,
+          size: .sm,
+          mainAxisSize: .min,
+          prefix: Icon(themeIcon, size: 15),
+          onPress: widget.onCycleTheme,
+          child: Text(
+            switch (widget.themeMode) {
+              ThemeMode.light => 'Light',
+              ThemeMode.dark => 'Dark',
+              ThemeMode.system => 'System',
+            },
+          ),
+        ),
+        FButton(
+          variant: _summary.stagedTrashCount > 0 ? .secondary : .outline,
+          size: .sm,
+          mainAxisSize: .min,
+          prefix: const Icon(FLucideIcons.folderPlus, size: 15),
+          onPress: _summary.stagedTrashCount > 0 ? _openStageDialog : null,
+          child: Text('Stage Album (${_summary.stagedTrashCount})'),
+        ),
+        FButton(
+          variant: _summary.stagedTrashCount > 0 ? .destructive : .outline,
+          size: .sm,
+          mainAxisSize: .min,
+          prefix: const Icon(FLucideIcons.trash2, size: 15),
+          onPress: _summary.stagedTrashCount > 0 ? () => _openBatchDeleteDialog() : null,
+          child: Text('Delete Now (${_summary.stagedTrashCount})'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBody(BuildContext context) {
+    if (_connectionError != null) {
+      return _buildDisconnectedState(context);
+    }
+    if (_loading && _summary.sourceMode == 'unscanned') {
+      return const Center(child: FCircularProgress());
+    }
+    if (_summary.sourceMode == 'unscanned') {
+      return _buildUnscannedState(context);
+    }
+
+    if (_activeSection == 'clusters') {
+      return ClustersView(
+        clusters: _clusters,
+        totalRecoverableBytes: _clustersRecoverableBytes,
+        loading: _clustersLoading,
+        building: _clustersBuilding,
+        aiConfig: _aiConfig,
+        thumbnailUrlBuilder: _api.thumbnailUrl,
+        onBuildClusters: _buildClusters,
+        onTrashExtras: _trashClusterExtras,
+        onAiPick: _aiPickCluster,
+        onInspectItem: _openDetailForList,
+      );
+    }
+
+    if (_activeSection == 'analytics') {
+      return AnalyticsGoalView(
+        summary: _summary,
+        years: _yearStats,
+        trips: _trips,
+        auditLog: _auditLog,
+        plan: _goalPlan,
+        loading: _analyticsLoading,
+        onSelectYear: (year) => _selectFilter(year: year, bucket: 'all'),
+        onSelectTrip: (trip) => _selectFilter(trip: trip, bucket: 'all'),
+        onSelectLivePhotos: () => _selectFilter(liveOnly: true, bucket: 'all'),
+        onGeneratePlan: _generateGoalPlan,
+        onMarkPlanTrash: (uuids) async {
+          await _setBatchTriage(uuids, 'trash');
+          if (!mounted) return;
+          showFToast(
+            context: context,
+            icon: const Icon(FLucideIcons.trash2),
+            title: Text('Marked ${uuids.length} plan item(s) as Trash'),
+          );
+        },
+      );
+    }
+
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+    final reclaimProgress = _summary.recoverableBytes > 0
+        ? (_summary.stagedTrashBytes / _summary.recoverableBytes).clamp(0.0, 1.0)
+        : 0.0;
+    final selectedAlbumStats = _selectedAlbum == 'all'
+        ? null
+        : _albums.where((a) => a.name == _selectedAlbum).firstOrNull;
+
+    return Column(
+      crossAxisAlignment: .stretch,
+      spacing: 12,
+      children: [
+        _buildKpiRow(context, reclaimProgress),
+        if (selectedAlbumStats != null) _buildAlbumBanner(context, selectedAlbumStats),
+        _buildFilterToolbar(context),
+        if (_selectMode || _selectedUuids.isNotEmpty) _buildBulkBar(context),
+        Expanded(
+          child: _loading
+              ? const Center(child: FCircularProgress())
+              : _items.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisSize: .min,
+                        spacing: 8,
+                        children: [
+                          Icon(FLucideIcons.image, size: 36, color: colors.mutedForeground),
+                          Text('No matching photos in this view.', style: typography.body.md),
+                          FButton(
+                            variant: .outline,
+                            size: .sm,
+                            mainAxisSize: .min,
+                            onPress: () => _selectFilter(
+                              bucket: 'all',
+                              qualityTier: 'all',
+                              mediaType: 'all',
+                              album: 'all',
+                              year: 'all',
+                              liveOnly: false,
+                              nonCameraOnly: false,
+                              clearTrip: true,
+                              triageFilter: 'all',
+                            ),
+                            child: const Text('Reset Filters & Show All'),
+                          ),
+                        ],
+                      ),
+                    )
+                  : LayoutBuilder(
+                      builder: (context, constraints) {
+                        final cols = (constraints.maxWidth / 250).floor().clamp(1, 5);
+                        return GridView.builder(
+                          itemCount: _items.length,
+                          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: cols,
+                            crossAxisSpacing: 12,
+                            mainAxisSpacing: 12,
+                            childAspectRatio: 0.78,
+                          ),
+                          itemBuilder: (context, idx) {
+                            final item = _items[idx];
+                            final selected = _selectedUuids.contains(item.uuid);
+                            return PhotoCard(
+                              item: item,
+                              thumbnailUrl: _api.thumbnailUrl(item.uuid),
+                              selectMode: _selectMode,
+                              isSelected: selected,
+                              onToggleSelect: () => setState(() {
+                                if (selected) {
+                                  _selectedUuids.remove(item.uuid);
+                                } else {
+                                  _selectedUuids.add(item.uuid);
+                                }
+                              }),
+                              onInspect: () => _openDetailForList(_items, idx),
+                              onSetTriage: (status) => _setTriage(item.uuid, status),
+                              onOpenInPhotos: () => _openInPhotos(item.uuid),
+                            );
+                          },
+                        );
+                      },
+                    ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBulkBar(BuildContext context) {
+    final selectedList = _selectedUuids.toList();
+    return FCard(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: .center,
+          children: [
+            Text(
+              '${selectedList.length} selected',
+              style: context.theme.typography.body.sm.copyWith(fontWeight: .w600),
+            ),
+            FButton(
+              variant: .outline,
+              size: .xs,
+              mainAxisSize: .min,
+              onPress: () => setState(() => _selectedUuids.addAll(_items.map((i) => i.uuid))),
+              child: Text('Select All (${_items.length})'),
+            ),
+            FButton(
+              variant: .outline,
+              size: .xs,
+              mainAxisSize: .min,
+              onPress: () => setState(() {
+                _selectedUuids.clear();
+                _selectMode = false;
+              }),
+              child: const Text('Clear'),
+            ),
+            FButton(
+              variant: .primary,
+              size: .xs,
+              mainAxisSize: .min,
+              onPress: selectedList.isEmpty ? null : () => _setBatchTriage(selectedList, 'keep'),
+              child: const Text('Keep Selected'),
+            ),
+            FButton(
+              variant: .secondary,
+              size: .xs,
+              mainAxisSize: .min,
+              onPress: selectedList.isEmpty ? null : () => _setBatchTriage(selectedList, 'trash'),
+              child: const Text('Mark Trash'),
+            ),
+            FButton(
+              variant: .outline,
+              size: .xs,
+              mainAxisSize: .min,
+              prefix: const Icon(FLucideIcons.sparkles, size: 12),
+              onPress: selectedList.isEmpty || _analyzingBatch
+                  ? null
+                  : () => _analyzeBatch(uuids: selectedList),
+              child: Text(_analyzingBatch ? 'Analyzing...' : 'AI / OCR Selected'),
+            ),
+            FButton(
+              variant: .destructive,
+              size: .xs,
+              mainAxisSize: .min,
+              onPress: selectedList.isEmpty
+                  ? null
+                  : () => _openBatchDeleteDialog(explicitUuids: selectedList),
+              child: const Text('Delete Selected'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAlbumBanner(BuildContext context, AlbumSummary album) {
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+
+    return FCard(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: .center,
+          children: [
+            Icon(FLucideIcons.folder, size: 16, color: colors.primary),
+            Text(
+              '${album.name} (${album.totalCount} items • ${formatBytes(album.totalBytes)})',
+              style: typography.body.sm.copyWith(fontWeight: .w600),
+            ),
+            const SizedBox(width: 4),
+            _tierChip('all', 'All (${album.totalCount})'),
+            _tierChip('worst', 'Worst (${album.worstCount})'),
+            _tierChip('bad', 'Bad (${album.badCount})'),
+            _tierChip('average', 'Average (${album.averageCount})'),
+            _tierChip('best', 'Best (${album.bestCount})'),
+            if (album.unscoredCount > 0) _tierChip('unscored', 'Unscored (${album.unscoredCount})'),
+            FButton(
+              variant: .ghost,
+              size: .xs,
+              mainAxisSize: .min,
+              prefix: const Icon(FLucideIcons.x, size: 12),
+              onPress: () => _selectFilter(album: 'all', bucket: 'candidates', qualityTier: 'all'),
+              child: const Text('Clear Album'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildKpiRow(BuildContext context, double reclaimProgress) {
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 760;
+        final cards = [
+          _kpiCard(
+            context,
+            title: 'Library Scanned',
+            value: formatBytes(_summary.totalBytes),
+            subtitle: '${_summary.totalItems} items (${_summary.sourceMode})',
+            icon: FLucideIcons.hardDrive,
+          ),
+          _kpiCard(
+            context,
+            title: 'Recoverable Space',
+            value: formatBytes(_summary.recoverableBytes),
+            subtitle: '${_summary.pendingCleanupCount} pending review',
+            icon: FLucideIcons.sparkles,
+          ),
+          FCard(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: .start,
+                spacing: 6,
+                children: [
+                  Row(
+                    mainAxisAlignment: .spaceBetween,
+                    children: [
+                      Text('Staged for Trash', style: typography.body.xs.copyWith(color: colors.mutedForeground)),
+                      Icon(FLucideIcons.trash2, size: 15, color: colors.destructive),
+                    ],
+                  ),
+                  Text(
+                    formatBytes(_summary.stagedTrashBytes),
+                    style: typography.display.sm.copyWith(fontWeight: .w700),
+                  ),
+                  FDeterminateProgress(value: reclaimProgress),
+                  Text(
+                    '${_summary.stagedTrashCount} item(s) ready for Photos album',
+                    style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          _kpiCard(
+            context,
+            title: 'Anti-Regret Protected',
+            value: '${_summary.protectedCount}',
+            subtitle: 'Favorites, faces, albums & docs',
+            icon: FLucideIcons.shieldCheck,
+          ),
+        ];
+
+        if (compact) {
+          return Column(
+            spacing: 10,
+            children: cards.map((c) => SizedBox(width: double.infinity, child: c)).toList(),
+          );
+        }
+
+        return Row(
+          spacing: 12,
+          children: cards.map((c) => Expanded(child: c)).toList(),
+        );
+      },
+    );
+  }
+
+  Widget _kpiCard(
+    BuildContext context, {
+    required String title,
+    required String value,
+    required String subtitle,
+    required IconData icon,
+  }) {
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+    return FCard(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: .start,
+          spacing: 6,
+          children: [
+            Row(
+              mainAxisAlignment: .spaceBetween,
+              children: [
+                Text(title, style: typography.body.xs.copyWith(color: colors.mutedForeground)),
+                Icon(icon, size: 15, color: colors.mutedForeground),
+              ],
+            ),
+            Text(value, style: typography.display.sm.copyWith(fontWeight: .w700)),
+            Text(subtitle, style: typography.body.xs.copyWith(color: colors.mutedForeground)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFilterToolbar(BuildContext context) => Column(
+    crossAxisAlignment: .start,
+    spacing: 8,
+    children: [
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: .center,
+        children: [
+          SizedBox(
+            width: 260,
+            child: FTextField(
+              size: .sm,
+              control: .managed(
+                controller: _searchController,
+                onChange: (value) {
+                  _searchDebounce?.cancel();
+                  _searchDebounce = Timer(const Duration(milliseconds: 250), () {
+                    if (!mounted) return;
+                    setState(() => _searchQuery = value.text);
+                    _fetchPhotos();
+                  });
+                },
+              ),
+              hint: _nlSearchActive
+                  ? 'e.g. blurry Goa without family...'
+                  : 'Search filename, album, OCR text...',
+              prefixBuilder: (ctx, style, variants) => FTextField.prefixIconBuilder(
+                ctx,
+                style,
+                variants,
+                const Icon(FLucideIcons.search),
+              ),
+              clearable: (v) => v.text.isNotEmpty,
+            ),
+          ),
+          FButton(
+            variant: _nlSearchActive ? .primary : .outline,
+            size: .xs,
+            mainAxisSize: .min,
+            prefix: const Icon(FLucideIcons.sparkles, size: 12),
+            onPress: () {
+              setState(() => _nlSearchActive = !_nlSearchActive);
+              _fetchPhotos();
+            },
+            child: Text(_nlSearchActive ? 'Smart Search: ON' : 'Ask Library (NL)'),
+          ),
+          _mediaChip('all', 'All Media'),
+          _mediaChip('photo', 'Photos Only'),
+          _mediaChip('video', 'Videos Only'),
+          FButton(
+            variant: _liveOnly ? .primary : .outline,
+            size: .xs,
+            mainAxisSize: .min,
+            onPress: () => _selectFilter(liveOnly: !_liveOnly),
+            child: Text('Live (${_summary.livePhotoCount})'),
+          ),
+          FButton(
+            variant: _nonCameraOnly ? .primary : .outline,
+            size: .xs,
+            mainAxisSize: .min,
+            onPress: () => _selectFilter(nonCameraOnly: !_nonCameraOnly),
+            child: Text('No EXIF (${_summary.nonCameraCount})'),
+          ),
+          if (_activeTrip != null)
+            FButton(
+              variant: .secondary,
+              size: .xs,
+              mainAxisSize: .min,
+              prefix: const Icon(FLucideIcons.x, size: 12),
+              onPress: () => _selectFilter(clearTrip: true),
+              child: Text('Trip: ${_activeTrip!.title}'),
+            ),
+          FButton(
+            variant: _selectMode ? .primary : .outline,
+            size: .xs,
+            mainAxisSize: .min,
+            prefix: const Icon(FLucideIcons.check, size: 12),
+            onPress: () => setState(() => _selectMode = !_selectMode),
+            child: Text(_selectMode ? 'Select: ON' : 'Multi-Select'),
+          ),
+          FButton(
+            variant: .outline,
+            size: .xs,
+            mainAxisSize: .min,
+            prefix: const Icon(FLucideIcons.sparkles, size: 12),
+            onPress: _analyzingBatch ? null : () => _analyzeBatch(),
+            child: Text(_analyzingBatch ? 'Running OCR/AI...' : 'Run OCR/AI (Top 12)'),
+          ),
+          if (_selectedYear != 'all')
+            FButton(
+              variant: .secondary,
+              size: .xs,
+              mainAxisSize: .min,
+              prefix: const Icon(FLucideIcons.x, size: 12),
+              onPress: () => _selectFilter(year: 'all'),
+              child: Text('Year: $_selectedYear'),
+            ),
+        ],
+      ),
+      if (_nlSearchActive && _nlInterpreted.isNotEmpty)
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          crossAxisAlignment: .center,
+          children: [
+            Text(
+              'Interpreted:',
+              style: context.theme.typography.body.xs.copyWith(color: context.theme.colors.mutedForeground),
+            ),
+            for (final token in _nlInterpreted)
+              FBadge(variant: .secondary, child: Text(token)),
+          ],
+        ),
+      Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        crossAxisAlignment: .center,
+        children: [
+          _tierChip('all', 'All Quality'),
+          _tierChip('worst', 'Worst'),
+          _tierChip('bad', 'Bad'),
+          _tierChip('average', 'Average'),
+          _tierChip('best', 'Best'),
+          _tierChip('unscored', 'Unscored'),
+          const SizedBox(width: 8),
+          _sortChip('roi', 'Top Space Savers'),
+          _sortChip('size', 'Largest'),
+          _sortChip('worst_score', 'Worst First'),
+          _sortChip('best_score', 'Best First'),
+          _sortChip('newest', 'Newest'),
+          if (_qualityTier == 'worst' && _items.isNotEmpty)
+            FButton(
+              variant: .destructive,
+              size: .xs,
+              mainAxisSize: .min,
+              onPress: () => _setBatchTriage(
+                _items.where((i) => i.triageStatus != 'protect').map((i) => i.uuid).toList(),
+                'trash',
+              ),
+              child: const Text('Trash All Worst in View'),
+            ),
+        ],
+      ),
+    ],
+  );
+
+  Widget _mediaChip(String value, String label) => FButton(
+    variant: _mediaType == value ? .secondary : .outline,
+    size: .xs,
+    mainAxisSize: .min,
+    onPress: () => _selectFilter(mediaType: value),
+    child: Text(label),
+  );
+
+  Widget _tierChip(String value, String label) => FButton(
+    variant: _qualityTier == value ? .primary : .outline,
+    size: .xs,
+    mainAxisSize: .min,
+    onPress: () => _selectFilter(qualityTier: value),
+    child: Text(label),
+  );
+
+  Widget _sortChip(String value, String label) => FButton(
+    variant: _sort == value ? .primary : .outline,
+    size: .xs,
+    mainAxisSize: .min,
+    onPress: () {
+      setState(() => _sort = value);
+      _fetchPhotos();
+    },
+    child: Text(label),
+  );
+
+  Widget _buildUnscannedState(BuildContext context) {
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: FCard(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: .min,
+              crossAxisAlignment: .start,
+              spacing: 14,
+              children: [
+                Row(
+                  spacing: 10,
+                  children: [
+                    Icon(FLucideIcons.sparkles, size: 22, color: colors.primary),
+                    Text('Ready to Inspect Your Library', style: typography.display.sm.copyWith(fontWeight: .w700)),
+                  ],
+                ),
+                Text(
+                  'Scan Apple Photos read-only using osxphotos to rank blurry shots, large videos, '
+                  'burst extras, and screenshots by recoverable iCloud space—or try Demo Mode first.',
+                  style: typography.body.sm.copyWith(color: colors.mutedForeground),
+                ),
+                Row(
+                  spacing: 10,
+                  children: [
+                    FButton(
+                      variant: .primary,
+                      size: .sm,
+                      mainAxisSize: .min,
+                      prefix: const Icon(FLucideIcons.refreshCw, size: 15),
+                      onPress: _scanning ? null : () => _runScan('auto'),
+                      child: Text(_scanning ? 'Scanning...' : 'Scan Apple Photos'),
+                    ),
+                    FButton(
+                      variant: .outline,
+                      size: .sm,
+                      mainAxisSize: .min,
+                      onPress: _scanning ? null : () => _runScan('demo'),
+                      child: const Text('Load Demo Library'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDisconnectedState(BuildContext context) {
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
+        child: FCard(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: .min,
+              crossAxisAlignment: .start,
+              spacing: 14,
+              children: [
+                FAlert(
+                  variant: .destructive,
+                  title: const Text('Backend Not Reachable'),
+                  subtitle: Text(_connectionError ?? 'Could not connect to ${_api.baseUrl}'),
+                ),
+                Text(
+                  'Start the FastAPI backend in your Mac Terminal:',
+                  style: typography.body.sm.copyWith(fontWeight: .w600),
+                ),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: colors.muted,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: colors.border),
+                  ),
+                  child: SelectableText(
+                    'cd /Users/sunil/IdeaProjects/dev-projects/dev-osx-photos/backend\nuv run backend',
+                    style: typography.body.xs,
+                  ),
+                ),
+                FButton(
+                  variant: .primary,
+                  size: .sm,
+                  mainAxisSize: .min,
+                  prefix: const Icon(FLucideIcons.refreshCw, size: 15),
+                  onPress: _loadInitial,
+                  child: const Text('Retry Connection'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

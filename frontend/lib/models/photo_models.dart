@@ -1,0 +1,756 @@
+class ScoreBreakdown {
+  final double? overall;
+  final double? failure;
+  final double? noise;
+  final double? lowLight;
+  final double? curation;
+  final double? behavioral;
+
+  const ScoreBreakdown({
+    this.overall,
+    this.failure,
+    this.noise,
+    this.lowLight,
+    this.curation,
+    this.behavioral,
+  });
+
+  factory ScoreBreakdown.fromJson(Map<String, dynamic> json) => ScoreBreakdown(
+    overall: (json['overall'] as num?)?.toDouble(),
+    failure: (json['failure'] as num?)?.toDouble(),
+    noise: (json['noise'] as num?)?.toDouble(),
+    lowLight: (json['low_light'] as num?)?.toDouble(),
+    curation: (json['curation'] as num?)?.toDouble(),
+    behavioral: (json['behavioral'] as num?)?.toDouble(),
+  );
+}
+
+class PhotoItem {
+  final String uuid;
+  final String filename;
+  final String mediaType;
+  final String dateIso;
+  final int sizeBytes;
+  final bool isFavorite;
+  final bool isScreenshot;
+  final bool isBurst;
+  final bool isLivePhoto;
+  final int liveVideoBytes;
+  final bool isNonCamera;
+  final String? cameraMake;
+  final String? cameraModel;
+  final String? placeName;
+  final List<String> albums;
+  final List<String> persons;
+  final List<String> labels;
+  final ScoreBreakdown scores;
+  final String qualityBucket;
+  final String qualityTier;
+  final List<String> cleanupReasons;
+  final List<String> protectedReasons;
+  final double roiScore;
+  final String triageStatus;
+  final bool hasLocalPreview;
+  final String? ocrText;
+  final String? docCategory;
+  final String? aiVerdict;
+  final String? aiReason;
+  final String? aiModel;
+
+  const PhotoItem({
+    required this.uuid,
+    required this.filename,
+    required this.mediaType,
+    required this.dateIso,
+    required this.sizeBytes,
+    required this.isFavorite,
+    required this.isScreenshot,
+    required this.isBurst,
+    this.isLivePhoto = false,
+    this.liveVideoBytes = 0,
+    this.isNonCamera = false,
+    this.cameraMake,
+    this.cameraModel,
+    this.placeName,
+    required this.albums,
+    required this.persons,
+    required this.labels,
+    required this.scores,
+    required this.qualityBucket,
+    this.qualityTier = 'unscored',
+    required this.cleanupReasons,
+    required this.protectedReasons,
+    required this.roiScore,
+    required this.triageStatus,
+    required this.hasLocalPreview,
+    this.ocrText,
+    this.docCategory,
+    this.aiVerdict,
+    this.aiReason,
+    this.aiModel,
+  });
+
+  factory PhotoItem.fromJson(Map<String, dynamic> json) => PhotoItem(
+    uuid: json['uuid'] as String,
+    filename: json['filename'] as String,
+    mediaType: json['media_type'] as String,
+    dateIso: json['date_iso'] as String? ?? '',
+    sizeBytes: (json['size_bytes'] as num?)?.toInt() ?? 0,
+    isFavorite: json['is_favorite'] as bool? ?? false,
+    isScreenshot: json['is_screenshot'] as bool? ?? false,
+    isBurst: json['is_burst'] as bool? ?? false,
+    isLivePhoto: json['is_live_photo'] as bool? ?? false,
+    liveVideoBytes: (json['live_video_bytes'] as num?)?.toInt() ?? 0,
+    isNonCamera: json['is_non_camera'] as bool? ?? false,
+    cameraMake: json['camera_make'] as String?,
+    cameraModel: json['camera_model'] as String?,
+    placeName: json['place_name'] as String?,
+    albums: _stringList(json['albums']),
+    persons: _stringList(json['persons']),
+    labels: _stringList(json['labels']),
+    scores: ScoreBreakdown.fromJson((json['scores'] as Map<String, dynamic>?) ?? const {}),
+    qualityBucket: json['quality_bucket'] as String? ?? 'keeper',
+    qualityTier: json['quality_tier'] as String? ?? 'unscored',
+    cleanupReasons: _stringList(json['cleanup_reasons']),
+    protectedReasons: _stringList(json['protected_reasons']),
+    roiScore: (json['roi_score'] as num?)?.toDouble() ?? 0.0,
+    triageStatus: json['triage_status'] as String? ?? 'pending',
+    hasLocalPreview: json['has_local_preview'] as bool? ?? false,
+    ocrText: json['ocr_text'] as String?,
+    docCategory: json['doc_category'] as String?,
+    aiVerdict: json['ai_verdict'] as String?,
+    aiReason: json['ai_reason'] as String?,
+    aiModel: json['ai_model'] as String?,
+  );
+
+  PhotoItem copyWith({
+    String? triageStatus,
+    String? ocrText,
+    String? docCategory,
+    String? aiVerdict,
+    String? aiReason,
+    String? aiModel,
+  }) => PhotoItem(
+    uuid: uuid,
+    filename: filename,
+    mediaType: mediaType,
+    dateIso: dateIso,
+    sizeBytes: sizeBytes,
+    isFavorite: isFavorite,
+    isScreenshot: isScreenshot,
+    isBurst: isBurst,
+    isLivePhoto: isLivePhoto,
+    liveVideoBytes: liveVideoBytes,
+    isNonCamera: isNonCamera,
+    cameraMake: cameraMake,
+    cameraModel: cameraModel,
+    placeName: placeName,
+    albums: albums,
+    persons: persons,
+    labels: labels,
+    scores: scores,
+    qualityBucket: qualityBucket,
+    qualityTier: qualityTier,
+    cleanupReasons: cleanupReasons,
+    protectedReasons: protectedReasons,
+    roiScore: roiScore,
+    triageStatus: triageStatus ?? this.triageStatus,
+    hasLocalPreview: hasLocalPreview,
+    ocrText: ocrText ?? this.ocrText,
+    docCategory: docCategory ?? this.docCategory,
+    aiVerdict: aiVerdict ?? this.aiVerdict,
+    aiReason: aiReason ?? this.aiReason,
+    aiModel: aiModel ?? this.aiModel,
+  );
+
+  static List<String> _stringList(Object? raw) =>
+      raw is List ? raw.map((e) => e.toString()).toList() : const [];
+}
+
+class BucketStats {
+  final String bucket;
+  final String label;
+  final int count;
+  final int totalBytes;
+
+  const BucketStats({
+    required this.bucket,
+    required this.label,
+    required this.count,
+    required this.totalBytes,
+  });
+
+  factory BucketStats.fromJson(Map<String, dynamic> json) => BucketStats(
+    bucket: json['bucket'] as String,
+    label: json['label'] as String,
+    count: (json['count'] as num?)?.toInt() ?? 0,
+    totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+  );
+}
+
+class TierStats {
+  final String tier;
+  final String label;
+  final int count;
+  final int totalBytes;
+
+  const TierStats({
+    required this.tier,
+    required this.label,
+    required this.count,
+    required this.totalBytes,
+  });
+
+  factory TierStats.fromJson(Map<String, dynamic> json) => TierStats(
+    tier: json['tier'] as String,
+    label: json['label'] as String,
+    count: (json['count'] as num?)?.toInt() ?? 0,
+    totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+  );
+}
+
+class AlbumSummary {
+  final String name;
+  final int totalCount;
+  final int totalBytes;
+  final int bestCount;
+  final int averageCount;
+  final int badCount;
+  final int worstCount;
+  final int unscoredCount;
+
+  const AlbumSummary({
+    required this.name,
+    required this.totalCount,
+    required this.totalBytes,
+    required this.bestCount,
+    required this.averageCount,
+    required this.badCount,
+    required this.worstCount,
+    required this.unscoredCount,
+  });
+
+  factory AlbumSummary.fromJson(Map<String, dynamic> json) => AlbumSummary(
+    name: json['name'] as String,
+    totalCount: (json['total_count'] as num?)?.toInt() ?? 0,
+    totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+    bestCount: (json['best_count'] as num?)?.toInt() ?? 0,
+    averageCount: (json['average_count'] as num?)?.toInt() ?? 0,
+    badCount: (json['bad_count'] as num?)?.toInt() ?? 0,
+    worstCount: (json['worst_count'] as num?)?.toInt() ?? 0,
+    unscoredCount: (json['unscored_count'] as num?)?.toInt() ?? 0,
+  );
+}
+
+class LibrarySummary {
+  final String sourceMode;
+  final String? libraryPath;
+  final String? lastScannedAt;
+  final int totalItems;
+  final int totalBytes;
+  final int recoverableBytes;
+  final int stagedTrashCount;
+  final int stagedTrashBytes;
+  final int keptCount;
+  final int protectedCount;
+  final int pendingCleanupCount;
+  final int livePhotoCount;
+  final int liveVideoBytes;
+  final int nonCameraCount;
+  final List<BucketStats> buckets;
+  final List<TierStats> tiers;
+
+  const LibrarySummary({
+    required this.sourceMode,
+    this.libraryPath,
+    this.lastScannedAt,
+    required this.totalItems,
+    required this.totalBytes,
+    required this.recoverableBytes,
+    required this.stagedTrashCount,
+    required this.stagedTrashBytes,
+    required this.keptCount,
+    required this.protectedCount,
+    required this.pendingCleanupCount,
+    this.livePhotoCount = 0,
+    this.liveVideoBytes = 0,
+    this.nonCameraCount = 0,
+    required this.buckets,
+    this.tiers = const [],
+  });
+
+  factory LibrarySummary.empty() => const LibrarySummary(
+    sourceMode: 'unscanned',
+    totalItems: 0,
+    totalBytes: 0,
+    recoverableBytes: 0,
+    stagedTrashCount: 0,
+    stagedTrashBytes: 0,
+    keptCount: 0,
+    protectedCount: 0,
+    pendingCleanupCount: 0,
+    buckets: [],
+  );
+
+  factory LibrarySummary.fromJson(Map<String, dynamic> json) => LibrarySummary(
+    sourceMode: json['source_mode'] as String? ?? 'unscanned',
+    libraryPath: json['library_path'] as String?,
+    lastScannedAt: json['last_scanned_at'] as String?,
+    totalItems: (json['total_items'] as num?)?.toInt() ?? 0,
+    totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+    recoverableBytes: (json['recoverable_bytes'] as num?)?.toInt() ?? 0,
+    stagedTrashCount: (json['staged_trash_count'] as num?)?.toInt() ?? 0,
+    stagedTrashBytes: (json['staged_trash_bytes'] as num?)?.toInt() ?? 0,
+    keptCount: (json['kept_count'] as num?)?.toInt() ?? 0,
+    protectedCount: (json['protected_count'] as num?)?.toInt() ?? 0,
+    pendingCleanupCount: (json['pending_cleanup_count'] as num?)?.toInt() ?? 0,
+    livePhotoCount: (json['live_photo_count'] as num?)?.toInt() ?? 0,
+    liveVideoBytes: (json['live_video_bytes'] as num?)?.toInt() ?? 0,
+    nonCameraCount: (json['non_camera_count'] as num?)?.toInt() ?? 0,
+    buckets: (json['buckets'] as List? ?? const [])
+        .map((e) => BucketStats.fromJson(e as Map<String, dynamic>))
+        .toList(),
+    tiers: (json['tiers'] as List? ?? const [])
+        .map((e) => TierStats.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
+class ScanThresholds {
+  final double overallThreshold;
+  final double failureThreshold;
+  final int minVideoMb;
+  final bool protectPeople;
+  final bool protectAlbums;
+
+  const ScanThresholds({
+    this.overallThreshold = 0.25,
+    this.failureThreshold = -0.40,
+    this.minVideoMb = 100,
+    this.protectPeople = true,
+    this.protectAlbums = true,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'overall_threshold': overallThreshold,
+    'failure_threshold': failureThreshold,
+    'min_video_mb': minVideoMb,
+    'protect_people': protectPeople,
+    'protect_albums': protectAlbums,
+  };
+}
+
+class PhotoListPage {
+  final List<PhotoItem> items;
+  final int total;
+
+  const PhotoListPage({required this.items, required this.total});
+}
+
+class ScanOutcome {
+  final LibrarySummary summary;
+  final String? warning;
+
+  const ScanOutcome({required this.summary, this.warning});
+}
+
+class StageAlbumOutcome {
+  final String albumName;
+  final int stagedCount;
+  final int estimatedBytes;
+  final bool simulated;
+  final String message;
+
+  const StageAlbumOutcome({
+    required this.albumName,
+    required this.stagedCount,
+    required this.estimatedBytes,
+    required this.simulated,
+    required this.message,
+  });
+
+  factory StageAlbumOutcome.fromJson(Map<String, dynamic> json) => StageAlbumOutcome(
+    albumName: json['album_name'] as String,
+    stagedCount: (json['staged_count'] as num?)?.toInt() ?? 0,
+    estimatedBytes: (json['estimated_bytes'] as num?)?.toInt() ?? 0,
+    simulated: json['simulated'] as bool? ?? false,
+    message: json['message'] as String? ?? '',
+  );
+}
+
+class DeleteOutcome {
+  final int deletedCount;
+  final int estimatedBytes;
+  final bool simulated;
+  final String message;
+  final LibrarySummary summary;
+
+  const DeleteOutcome({
+    required this.deletedCount,
+    required this.estimatedBytes,
+    required this.simulated,
+    required this.message,
+    required this.summary,
+  });
+
+  factory DeleteOutcome.fromJson(Map<String, dynamic> json) => DeleteOutcome(
+    deletedCount: (json['deleted_count'] as num?)?.toInt() ?? 0,
+    estimatedBytes: (json['estimated_bytes'] as num?)?.toInt() ?? 0,
+    simulated: json['simulated'] as bool? ?? false,
+    message: json['message'] as String? ?? '',
+    summary: LibrarySummary.fromJson(json['summary'] as Map<String, dynamic>),
+  );
+}
+
+class PhotoCluster {
+  final String clusterId;
+  final String title;
+  final String capturedAt;
+  final String winnerUuid;
+  final List<String> extraUuids;
+  final int recoverableBytes;
+  final String? aiPickUuid;
+  final String? aiPickReason;
+  final List<PhotoItem> items;
+
+  const PhotoCluster({
+    required this.clusterId,
+    required this.title,
+    required this.capturedAt,
+    required this.winnerUuid,
+    required this.extraUuids,
+    required this.recoverableBytes,
+    this.aiPickUuid,
+    this.aiPickReason,
+    required this.items,
+  });
+
+  factory PhotoCluster.fromJson(Map<String, dynamic> json) => PhotoCluster(
+    clusterId: json['cluster_id'] as String,
+    title: json['title'] as String,
+    capturedAt: json['captured_at'] as String? ?? '',
+    winnerUuid: json['winner_uuid'] as String,
+    extraUuids: (json['extra_uuids'] as List? ?? const []).map((e) => e.toString()).toList(),
+    recoverableBytes: (json['recoverable_bytes'] as num?)?.toInt() ?? 0,
+    aiPickUuid: json['ai_pick_uuid'] as String?,
+    aiPickReason: json['ai_pick_reason'] as String?,
+    items: (json['items'] as List? ?? const [])
+        .map((e) => PhotoItem.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
+class ClusterListOutcome {
+  final List<PhotoCluster> clusters;
+  final int totalRecoverableBytes;
+
+  const ClusterListOutcome({required this.clusters, required this.totalRecoverableBytes});
+
+  factory ClusterListOutcome.fromJson(Map<String, dynamic> json) => ClusterListOutcome(
+    clusters: (json['clusters'] as List? ?? const [])
+        .map((e) => PhotoCluster.fromJson(e as Map<String, dynamic>))
+        .toList(),
+    totalRecoverableBytes: (json['total_recoverable_bytes'] as num?)?.toInt() ?? 0,
+  );
+}
+
+class AiConfig {
+  final String provider;
+  final String model;
+  final String apiKey;
+  final String ollamaUrl;
+  final bool respectPiiGate;
+
+  const AiConfig({
+    this.provider = 'apple_vision',
+    this.model = '',
+    this.apiKey = '',
+    this.ollamaUrl = 'http://127.0.0.1:11434',
+    this.respectPiiGate = true,
+  });
+}
+
+class AiStatus {
+  final bool appleVisionAvailable;
+  final bool ollamaRunning;
+  final List<String> ollamaModels;
+  final bool mlxVlmAvailable;
+  final bool avconvertAvailable;
+
+  const AiStatus({
+    required this.appleVisionAvailable,
+    required this.ollamaRunning,
+    required this.ollamaModels,
+    this.mlxVlmAvailable = false,
+    required this.avconvertAvailable,
+  });
+
+  factory AiStatus.fromJson(Map<String, dynamic> json) => AiStatus(
+    appleVisionAvailable: json['apple_vision_available'] as bool? ?? false,
+    ollamaRunning: json['ollama_running'] as bool? ?? false,
+    ollamaModels: (json['ollama_models'] as List? ?? const []).map((e) => e.toString()).toList(),
+    mlxVlmAvailable: json['mlx_vlm_available'] as bool? ?? false,
+    avconvertAvailable: json['avconvert_available'] as bool? ?? false,
+  );
+}
+
+class AiAnalyzeOutcome {
+  final int analyzedCount;
+  final int skippedPiiCount;
+  final String provider;
+  final List<PhotoItem> items;
+
+  const AiAnalyzeOutcome({
+    required this.analyzedCount,
+    required this.skippedPiiCount,
+    required this.provider,
+    required this.items,
+  });
+
+  factory AiAnalyzeOutcome.fromJson(Map<String, dynamic> json) => AiAnalyzeOutcome(
+    analyzedCount: (json['analyzed_count'] as num?)?.toInt() ?? 0,
+    skippedPiiCount: (json['skipped_pii_count'] as num?)?.toInt() ?? 0,
+    provider: json['provider'] as String? ?? 'apple_vision',
+    items: (json['items'] as List? ?? const [])
+        .map((e) => PhotoItem.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
+class VideoRescueOutcome {
+  final String outputPath;
+  final int originalBytes;
+  final int outputBytes;
+  final int savedBytes;
+  final bool compressed;
+  final bool simulated;
+  final String message;
+
+  const VideoRescueOutcome({
+    required this.outputPath,
+    required this.originalBytes,
+    required this.outputBytes,
+    required this.savedBytes,
+    required this.compressed,
+    required this.simulated,
+    required this.message,
+  });
+
+  factory VideoRescueOutcome.fromJson(Map<String, dynamic> json) => VideoRescueOutcome(
+    outputPath: json['output_path'] as String,
+    originalBytes: (json['original_bytes'] as num?)?.toInt() ?? 0,
+    outputBytes: (json['output_bytes'] as num?)?.toInt() ?? 0,
+    savedBytes: (json['saved_bytes'] as num?)?.toInt() ?? 0,
+    compressed: json['compressed'] as bool? ?? false,
+    simulated: json['simulated'] as bool? ?? false,
+    message: json['message'] as String? ?? '',
+  );
+}
+
+class YearStats {
+  final String year;
+  final int totalCount;
+  final int totalBytes;
+  final int recoverableBytes;
+  final int worstCount;
+  final int badCount;
+  final int averageCount;
+  final int bestCount;
+
+  const YearStats({
+    required this.year,
+    required this.totalCount,
+    required this.totalBytes,
+    required this.recoverableBytes,
+    required this.worstCount,
+    required this.badCount,
+    required this.averageCount,
+    required this.bestCount,
+  });
+
+  factory YearStats.fromJson(Map<String, dynamic> json) => YearStats(
+    year: json['year'] as String,
+    totalCount: (json['total_count'] as num?)?.toInt() ?? 0,
+    totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+    recoverableBytes: (json['recoverable_bytes'] as num?)?.toInt() ?? 0,
+    worstCount: (json['worst_count'] as num?)?.toInt() ?? 0,
+    badCount: (json['bad_count'] as num?)?.toInt() ?? 0,
+    averageCount: (json['average_count'] as num?)?.toInt() ?? 0,
+    bestCount: (json['best_count'] as num?)?.toInt() ?? 0,
+  );
+}
+
+class GoalPlanOutcome {
+  final int targetBytes;
+  final int plannedBytes;
+  final int itemCount;
+  final List<PhotoItem> items;
+
+  const GoalPlanOutcome({
+    required this.targetBytes,
+    required this.plannedBytes,
+    required this.itemCount,
+    required this.items,
+  });
+
+  factory GoalPlanOutcome.fromJson(Map<String, dynamic> json) => GoalPlanOutcome(
+    targetBytes: (json['target_bytes'] as num?)?.toInt() ?? 0,
+    plannedBytes: (json['planned_bytes'] as num?)?.toInt() ?? 0,
+    itemCount: (json['item_count'] as num?)?.toInt() ?? 0,
+    items: (json['items'] as List? ?? const [])
+        .map((e) => PhotoItem.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
+class TripSummary {
+  final String tripId;
+  final String title;
+  final String? placeName;
+  final String startDate;
+  final String endDate;
+  final int totalCount;
+  final int totalBytes;
+  final int recoverableBytes;
+  final int worstCount;
+  final int badCount;
+  final int bestCount;
+
+  const TripSummary({
+    required this.tripId,
+    required this.title,
+    this.placeName,
+    required this.startDate,
+    required this.endDate,
+    required this.totalCount,
+    required this.totalBytes,
+    required this.recoverableBytes,
+    this.worstCount = 0,
+    this.badCount = 0,
+    this.bestCount = 0,
+  });
+
+  factory TripSummary.fromJson(Map<String, dynamic> json) => TripSummary(
+    tripId: json['trip_id'] as String,
+    title: json['title'] as String,
+    placeName: json['place_name'] as String?,
+    startDate: json['start_date'] as String? ?? '',
+    endDate: json['end_date'] as String? ?? '',
+    totalCount: (json['total_count'] as num?)?.toInt() ?? 0,
+    totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+    recoverableBytes: (json['recoverable_bytes'] as num?)?.toInt() ?? 0,
+    worstCount: (json['worst_count'] as num?)?.toInt() ?? 0,
+    badCount: (json['bad_count'] as num?)?.toInt() ?? 0,
+    bestCount: (json['best_count'] as num?)?.toInt() ?? 0,
+  );
+}
+
+class NaturalSearchOutcome {
+  final String query;
+  final List<String> interpretedFilters;
+  final int total;
+  final List<PhotoItem> items;
+
+  const NaturalSearchOutcome({
+    required this.query,
+    required this.interpretedFilters,
+    required this.total,
+    required this.items,
+  });
+
+  factory NaturalSearchOutcome.fromJson(Map<String, dynamic> json) => NaturalSearchOutcome(
+    query: json['query'] as String? ?? '',
+    interpretedFilters: (json['interpreted_filters'] as List? ?? const [])
+        .map((e) => e.toString())
+        .toList(),
+    total: (json['total'] as num?)?.toInt() ?? 0,
+    items: (json['items'] as List? ?? const [])
+        .map((e) => PhotoItem.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
+class AuditLogEntry {
+  final int id;
+  final String deletedAt;
+  final int deletedCount;
+  final int totalBytes;
+  final bool simulated;
+  final List<String> filenames;
+  final List<String> reasons;
+
+  const AuditLogEntry({
+    required this.id,
+    required this.deletedAt,
+    required this.deletedCount,
+    required this.totalBytes,
+    required this.simulated,
+    required this.filenames,
+    required this.reasons,
+  });
+
+  factory AuditLogEntry.fromJson(Map<String, dynamic> json) => AuditLogEntry(
+    id: (json['id'] as num?)?.toInt() ?? 0,
+    deletedAt: json['deleted_at'] as String? ?? '',
+    deletedCount: (json['deleted_count'] as num?)?.toInt() ?? 0,
+    totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+    simulated: json['simulated'] as bool? ?? false,
+    filenames: (json['filenames'] as List? ?? const []).map((e) => e.toString()).toList(),
+    reasons: (json['reasons'] as List? ?? const []).map((e) => e.toString()).toList(),
+  );
+}
+
+class AuditLogOutcome {
+  final int totalDeletedCount;
+  final int totalReclaimedBytes;
+  final List<AuditLogEntry> entries;
+
+  const AuditLogOutcome({
+    required this.totalDeletedCount,
+    required this.totalReclaimedBytes,
+    required this.entries,
+  });
+
+  factory AuditLogOutcome.fromJson(Map<String, dynamic> json) => AuditLogOutcome(
+    totalDeletedCount: (json['total_deleted_count'] as num?)?.toInt() ?? 0,
+    totalReclaimedBytes: (json['total_reclaimed_bytes'] as num?)?.toInt() ?? 0,
+    entries: (json['entries'] as List? ?? const [])
+        .map((e) => AuditLogEntry.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
+String formatBytes(int bytes) {
+  if (bytes <= 0) return '0 MB';
+  const kb = 1024;
+  const mb = kb * 1024;
+  const gb = mb * 1024;
+  if (bytes >= gb) return '${(bytes / gb).toStringAsFixed(2)} GB';
+  if (bytes >= mb) return '${(bytes / mb).toStringAsFixed(1)} MB';
+  return '${(bytes / kb).toStringAsFixed(0)} KB';
+}
+
+String formatShortDate(String iso) {
+  if (iso.isEmpty) return 'Unknown date';
+  return iso.length >= 10 ? iso.substring(0, 10) : iso;
+}
+
+String bucketTitle(String bucket) => switch (bucket) {
+  'candidates' => 'All Cleanup Candidates',
+  'large_video' => 'Large Videos',
+  'blurry' => 'Blurry & Low Quality',
+  'screenshot' => 'Screenshots',
+  'downloaded_junk' => 'Downloaded & Chat Junk',
+  'burst_extra' => 'Burst Extras',
+  'keeper' => 'Keepers & Protected',
+  _ => 'All Media',
+};
+
+String qualityTierLabel(String tier) => switch (tier) {
+  'best' => 'Best',
+  'average' => 'Average',
+  'bad' => 'Bad',
+  'worst' => 'Worst',
+  'unscored' => 'Unscored',
+  _ => 'All Quality',
+};

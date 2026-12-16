@@ -1,0 +1,35 @@
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: dev-osx-photos
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8000}:8000"
+    environment:
+      DEV_OSX_PHOTOS_DB: /data/dev_osx_photos.db
+      DEV_OSX_PHOTOS_WEB_DIR: /app/frontend/build/web
+      DEV_OSX_PHOTOS_CORS_ORIGINS: ${DEV_OSX_PHOTOS_CORS_ORIGINS:-}
+    volumes:
+      - photos_cache:/data
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: dev-osx-photos-caddy
+    restart: unless-stopped
+    profiles: ["proxy"]
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  photos_cache:
+  caddy_data:
+  caddy_config:

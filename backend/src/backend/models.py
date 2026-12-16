@@ -1,0 +1,398 @@
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+QualityBucket = Literal[
+    "blurry",
+    "large_video",
+    "screenshot",
+    "downloaded_junk",
+    "burst_extra",
+    "keeper",
+]
+
+QualityTier = Literal["best", "average", "bad", "worst", "unscored"]
+TriageStatus = Literal["pending", "keep", "trash", "protect"]
+ScanMode = Literal["auto", "photos", "demo"]
+SortOption = Literal["roi", "size", "worst_score", "best_score", "newest"]
+
+
+class ScoreBreakdown(BaseModel):
+    """Subset of Apple Photos ML quality metrics exposed via osxphotos."""
+
+    overall: float | None = None
+    failure: float | None = None
+    noise: float | None = None
+    low_light: float | None = None
+    curation: float | None = None
+    behavioral: float | None = None
+
+
+class PhotoItem(BaseModel):
+    """Normalized media item returned by the API and persisted in SQLite."""
+
+    uuid: str
+    filename: str
+    media_type: Literal["photo", "video"]
+    date_iso: str
+    size_bytes: int
+    is_favorite: bool = False
+    is_screenshot: bool = False
+    is_burst: bool = False
+    is_live_photo: bool = False
+    live_video_bytes: int = 0
+    is_non_camera: bool = False
+    camera_make: str | None = None
+    camera_model: str | None = None
+    place_name: str | None = None
+    latitude: float | None = None
+    longitude: float | None = None
+    albums: list[str] = Field(default_factory=list)
+    persons: list[str] = Field(default_factory=list)
+    labels: list[str] = Field(default_factory=list)
+    scores: ScoreBreakdown = Field(default_factory=ScoreBreakdown)
+    quality_bucket: QualityBucket = "keeper"
+    quality_tier: QualityTier = "unscored"
+    cleanup_reasons: list[str] = Field(default_factory=list)
+    protected_reasons: list[str] = Field(default_factory=list)
+    roi_score: float = 0.0
+    triage_status: TriageStatus = "pending"
+    has_local_preview: bool = False
+    preview_path: str | None = None
+    original_path: str | None = None
+    ocr_text: str | None = None
+    doc_category: str | None = None
+    ai_verdict: str | None = None
+    ai_reason: str | None = None
+    ai_model: str | None = None
+
+
+class BucketStats(BaseModel):
+    """Aggregate count and byte total for a single quality bucket."""
+
+    bucket: QualityBucket
+    label: str
+    count: int
+    total_bytes: int
+
+
+class TierStats(BaseModel):
+    """Aggregate count and byte total for a quality tier (best/average/bad/worst)."""
+
+    tier: QualityTier
+    label: str
+    count: int
+    total_bytes: int
+
+
+class AlbumSummary(BaseModel):
+    """Summary and quality breakdown for an existing Apple Photos album."""
+
+    name: str
+    total_count: int
+    total_bytes: int
+    best_count: int = 0
+    average_count: int = 0
+    bad_count: int = 0
+    worst_count: int = 0
+    unscored_count: int = 0
+
+
+class AlbumListResponse(BaseModel):
+    """List of existing albums and their quality stats."""
+
+    albums: list[AlbumSummary]
+
+
+class LibrarySummary(BaseModel):
+    """Top-level storage and quality summary for the dashboard."""
+
+    source_mode: Literal["photos", "demo", "unscanned"]
+    library_path: str | None = None
+    last_scanned_at: str | None = None
+    total_items: int
+    total_bytes: int
+    recoverable_bytes: int
+    staged_trash_count: int
+    staged_trash_bytes: int
+    kept_count: int
+    protected_count: int
+    pending_cleanup_count: int
+    live_photo_count: int = 0
+    live_video_bytes: int = 0
+    non_camera_count: int = 0
+    buckets: list[BucketStats]
+    tiers: list[TierStats] = Field(default_factory=list)
+
+
+class ScanThresholds(BaseModel):
+    """Configurable heuristics for classifying low-value or space-heavy assets."""
+
+    overall_threshold: float = Field(default=0.25, ge=0.0, le=1.0)
+    failure_threshold: float = Field(default=-0.4, ge=-1.0, le=1.0)
+    min_video_mb: int = Field(default=100, ge=10, le=5000)
+    protect_people: bool = True
+    protect_albums: bool = True
+
+
+class ScanRequest(BaseModel):
+    """Request payload for triggering a library scan."""
+
+    mode: ScanMode = "auto"
+    library_path: str | None = None
+    thresholds: ScanThresholds = Field(default_factory=ScanThresholds)
+
+
+class ScanResponse(BaseModel):
+    """Response returned after scanning a library."""
+
+    summary: LibrarySummary
+    warning: str | None = None
+
+
+class PhotoListResponse(BaseModel):
+    """Paginated photo list response."""
+
+    items: list[PhotoItem]
+    total: int
+    offset: int
+    limit: int
+
+
+class TriageUpdateRequest(BaseModel):
+    """Request to update triage status for one or more media items."""
+
+    uuids: list[str] = Field(min_length=1)
+    status: TriageStatus
+
+
+class TriageUpdateResponse(BaseModel):
+    """Response after updating triage decisions."""
+
+    updated_count: int
+    summary: LibrarySummary
+
+
+class StageAlbumRequest(BaseModel):
+    """Request to stage selected or trash-marked items into an Apple Photos album."""
+
+    album_name: str = Field(default="Review - AI Cleanup", min_length=1, max_length=120)
+    uuids: list[str] | None = None
+
+
+class StageAlbumResponse(BaseModel):
+    """Result of staging items into an Apple Photos album."""
+
+    album_name: str
+    staged_count: int
+    estimated_bytes: int
+    simulated: bool
+    message: str
+
+
+class DeletePhotosRequest(BaseModel):
+    """Request to delete marked-trash or explicit UUIDs via PhotoKit (moves to Recently Deleted)."""
+
+    uuids: list[str] | None = None
+
+
+class DeletePhotosResponse(BaseModel):
+    """Result of deleting items via PhotoKit."""
+
+    deleted_count: int
+    estimated_bytes: int
+    simulated: bool
+    message: str
+    summary: LibrarySummary
+
+
+class ClusterBuildRequest(BaseModel):
+    """Request to cluster visually similar / burst photos."""
+
+    time_window_sec: int = Field(default=180, ge=10, le=86400)
+    distance_threshold: float = Field(default=0.32, ge=0.05, le=1.5)
+    limit: int = Field(default=600, ge=10, le=5000)
+    album: str = "all"
+
+
+class PhotoCluster(BaseModel):
+    """Group of visually similar shots with an automatically chosen best pick."""
+
+    cluster_id: str
+    title: str
+    captured_at: str
+    winner_uuid: str
+    extra_uuids: list[str]
+    recoverable_bytes: int
+    ai_pick_uuid: str | None = None
+    ai_pick_reason: str | None = None
+    items: list[PhotoItem] = Field(default_factory=list)
+
+
+class ClusterListResponse(BaseModel):
+    """List of near-duplicate / burst clusters."""
+
+    clusters: list[PhotoCluster]
+    total_recoverable_bytes: int
+
+
+AiProvider = Literal["apple_vision", "mlx_vlm", "ollama", "gemini", "openai"]
+
+
+class AiAnalyzeRequest(BaseModel):
+    """Request to run OCR + optional Local/Frontier AI analysis on specific items."""
+
+    uuids: list[str] | None = None
+    provider: AiProvider = "apple_vision"
+    model: str | None = None
+    api_key: str | None = None
+    ollama_url: str = "http://127.0.0.1:11434"
+    respect_pii_gate: bool = True
+    limit: int = Field(default=20, ge=1, le=100)
+
+
+class AiAnalyzeResponse(BaseModel):
+    """Summary of an AI analysis batch."""
+
+    analyzed_count: int
+    skipped_pii_count: int
+    provider: AiProvider
+    items: list[PhotoItem]
+
+
+class AiClusterPickRequest(BaseModel):
+    """Request a contact-sheet Best-of-N tie-breaker for a cluster."""
+
+    provider: AiProvider = "ollama"
+    model: str | None = None
+    api_key: str | None = None
+    ollama_url: str = "http://127.0.0.1:11434"
+    respect_pii_gate: bool = True
+
+
+class AiStatusResponse(BaseModel):
+    """Availability status of local Apple Vision, MLX-VLM, Ollama, and macOS video tools."""
+
+    apple_vision_available: bool
+    mlx_vlm_available: bool = False
+    ollama_running: bool
+    ollama_models: list[str] = Field(default_factory=list)
+    avconvert_available: bool
+
+
+class VideoRescueRequest(BaseModel):
+    """Request to archive or compress a large video to a target local/SSD folder."""
+
+    dest_dir: str
+    compress_1080p: bool = False
+
+
+class VideoRescueResponse(BaseModel):
+    """Result of archiving or compressing a video."""
+
+    output_path: str
+    original_bytes: int
+    output_bytes: int
+    saved_bytes: int
+    compressed: bool
+    simulated: bool
+    message: str
+
+
+class YearStats(BaseModel):
+    """Storage and quality summary for a single calendar year."""
+
+    year: str
+    total_count: int
+    total_bytes: int
+    recoverable_bytes: int
+    worst_count: int
+    bad_count: int
+    average_count: int
+    best_count: int
+
+
+class AnalyticsResponse(BaseModel):
+    """Timeline analytics breakdown by year."""
+
+    years: list[YearStats]
+
+
+class GoalPlanRequest(BaseModel):
+    """Request to assemble an optimal cleanup queue to reclaim a target GB amount."""
+
+    target_gb: float = Field(default=10.0, ge=0.5, le=2000.0)
+    include_large_videos: bool = True
+    include_blurry: bool = True
+    include_screenshots: bool = True
+    include_downloaded_junk: bool = True
+    include_bursts: bool = True
+
+
+class GoalPlanResponse(BaseModel):
+    """Ordered cleanup plan hitting or approaching the storage goal."""
+
+    target_bytes: int
+    planned_bytes: int
+    item_count: int
+    items: list[PhotoItem]
+
+
+class TripSummary(BaseModel):
+    """Chronological and location-grouped trip or event cluster."""
+
+    trip_id: str
+    title: str
+    place_name: str | None = None
+    start_date: str
+    end_date: str
+    total_count: int
+    total_bytes: int
+    recoverable_bytes: int
+    worst_count: int = 0
+    bad_count: int = 0
+    best_count: int = 0
+
+
+class TripListResponse(BaseModel):
+    """List of detected trips and events."""
+
+    trips: list[TripSummary]
+
+
+class NaturalSearchRequest(BaseModel):
+    """Natural-language query against library metadata, OCR text, and scores."""
+
+    query: str = Field(min_length=1, max_length=300)
+    limit: int = Field(default=80, ge=1, le=200)
+
+
+class NaturalSearchResponse(BaseModel):
+    """Matched items plus a human-readable summary of interpreted query filters."""
+
+    query: str
+    interpreted_filters: list[str]
+    total: int
+    items: list[PhotoItem]
+
+
+class AuditLogEntry(BaseModel):
+    """Recorded deletion batch for user traceability."""
+
+    id: int
+    deleted_at: str
+    deleted_count: int
+    total_bytes: int
+    simulated: bool
+    filenames: list[str]
+    reasons: list[str]
+
+
+class AuditLogResponse(BaseModel):
+    """History of deletion batches and cumulative space reclaimed."""
+
+    total_deleted_count: int
+    total_reclaimed_bytes: int
+    entries: list[AuditLogEntry]

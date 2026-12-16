@@ -1,0 +1,36 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Editor / IDE
+.idea/
+.vscode/
+*.iml
+*.swp
+
+# Environment / Secrets
+.env
+.env.*
+!.env.example
+
+# Runtime PIDs and logs
+.run/
+
+# Python / Backend
+backend/.venv/
+backend/.cache/
+backend/**/__pycache__/
+backend/**/*.py[cod]
+backend/dist/
+backend/build/
+backend/*.egg-info/
+
+# Flutter / Frontend
+frontend/.dart_tool/
+frontend/.flutter-plugins-dependencies
+frontend/.pub-cache/
+frontend/.pub/
+frontend/build/
+frontend/coverage/
+frontend/.widget_preview/

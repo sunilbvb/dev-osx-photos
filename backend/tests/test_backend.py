@@ -1,0 +1,414 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from backend.ai_analyzer import classify_ocr_document, is_mlx_vlm_available, render_contact_sheet
+from backend.app import create_app
+from backend.cache import LibraryCache
+from backend.models import (
+    AiAnalyzeRequest,
+    AiClusterPickRequest,
+    ClusterBuildRequest,
+    DeletePhotosRequest,
+    GoalPlanRequest,
+    NaturalSearchRequest,
+    PhotoItem,
+    ScanRequest,
+    ScanThresholds,
+    ScoreBreakdown,
+    StageAlbumRequest,
+    TriageUpdateRequest,
+    VideoRescueRequest,
+)
+from backend.scoring import classify_and_score, compute_quality_tier
+
+
+def _route_endpoint(app, path: str, method: str = "GET"):
+    for route in app.routes:
+        if getattr(route, "path", None) == path and method in getattr(route, "methods", set()):
+            return route.endpoint
+    raise KeyError(f"Route {method} {path} not found")
+
+
+class ScoringTests(unittest.TestCase):
+    def test_favorite_and_person_are_protected(self) -> None:
+        item = PhotoItem(
+            uuid="U1",
+            filename="IMG_1.HEIC",
+            media_type="photo",
+            date_iso="2025-01-01T10:00:00Z",
+            size_bytes=5_000_000,
+            is_favorite=True,
+            persons=["Aarav"],
+            scores=ScoreBreakdown(overall=0.1, failure=-0.8),
+        )
+        scored = classify_and_score(item, ScanThresholds())
+        self.assertEqual(scored.quality_bucket, "keeper")
+        self.assertEqual(scored.roi_score, 0.0)
+        self.assertTrue(any("Favorite" in r for r in scored.protected_reasons))
+        self.assertTrue(any("Person" in r for r in scored.protected_reasons))
+
+    def test_blurry_photo_has_positive_roi_and_bucket(self) -> None:
+        item = PhotoItem(
+            uuid="U2",
+            filename="IMG_2.HEIC",
+            media_type="photo",
+            date_iso="2025-01-01T10:00:00Z",
+            size_bytes=4 * 1024 * 1024,
+            scores=ScoreBreakdown(overall=0.12, failure=-0.7),
+        )
+        scored = classify_and_score(item, ScanThresholds())
+        self.assertEqual(scored.quality_bucket, "blurry")
+        self.assertGreater(scored.roi_score, 0.0)
+        self.assertGreaterEqual(len(scored.cleanup_reasons), 2)
+
+    def test_receipt_screenshot_is_protected(self) -> None:
+        item = PhotoItem(
+            uuid="U3",
+            filename="IMG_3.PNG",
+            media_type="photo",
+            date_iso="2025-01-01T10:00:00Z",
+            size_bytes=2 * 1024 * 1024,
+            is_screenshot=True,
+            labels=["Document", "Receipt"],
+            scores=ScoreBreakdown(overall=0.15),
+        )
+        scored = classify_and_score(item, ScanThresholds())
+        self.assertEqual(scored.quality_bucket, "keeper")
+        self.assertTrue(any("receipt" in r.lower() for r in scored.protected_reasons))
+
+    def test_quality_tiers_cover_best_average_bad_worst_unscored(self) -> None:
+        self.assertEqual(compute_quality_tier(ScoreBreakdown(overall=0.85)), "best")
+        self.assertEqual(compute_quality_tier(ScoreBreakdown(overall=0.52)), "average")
+        self.assertEqual(compute_quality_tier(ScoreBreakdown(overall=0.28)), "bad")
+        self.assertEqual(compute_quality_tier(ScoreBreakdown(overall=0.14, failure=-0.7)), "worst")
+        self.assertEqual(compute_quality_tier(ScoreBreakdown()), "unscored")
+
+    def test_non_camera_downloaded_junk_classification(self) -> None:
+        item = PhotoItem(
+            uuid="U-WA",
+            filename="WA_IMG_2025.JPG",
+            media_type="photo",
+            date_iso="2025-02-10T10:00:00Z",
+            size_bytes=950_000,
+            is_screenshot=False,
+            camera_make=None,
+            camera_model=None,
+            scores=ScoreBreakdown(overall=0.45),
+        )
+        scored = classify_and_score(item, ScanThresholds())
+        self.assertTrue(scored.is_non_camera)
+        self.assertEqual(scored.quality_bucket, "downloaded_junk")
+        self.assertGreater(scored.roi_score, 0.0)
+
+
+class ApiAndCacheTests(unittest.TestCase):
+    def test_demo_scan_triage_thumbnail_and_stage_flow(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "test.db"
+            app = create_app(cache_path=db_path)
+
+            scan_fn = _route_endpoint(app, "/api/scan", "POST")
+            list_fn = _route_endpoint(app, "/api/photos", "GET")
+            albums_fn = _route_endpoint(app, "/api/albums", "GET")
+            thumb_fn = _route_endpoint(app, "/api/photos/{uuid}/thumbnail", "GET")
+            full_fn = _route_endpoint(app, "/api/photos/{uuid}/full", "GET")
+            open_fn = _route_endpoint(app, "/api/photos/{uuid}/open", "POST")
+            triage_fn = _route_endpoint(app, "/api/triage", "POST")
+            stage_fn = _route_endpoint(app, "/api/stage", "POST")
+            delete_fn = _route_endpoint(app, "/api/delete", "POST")
+            summary_fn = _route_endpoint(app, "/api/summary", "GET")
+
+            scan_res = scan_fn(ScanRequest(mode="demo"))
+            self.assertEqual(scan_res.summary.source_mode, "demo")
+            self.assertGreater(scan_res.summary.total_items, 10)
+            self.assertGreater(scan_res.summary.recoverable_bytes, 0)
+
+            candidates = list_fn(
+                bucket="candidates",
+                quality_tier="all",
+                media_type="all",
+                album="all",
+                year="all",
+                live_only=False,
+                non_camera_only=False,
+                start_date=None,
+                end_date=None,
+                place=None,
+                triage_status="all",
+                search=None,
+                sort="roi",
+                offset=0,
+                limit=50,
+            )
+            self.assertGreater(candidates.total, 0)
+            first = candidates.items[0]
+
+            # Existing album stats + tier & media_type filtering
+            albums_res = albums_fn()
+            goa = next(a for a in albums_res.albums if a.name == "Goa Trip")
+            self.assertEqual(goa.total_count, 4)
+            self.assertEqual(goa.best_count, 1)
+            self.assertEqual(goa.average_count, 1)
+            self.assertEqual(goa.bad_count, 1)
+            self.assertEqual(goa.worst_count, 1)
+
+            goa_worst = list_fn(
+                bucket="all",
+                quality_tier="worst",
+                media_type="photo",
+                album="Goa Trip",
+                year="all",
+                live_only=False,
+                non_camera_only=False,
+                start_date=None,
+                end_date=None,
+                place=None,
+                triage_status="all",
+                search=None,
+                sort="worst_score",
+                offset=0,
+                limit=50,
+            )
+            self.assertEqual(goa_worst.total, 1)
+            self.assertEqual(goa_worst.items[0].quality_tier, "worst")
+
+            videos_only = list_fn(
+                bucket="all",
+                quality_tier="all",
+                media_type="video",
+                album="all",
+                year="all",
+                live_only=False,
+                non_camera_only=False,
+                start_date=None,
+                end_date=None,
+                place=None,
+                triage_status="all",
+                search=None,
+                sort="size",
+                offset=0,
+                limit=50,
+            )
+            self.assertGreater(videos_only.total, 0)
+            self.assertTrue(all(i.media_type == "video" for i in videos_only.items))
+
+            thumb_resp = thumb_fn(first.uuid)
+            self.assertEqual(thumb_resp.media_type, "image/jpeg")
+            self.assertTrue(thumb_resp.body.startswith(b"\xff\xd8"))
+
+            full_resp = full_fn(first.uuid, download=False)
+            self.assertEqual(full_resp.media_type, "image/jpeg")
+            self.assertTrue(full_resp.body.startswith(b"\xff\xd8"))
+
+            open_res = open_fn(first.uuid)
+            self.assertTrue(open_res["simulated"])
+            self.assertEqual(open_res["uuid"], first.uuid)
+
+            triage_res = triage_fn(TriageUpdateRequest(uuids=[first.uuid], status="trash"))
+            self.assertEqual(triage_res.updated_count, 1)
+            self.assertEqual(triage_res.summary.staged_trash_count, 1)
+
+            # Re-scanning preserves user triage decision
+            scan_again = scan_fn(ScanRequest(mode="demo"))
+            self.assertEqual(scan_again.summary.staged_trash_count, 1)
+
+            stage_res = stage_fn(StageAlbumRequest(album_name="Test Review"))
+            self.assertTrue(stage_res.simulated)
+            self.assertEqual(stage_res.staged_count, 1)
+            self.assertEqual(summary_fn().staged_trash_count, 1)
+
+            delete_res = delete_fn(DeletePhotosRequest())
+            self.assertTrue(delete_res.simulated)
+            self.assertEqual(delete_res.deleted_count, 1)
+            self.assertEqual(delete_res.summary.staged_trash_count, 0)
+
+            # Cache protects favorite items by default on first scan
+            cache = LibraryCache(db_path)
+            protected_items, _ = cache.list_photos(triage_status="protect")
+            self.assertGreater(len(protected_items), 0)
+
+    def test_mounts_built_web_ui_when_index_exists(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            db_path = tmp_path / "test.db"
+            web_dir = tmp_path / "web"
+            web_dir.mkdir()
+            (web_dir / "index.html").write_text("<html><body>dev-osx-photos</body></html>", encoding="utf-8")
+
+            app = create_app(cache_path=db_path, web_dir=web_dir)
+            health_fn = _route_endpoint(app, "/api/health", "GET")
+            self.assertTrue(health_fn()["web_ui"])
+            self.assertTrue(any(getattr(route, "name", None) == "web-ui" for route in app.routes))
+
+    def test_clusters_ai_video_rescue_analytics_and_goal_plan(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            db_path = tmp_path / "test.db"
+            app = create_app(cache_path=db_path)
+
+            scan_fn = _route_endpoint(app, "/api/scan", "POST")
+            build_clusters_fn = _route_endpoint(app, "/api/clusters/build", "POST")
+            trash_cluster_fn = _route_endpoint(app, "/api/clusters/{cluster_id}/trash-extras", "POST")
+            ai_pick_fn = _route_endpoint(app, "/api/clusters/{cluster_id}/ai-pick", "POST")
+            ai_status_fn = _route_endpoint(app, "/api/ai/status", "GET")
+            ai_analyze_fn = _route_endpoint(app, "/api/ai/analyze", "POST")
+            storyboard_fn = _route_endpoint(app, "/api/photos/{uuid}/storyboard", "GET")
+            rescue_fn = _route_endpoint(app, "/api/photos/{uuid}/rescue", "POST")
+            analytics_fn = _route_endpoint(app, "/api/analytics", "GET")
+            goal_plan_fn = _route_endpoint(app, "/api/goal-plan", "POST")
+            list_fn = _route_endpoint(app, "/api/photos", "GET")
+
+            scan_fn(ScanRequest(mode="demo"))
+
+            # Clusters (demo Goa Trip / Beach photos taken close together or large window)
+            cluster_res = build_clusters_fn(
+                ClusterBuildRequest(time_window_sec=180, distance_threshold=0.95, limit=100)
+            )
+            self.assertGreater(len(cluster_res.clusters), 0)
+            first_cluster = cluster_res.clusters[0]
+            ai_pick = ai_pick_fn(first_cluster.cluster_id, AiClusterPickRequest(provider="apple_vision"))
+            self.assertIsNotNone(ai_pick.ai_pick_uuid)
+            trash_cluster_fn(first_cluster.cluster_id)
+
+            # AI Status & Local OCR / Heuristic Analysis + Contact Sheet
+            status = ai_status_fn(ollama_url="http://127.0.0.1:59999")
+            self.assertFalse(status.ollama_running)
+            analyze_res = ai_analyze_fn(AiAnalyzeRequest(provider="apple_vision", limit=6))
+            self.assertEqual(analyze_res.analyzed_count, 6)
+            cat, has_pii = classify_ocr_document(
+                "Passport No A1234",
+                analyze_res.items[0],
+            )
+            self.assertEqual(cat, "id_document")
+            self.assertTrue(has_pii)
+
+            # Video storyboard + simulated archive/compression rescue
+            videos = list_fn(
+                bucket="all",
+                quality_tier="all",
+                media_type="video",
+                album="all",
+                year="all",
+                live_only=False,
+                non_camera_only=False,
+                start_date=None,
+                end_date=None,
+                place=None,
+                triage_status="all",
+                search=None,
+                sort="size",
+                offset=0,
+                limit=5,
+            )
+            vid = videos.items[0]
+            sb = storyboard_fn(vid.uuid)
+            self.assertTrue(sb.body.startswith(b"\xff\xd8"))
+            rescue_dir = tmp_path / "archive"
+            rescue_res = rescue_fn(
+                vid.uuid,
+                VideoRescueRequest(dest_dir=str(rescue_dir), compress_1080p=True),
+            )
+            self.assertTrue(rescue_res.simulated)
+            self.assertGreater(rescue_res.saved_bytes, 0)
+            self.assertTrue(Path(rescue_res.output_path).is_file())
+
+            # Analytics & Goal Plan
+            years = analytics_fn().years
+            self.assertGreater(len(years), 0)
+            plan = goal_plan_fn(GoalPlanRequest(target_gb=1.5))
+            self.assertGreater(plan.item_count, 0)
+            self.assertGreater(plan.planned_bytes, 0)
+
+            # Contact sheet helper renders valid JPEG
+            grid = render_contact_sheet([sb.body, sb.body])
+            self.assertTrue(grid.startswith(b"\xff\xd8"))
+
+    def test_live_photos_trips_nl_search_audit_log_and_mlx_probe(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "test.db"
+            app = create_app(cache_path=db_path)
+
+            scan_fn = _route_endpoint(app, "/api/scan", "POST")
+            list_fn = _route_endpoint(app, "/api/photos", "GET")
+            trips_fn = _route_endpoint(app, "/api/trips", "GET")
+            nl_search_fn = _route_endpoint(app, "/api/search/nl", "POST")
+            audit_fn = _route_endpoint(app, "/api/audit-log", "GET")
+            triage_fn = _route_endpoint(app, "/api/triage", "POST")
+            delete_fn = _route_endpoint(app, "/api/delete", "POST")
+            ai_status_fn = _route_endpoint(app, "/api/ai/status", "GET")
+
+            scan = scan_fn(ScanRequest(mode="demo"))
+            self.assertGreater(scan.summary.live_photo_count, 0)
+            self.assertGreater(scan.summary.live_video_bytes, 0)
+            self.assertGreater(scan.summary.non_camera_count, 0)
+
+            live_items = list_fn(
+                bucket="all",
+                quality_tier="all",
+                media_type="all",
+                album="all",
+                year="all",
+                live_only=True,
+                non_camera_only=False,
+                start_date=None,
+                end_date=None,
+                place=None,
+                triage_status="all",
+                search=None,
+                sort="roi",
+                offset=0,
+                limit=50,
+            )
+            self.assertEqual(live_items.total, scan.summary.live_photo_count)
+            self.assertTrue(all(i.is_live_photo for i in live_items.items))
+
+            junk_items = list_fn(
+                bucket="downloaded_junk",
+                quality_tier="all",
+                media_type="all",
+                album="all",
+                year="all",
+                live_only=False,
+                non_camera_only=True,
+                start_date=None,
+                end_date=None,
+                place=None,
+                triage_status="all",
+                search=None,
+                sort="roi",
+                offset=0,
+                limit=50,
+            )
+            self.assertGreater(junk_items.total, 0)
+            self.assertTrue(all(i.is_non_camera for i in junk_items.items))
+
+            trips = trips_fn().trips
+            self.assertGreater(len(trips), 0)
+            self.assertTrue(any("Goa" in t.title for t in trips))
+
+            nl_goa = nl_search_fn(NaturalSearchRequest(query="blurry photos from Goa"))
+            self.assertGreater(nl_goa.total, 0)
+            self.assertIn("blurry", nl_goa.interpreted_filters)
+            self.assertTrue(any("Goa" in (i.place_name or "") for i in nl_goa.items))
+
+            nl_wa = nl_search_fn(NaturalSearchRequest(query="whatsapp downloaded junk"))
+            self.assertGreater(nl_wa.total, 0)
+            self.assertTrue(all(i.is_non_camera or i.quality_bucket == "downloaded_junk" for i in nl_wa.items))
+
+            target = junk_items.items[0]
+            triage_fn(TriageUpdateRequest(uuids=[target.uuid], status="trash"))
+            delete_fn(DeletePhotosRequest(uuids=[target.uuid]))
+            audit = audit_fn()
+            self.assertEqual(len(audit.entries), 1)
+            self.assertTrue(audit.entries[0].simulated)
+            self.assertIn(target.filename, audit.entries[0].filenames)
+
+            status = ai_status_fn(ollama_url="http://127.0.0.1:59999")
+            self.assertEqual(status.mlx_vlm_available, is_mlx_vlm_available())
+
+
+if __name__ == "__main__":
+    unittest.main()

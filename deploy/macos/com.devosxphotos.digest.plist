@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.devosxphotos.digest</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/sunil/IdeaProjects/dev-projects/dev-osx-photos/backend/.venv/bin/python</string>
+        <string>-m</string>
+        <string>backend</string>
+        <string>--digest</string>
+        <string>--notify</string>
+        <string>--mode</string>
+        <string>auto</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/Users/sunil/IdeaProjects/dev-projects/dev-osx-photos/backend</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PYTHONPATH</key>
+        <string>/Users/sunil/IdeaProjects/dev-projects/dev-osx-photos/backend/src</string>
+    </dict>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Weekday</key>
+        <integer>0</integer>
+        <key>Hour</key>
+        <integer>10</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>/tmp/dev-osx-photos-digest.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/dev-osx-photos-digest.err</string>
+</dict>
+</plist>

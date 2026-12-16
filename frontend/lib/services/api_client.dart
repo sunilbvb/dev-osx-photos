@@ -1,0 +1,315 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+import '../models/photo_models.dart';
+import 'http_transport.dart';
+
+const String _envApiBase = String.fromEnvironment('API_BASE', defaultValue: '__AUTO__');
+
+String resolveDefaultApiBase() {
+  if (_envApiBase != '__AUTO__') return _envApiBase;
+  // Release web builds served by FastAPI/Caddy use same-origin `/api/...`;
+  // debug web and native desktop builds talk to the local FastAPI backend.
+  return (kIsWeb && kReleaseMode) ? '' : 'http://127.0.0.1:8000';
+}
+
+class ApiException implements Exception {
+  final String message;
+
+  const ApiException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+class PhotosApiClient {
+  final String? baseUrlOverride;
+
+  const PhotosApiClient({this.baseUrlOverride});
+
+  String get baseUrl => baseUrlOverride ?? resolveDefaultApiBase();
+
+  String thumbnailUrl(String uuid) => '$baseUrl/api/photos/$uuid/thumbnail';
+
+  String fullImageUrl(String uuid, {bool download = false}) =>
+      '$baseUrl/api/photos/$uuid/full?download=${download ? 1 : 0}';
+
+  String videoUrl(String uuid, {bool download = true}) =>
+      '$baseUrl/api/photos/$uuid/video?download=${download ? 1 : 0}';
+
+  String storyboardUrl(String uuid) => '$baseUrl/api/photos/$uuid/storyboard';
+
+  Future<LibrarySummary> getSummary() async {
+    final json = await _requestJson('GET', '/api/summary');
+    return LibrarySummary.fromJson(json);
+  }
+
+  Future<List<AlbumSummary>> listAlbums() async {
+    final json = await _requestJson('GET', '/api/albums');
+    final raw = (json['albums'] as List? ?? const []);
+    return raw.map((e) => AlbumSummary.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<ScanOutcome> scanLibrary({
+    String mode = 'auto',
+    ScanThresholds thresholds = const ScanThresholds(),
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/scan',
+      body: {
+        'mode': mode,
+        'thresholds': thresholds.toJson(),
+      },
+    );
+    return ScanOutcome(
+      summary: LibrarySummary.fromJson(json['summary'] as Map<String, dynamic>),
+      warning: json['warning'] as String?,
+    );
+  }
+
+  Future<PhotoListPage> listPhotos({
+    String bucket = 'all',
+    String qualityTier = 'all',
+    String mediaType = 'all',
+    String album = 'all',
+    String year = 'all',
+    bool liveOnly = false,
+    bool nonCameraOnly = false,
+    String? startDate,
+    String? endDate,
+    String? place,
+    String triageStatus = 'all',
+    String search = '',
+    String sort = 'roi',
+    int offset = 0,
+    int limit = 60,
+  }) async {
+    final query = <String, String>{
+      'bucket': bucket,
+      'quality_tier': qualityTier,
+      'media_type': mediaType,
+      'album': album,
+      'year': year,
+      if (liveOnly) 'live_only': 'true',
+      if (nonCameraOnly) 'non_camera_only': 'true',
+      if (startDate != null && startDate.isNotEmpty) 'start_date': startDate,
+      if (endDate != null && endDate.isNotEmpty) 'end_date': endDate,
+      if (place != null && place.isNotEmpty) 'place': place,
+      'triage_status': triageStatus,
+      'sort': sort,
+      'offset': '$offset',
+      'limit': '$limit',
+      if (search.trim().isNotEmpty) 'search': search.trim(),
+    };
+    final uri = Uri(path: '/api/photos', queryParameters: query);
+    final json = await _requestJson('GET', uri.toString());
+    final rawItems = (json['items'] as List? ?? const []);
+    return PhotoListPage(
+      items: rawItems.map((e) => PhotoItem.fromJson(e as Map<String, dynamic>)).toList(),
+      total: (json['total'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  Future<LibrarySummary> updateTriage({
+    required List<String> uuids,
+    required String status,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/triage',
+      body: {'uuids': uuids, 'status': status},
+    );
+    return LibrarySummary.fromJson(json['summary'] as Map<String, dynamic>);
+  }
+
+  Future<StageAlbumOutcome> stageToAlbum({required String albumName}) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/stage',
+      body: {'album_name': albumName},
+    );
+    return StageAlbumOutcome.fromJson(json);
+  }
+
+  Future<String> openInPhotos(String uuid) async {
+    final json = await _requestJson('POST', '/api/photos/$uuid/open');
+    return json['message']?.toString() ?? 'Opened in Apple Photos.';
+  }
+
+  Future<DeleteOutcome> deletePhotos({List<String>? uuids}) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/delete',
+      body: {
+        'uuids': ?uuids,
+      },
+    );
+    return DeleteOutcome.fromJson(json);
+  }
+
+  Future<ClusterListOutcome> getClusters() async {
+    final json = await _requestJson('GET', '/api/clusters');
+    return ClusterListOutcome.fromJson(json);
+  }
+
+  Future<ClusterListOutcome> buildClusters({
+    int timeWindowSec = 180,
+    double distanceThreshold = 0.32,
+    int limit = 600,
+    String album = 'all',
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/clusters/build',
+      body: {
+        'time_window_sec': timeWindowSec,
+        'distance_threshold': distanceThreshold,
+        'limit': limit,
+        'album': album,
+      },
+    );
+    return ClusterListOutcome.fromJson(json);
+  }
+
+  Future<LibrarySummary> trashClusterExtras(String clusterId) async {
+    final json = await _requestJson('POST', '/api/clusters/$clusterId/trash-extras');
+    return LibrarySummary.fromJson(json['summary'] as Map<String, dynamic>);
+  }
+
+  Future<PhotoCluster> aiPickCluster(String clusterId, AiConfig config) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/clusters/$clusterId/ai-pick',
+      body: {
+        'provider': config.provider,
+        if (config.model.isNotEmpty) 'model': config.model,
+        if (config.apiKey.isNotEmpty) 'api_key': config.apiKey,
+        'ollama_url': config.ollamaUrl,
+        'respect_pii_gate': config.respectPiiGate,
+      },
+    );
+    return PhotoCluster.fromJson(json);
+  }
+
+  Future<AiStatus> getAiStatus({String ollamaUrl = 'http://127.0.0.1:11434'}) async {
+    final uri = Uri(path: '/api/ai/status', queryParameters: {'ollama_url': ollamaUrl});
+    final json = await _requestJson('GET', uri.toString());
+    return AiStatus.fromJson(json);
+  }
+
+  Future<AiAnalyzeOutcome> analyzeWithAi({
+    required AiConfig config,
+    List<String>? uuids,
+    int limit = 12,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/ai/analyze',
+      body: {
+        'uuids': ?uuids,
+        'provider': config.provider,
+        if (config.model.isNotEmpty) 'model': config.model,
+        if (config.apiKey.isNotEmpty) 'api_key': config.apiKey,
+        'ollama_url': config.ollamaUrl,
+        'respect_pii_gate': config.respectPiiGate,
+        'limit': limit,
+      },
+    );
+    return AiAnalyzeOutcome.fromJson(json);
+  }
+
+  Future<VideoRescueOutcome> rescueVideo({
+    required String uuid,
+    required String destDir,
+    required bool compress1080p,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/photos/$uuid/rescue',
+      body: {
+        'dest_dir': destDir,
+        'compress_1080p': compress1080p,
+      },
+    );
+    return VideoRescueOutcome.fromJson(json);
+  }
+
+  Future<List<YearStats>> getAnalytics() async {
+    final json = await _requestJson('GET', '/api/analytics');
+    final raw = (json['years'] as List? ?? const []);
+    return raw.map((e) => YearStats.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<GoalPlanOutcome> buildGoalPlan({
+    required double targetGb,
+    bool includeLargeVideos = true,
+    bool includeBlurry = true,
+    bool includeScreenshots = true,
+    bool includeDownloadedJunk = true,
+    bool includeBursts = true,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/goal-plan',
+      body: {
+        'target_gb': targetGb,
+        'include_large_videos': includeLargeVideos,
+        'include_blurry': includeBlurry,
+        'include_screenshots': includeScreenshots,
+        'include_downloaded_junk': includeDownloadedJunk,
+        'include_bursts': includeBursts,
+      },
+    );
+    return GoalPlanOutcome.fromJson(json);
+  }
+
+  Future<List<TripSummary>> listTrips() async {
+    final json = await _requestJson('GET', '/api/trips');
+    final raw = (json['trips'] as List? ?? const []);
+    return raw.map((e) => TripSummary.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<NaturalSearchOutcome> searchNaturalLanguage(String query, {int limit = 80}) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/search/nl',
+      body: {'query': query, 'limit': limit},
+    );
+    return NaturalSearchOutcome.fromJson(json);
+  }
+
+  Future<AuditLogOutcome> getAuditLog() async {
+    final json = await _requestJson('GET', '/api/audit-log');
+    return AuditLogOutcome.fromJson(json);
+  }
+
+  Future<Map<String, dynamic>> _requestJson(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+  }) async {
+    final res = await sendHttpRequest(
+      method: method,
+      url: '$baseUrl$path',
+      headers: body != null ? const {'Content-Type': 'application/json'} : null,
+      body: body != null ? jsonEncode(body) : null,
+    );
+
+    Map<String, dynamic> decoded = const {};
+    if (res.body.isNotEmpty) {
+      final parsed = jsonDecode(res.body);
+      if (parsed is Map<String, dynamic>) {
+        decoded = parsed;
+      }
+    }
+
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      final detail = decoded['detail']?.toString() ?? 'Request failed (${res.statusCode})';
+      throw ApiException(detail);
+    }
+
+    return decoded;
+  }
+}

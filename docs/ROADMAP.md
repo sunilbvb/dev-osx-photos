@@ -1,0 +1,31 @@
+# Roadmap
+
+## Phase 1 — Foundation & Safe Triage (Implemented)
+- [x] Read-only `osxphotos` scanner with `auto`, `photos`, and `demo` modes
+- [x] Storage-ROI scoring, quality tiers (`best`/`average`/`bad`/`worst`), and Anti-Regret Guardrails
+- [x] Existing Apple Photos albums view + `Photos Only` / `Videos Only` filtering
+- [x] Persistent SQLite cache preserving user triage choices and AI/OCR annotations
+- [x] Cached thumbnail serving + instant `Open in Photos.app` + direct PhotoKit deletion (`Recently Deleted`)
+- [x] Flutter Web + `Forui` dashboard with System / Light / Dark themes, zoomable detail modal, and native macOS Desktop support
+
+## Phase 2 — Near-Duplicate Clustering & Bulk Triage (Implemented)
+- [x] Apple Vision feature print (`VNGenerateImageFeaturePrintRequest`) & perceptual dHash burst/similarity clustering
+- [x] Automatic "Winner" selection + 1-click **"Trash Extras"** per cluster
+- [x] Multi-select bulk action bar (`Select All`, `Keep`, `Trash`, `Delete`, `AI/OCR`) + **Rapid Triage** preloaded deck
+
+## Phase 3 — On-Device OCR, Local AI & Smart Video Rescue (Implemented)
+- [x] Apple Vision OCR (`VNRecognizeTextRequest`) for notes, receipts, and IDs + searchable OCR text
+- [x] Local VLM support via **Ollama** (`qwen2.5vl`, `gemma3`, `llava`)
+- [x] 6-frame `AVFoundation` video storyboard strips + video archive & 1080p HEVC compression (`avconvert`)
+
+## Phase 4 — Opt-In Frontier AI & Storage Rescue Goals (Implemented)
+- [x] Swappable `AiConfig` supporting **Gemini** & **OpenAI** with 3×3 contact-sheet "Best-of-N" cluster picking and PII privacy gate
+- [x] Yearly timeline analytics & **"Free X GB" Goal Mode** cleanup planner
+- [x] Native `mlx-vlm` direct in-process Apple Silicon VLM runner (optional `pip install mlx-vlm`, in addition to Ollama HTTP)
+
+## Phase 5 — Smart Clutter Filters, Trips, NL Search & Audit Digest (Implemented)
+- [x] **Non-Camera / Downloaded & Chat Junk Filter:** Detects `No EXIF` forwarded/downloaded images into `downloaded_junk`
+- [x] **Live Photo Storage Analyzer:** Tracks `is_live_photo` count and paired `.MOV` byte overhead (`live_video_bytes`)
+- [x] **Natural-Language Library Search (`Ask Library`):** Parses queries like `"blurry Goa without family"` or `"whatsapp junk"` via `POST /api/search/nl`
+- [x] **Trip & Event Mode:** Chronological + GPS/place clustering via `GET /api/trips`
+- [x] **Deletion Audit Log & Weekly Cleanup Digest:** Persistent `deletion_audit` history + `--digest [--notify]` CLI and `deploy/macos/com.devosxphotos.digest.plist`

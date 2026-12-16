@@ -1,0 +1,201 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'package:dev_osx_photos/main.dart';
+import 'package:dev_osx_photos/models/photo_models.dart';
+import 'package:dev_osx_photos/pages/dashboard_page.dart';
+import 'package:dev_osx_photos/services/api_client.dart';
+import 'package:dev_osx_photos/widgets/analytics_goal_view.dart';
+import 'package:dev_osx_photos/widgets/clusters_view.dart';
+import 'package:dev_osx_photos/widgets/photo_card.dart';
+
+class _FakeApiClient extends PhotosApiClient {
+  @override
+  Future<LibrarySummary> getSummary() async => LibrarySummary.empty();
+
+  @override
+  Future<List<AlbumSummary>> listAlbums() async => const [];
+}
+
+void main() {
+  testWidgets('renders unscanned state cleanly', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.light.desktop,
+          child: FToaster(child: child!),
+        ),
+        home: DashboardPage(
+          themeMode: ThemeMode.system,
+          onCycleTheme: () {},
+          apiClient: _FakeApiClient(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ready to Inspect Your Library'), findsOneWidget);
+    expect(find.text('Scan Apple Photos'), findsWidgets);
+  });
+
+  testWidgets('PhotoCard renders inside FScaffold with selection checkbox', (tester) async {
+    const sample = PhotoItem(
+      uuid: 'TEST-1',
+      filename: 'IMG_2267.MOV',
+      mediaType: 'video',
+      dateIso: '2026-01-22T10:00:00Z',
+      sizeBytes: 3924000000,
+      isFavorite: false,
+      isScreenshot: false,
+      isBurst: false,
+      albums: ['Goa Trip'],
+      persons: [],
+      labels: [],
+      scores: ScoreBreakdown(overall: 0.21),
+      qualityBucket: 'large_video',
+      qualityTier: 'bad',
+      cleanupReasons: ['Large video (3742.2 MB)'],
+      protectedReasons: [],
+      roiScore: 5987.5,
+      triageStatus: 'pending',
+      hasLocalPreview: false,
+      docCategory: 'receipt_bill',
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: FScaffold(
+          child: SizedBox(
+            width: 280,
+            height: 360,
+            child: PhotoCard(
+              item: sample,
+              thumbnailUrl: '',
+              selectMode: true,
+              isSelected: true,
+              onToggleSelect: () {},
+              onInspect: () {},
+              onSetTriage: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('IMG_2267.MOV'), findsOneWidget);
+    expect(find.text('receipt_bill'), findsOneWidget);
+  });
+
+  testWidgets('ClustersView and AnalyticsGoalView render cleanly', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: FScaffold(
+          child: ClustersView(
+            clusters: const [],
+            totalRecoverableBytes: 0,
+            loading: false,
+            building: false,
+            aiConfig: const AiConfig(),
+            thumbnailUrlBuilder: (_) => '',
+            onBuildClusters: () {},
+            onTrashExtras: (_) {},
+            onAiPick: (_) {},
+            onInspectItem: (_, _) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Find Duplicate Clusters'), findsWidgets);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: FScaffold(
+          child: AnalyticsGoalView(
+            summary: const LibrarySummary(
+              sourceMode: 'demo',
+              totalItems: 26,
+              totalBytes: 5000000000,
+              recoverableBytes: 1200000000,
+              stagedTrashCount: 0,
+              stagedTrashBytes: 0,
+              keptCount: 0,
+              protectedCount: 2,
+              pendingCleanupCount: 10,
+              livePhotoCount: 4,
+              liveVideoBytes: 24000000,
+              nonCameraCount: 3,
+              buckets: [],
+            ),
+            years: const [
+              YearStats(
+                year: '2025',
+                totalCount: 100,
+                totalBytes: 5000000000,
+                recoverableBytes: 1200000000,
+                worstCount: 10,
+                badCount: 20,
+                averageCount: 40,
+                bestCount: 30,
+              ),
+            ],
+            trips: const [
+              TripSummary(
+                tripId: 'trip-1',
+                title: 'Goa · Jan 2025',
+                placeName: 'Goa, India',
+                startDate: '2025-01-12',
+                endDate: '2025-01-14',
+                totalCount: 5,
+                totalBytes: 120000000,
+                recoverableBytes: 40000000,
+                worstCount: 1,
+                badCount: 1,
+                bestCount: 2,
+              ),
+            ],
+            auditLog: const AuditLogOutcome(
+              totalDeletedCount: 2,
+              totalReclaimedBytes: 5000000,
+              entries: [],
+            ),
+            plan: null,
+            loading: false,
+            onSelectYear: (_) {},
+            onSelectTrip: (_) {},
+            onSelectLivePhotos: () {},
+            onGeneratePlan: (_, _, _, _, _, _) async {},
+            onMarkPlanTrash: (_) async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Storage Rescue Goal Mode'), findsOneWidget);
+    expect(find.text('2025'), findsOneWidget);
+    expect(find.text('Live Photo Storage Analyzer'), findsOneWidget);
+    expect(find.text('Goa · Jan 2025'), findsOneWidget);
+    expect(find.text('Deletion Audit Log'), findsOneWidget);
+  });
+
+  testWidgets('app root builds cleanly', (tester) async {
+    await tester.pumpWidget(DevOsxPhotosApp(apiClient: _FakeApiClient()));
+    await tester.pumpAndSettle();
+    expect(find.byType(DashboardPage), findsOneWidget);
+  });
+}

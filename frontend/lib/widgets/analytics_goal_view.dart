@@ -1,0 +1,385 @@
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../models/photo_models.dart';
+
+class AnalyticsGoalView extends StatefulWidget {
+  final LibrarySummary summary;
+  final List<YearStats> years;
+  final List<TripSummary> trips;
+  final AuditLogOutcome? auditLog;
+  final GoalPlanOutcome? plan;
+  final bool loading;
+  final ValueChanged<String> onSelectYear;
+  final ValueChanged<TripSummary> onSelectTrip;
+  final VoidCallback onSelectLivePhotos;
+  final Future<void> Function(
+    double targetGb,
+    bool videos,
+    bool blurry,
+    bool screenshots,
+    bool downloadedJunk,
+    bool bursts,
+  ) onGeneratePlan;
+  final Future<void> Function(List<String> uuids) onMarkPlanTrash;
+
+  const AnalyticsGoalView({
+    required this.summary,
+    required this.years,
+    required this.trips,
+    this.auditLog,
+    required this.plan,
+    required this.loading,
+    required this.onSelectYear,
+    required this.onSelectTrip,
+    required this.onSelectLivePhotos,
+    required this.onGeneratePlan,
+    required this.onMarkPlanTrash,
+    super.key,
+  });
+
+  @override
+  State<AnalyticsGoalView> createState() => _AnalyticsGoalViewState();
+}
+
+class _AnalyticsGoalViewState extends State<AnalyticsGoalView> {
+  double _targetGb = 10.0;
+  bool _videos = true;
+  bool _blurry = true;
+  bool _screenshots = true;
+  bool _downloadedJunk = true;
+  bool _bursts = true;
+  bool _generating = false;
+
+  Future<void> _generate() async {
+    if (_generating) return;
+    setState(() => _generating = true);
+    try {
+      await widget.onGeneratePlan(
+        _targetGb,
+        _videos,
+        _blurry,
+        _screenshots,
+        _downloadedJunk,
+        _bursts,
+      );
+    } finally {
+      if (mounted) setState(() => _generating = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+
+    if (widget.loading) {
+      return const Center(child: FCircularProgress());
+    }
+
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: .stretch,
+        spacing: 16,
+        children: [
+          FCard(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: .start,
+                spacing: 12,
+                children: [
+                  Text('Storage Rescue Goal Mode', style: typography.display.sm.copyWith(fontWeight: .w700)),
+                  Text(
+                    'Choose how many gigabytes you want to free up. We prioritize safe high-ROI candidates (unprotected videos, blurry shots, screenshots, burst extras).',
+                    style: typography.body.sm.copyWith(color: colors.mutedForeground),
+                  ),
+                  Text(
+                    'Target space to reclaim: ${_targetGb.toStringAsFixed(1)} GB',
+                    style: typography.body.sm.copyWith(fontWeight: .w600),
+                  ),
+                  Material(
+                    type: .transparency,
+                    child: Slider(
+                      value: _targetGb,
+                      min: 1.0,
+                      max: 100.0,
+                      divisions: 99,
+                      onChanged: (v) => setState(() => _targetGb = v),
+                    ),
+                  ),
+                  Wrap(
+                    spacing: 16,
+                    runSpacing: 8,
+                    children: [
+                      _toggleChip('Large Videos', _videos, (v) => setState(() => _videos = v)),
+                      _toggleChip('Blurry / Bad', _blurry, (v) => setState(() => _blurry = v)),
+                      _toggleChip('Screenshots', _screenshots, (v) => setState(() => _screenshots = v)),
+                      _toggleChip('Chat / Web Junk', _downloadedJunk, (v) => setState(() => _downloadedJunk = v)),
+                      _toggleChip('Burst Extras', _bursts, (v) => setState(() => _bursts = v)),
+                    ],
+                  ),
+                  Row(
+                    spacing: 10,
+                    children: [
+                      FButton(
+                        variant: .primary,
+                        size: .sm,
+                        mainAxisSize: .min,
+                        prefix: const Icon(FLucideIcons.sparkles, size: 15),
+                        onPress: _generating ? null : _generate,
+                        child: Text(_generating ? 'Planning...' : 'Build Cleanup Plan'),
+                      ),
+                      if (widget.plan != null && widget.plan!.items.isNotEmpty)
+                        FButton(
+                          variant: .destructive,
+                          size: .sm,
+                          mainAxisSize: .min,
+                          prefix: const Icon(FLucideIcons.trash2, size: 15),
+                          onPress: () => widget.onMarkPlanTrash(
+                            widget.plan!.items.map((e) => e.uuid).toList(),
+                          ),
+                          child: Text(
+                            'Mark ${widget.plan!.itemCount} Items as Trash (${formatBytes(widget.plan!.plannedBytes)})',
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (widget.plan != null) ...[
+                    const FDivider(),
+                    Text(
+                      'Plan covers ${formatBytes(widget.plan!.plannedBytes)} across ${widget.plan!.itemCount} item(s):',
+                      style: typography.body.sm.copyWith(fontWeight: .w600),
+                    ),
+                    for (final item in widget.plan!.items.take(8))
+                      Row(
+                        mainAxisAlignment: .spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${item.filename} (${item.qualityBucket})',
+                              maxLines: 1,
+                              overflow: .ellipsis,
+                              style: typography.body.xs,
+                            ),
+                          ),
+                          Text(
+                            formatBytes(item.sizeBytes),
+                            style: typography.body.xs.copyWith(fontWeight: .w600),
+                          ),
+                        ],
+                      ),
+                    if (widget.plan!.items.length > 8)
+                      Text(
+                        '...and ${widget.plan!.items.length - 8} more item(s).',
+                        style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          FCard(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: .start,
+                spacing: 12,
+                children: [
+                  Text('Library Timeline by Year', style: typography.display.sm.copyWith(fontWeight: .w700)),
+                  Text(
+                    'Click any year to inspect its photos and recoverable clutter.',
+                    style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                  ),
+                  for (final y in widget.years)
+                    FTappable(
+                      onPress: () => widget.onSelectYear(y.year),
+                      child: Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: colors.border),
+                          color: colors.background,
+                        ),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 72,
+                              child: Text(
+                                y.year,
+                                style: typography.body.md.copyWith(fontWeight: .w700),
+                              ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                '${y.totalCount} items • ${formatBytes(y.totalBytes)} total • '
+                                'Worst ${y.worstCount} • Bad ${y.badCount} • Best ${y.bestCount}',
+                                style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                              ),
+                            ),
+                            FBadge(
+                              variant: y.recoverableBytes > 0 ? .secondary : .outline,
+                              child: Text('Save ${formatBytes(y.recoverableBytes)}'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          FCard(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                spacing: 12,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: .start,
+                      spacing: 4,
+                      children: [
+                        Text('Live Photo Storage Analyzer', style: typography.body.md.copyWith(fontWeight: .w700)),
+                        Text(
+                          '${widget.summary.livePhotoCount} Live Photos carry ${formatBytes(widget.summary.liveVideoBytes)} of paired MOV video clips.',
+                          style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                        ),
+                        if (widget.summary.nonCameraCount > 0)
+                          Text(
+                            '${widget.summary.nonCameraCount} non-camera / downloaded images detected without camera EXIF.',
+                            style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                          ),
+                      ],
+                    ),
+                  ),
+                  FButton(
+                    variant: .outline,
+                    size: .sm,
+                    mainAxisSize: .min,
+                    onPress: widget.summary.livePhotoCount > 0 ? widget.onSelectLivePhotos : null,
+                    child: Text('Inspect Live Photos (${widget.summary.livePhotoCount})'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (widget.trips.isNotEmpty)
+            FCard(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: .start,
+                  spacing: 10,
+                  children: [
+                    Text('Trips & Event Clusters', style: typography.display.sm.copyWith(fontWeight: .w700)),
+                    Text(
+                      'Click a trip or multi-day event to inspect and clean up clutter in chronological context.',
+                      style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                    ),
+                    for (final trip in widget.trips.take(10))
+                      FTappable(
+                        onPress: () => widget.onSelectTrip(trip),
+                        child: Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: colors.border),
+                            color: colors.background,
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: .start,
+                                  spacing: 2,
+                                  children: [
+                                    Text(trip.title, style: typography.body.sm.copyWith(fontWeight: .w600)),
+                                    Text(
+                                      '${trip.startDate} → ${trip.endDate} • ${trip.totalCount} items (${formatBytes(trip.totalBytes)}) • Worst ${trip.worstCount}, Best ${trip.bestCount}',
+                                      style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              FBadge(
+                                variant: trip.recoverableBytes > 0 ? .secondary : .outline,
+                                child: Text('Save ${formatBytes(trip.recoverableBytes)}'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          if (widget.auditLog != null)
+            FCard(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: .start,
+                  spacing: 8,
+                  children: [
+                    Row(
+                      mainAxisAlignment: .spaceBetween,
+                      children: [
+                        Text('Deletion Audit Log', style: typography.display.sm.copyWith(fontWeight: .w700)),
+                        FBadge(
+                          variant: .secondary,
+                          child: Text(
+                            '${widget.auditLog!.totalDeletedCount} real deleted • ${formatBytes(widget.auditLog!.totalReclaimedBytes)} reclaimed',
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (widget.auditLog!.entries.isEmpty)
+                      Text(
+                        'No deletion batches recorded yet.',
+                        style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                      )
+                    else
+                      for (final entry in widget.auditLog!.entries.take(8))
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: colors.border),
+                          ),
+                          child: Row(
+                            spacing: 10,
+                            children: [
+                              FBadge(
+                                variant: entry.simulated ? .outline : .destructive,
+                                child: Text(entry.simulated ? 'Simulated' : 'Photos Trash'),
+                              ),
+                              Expanded(
+                                child: Text(
+                                  '${formatShortDate(entry.deletedAt)} • ${entry.deletedCount} item(s) (${formatBytes(entry.totalBytes)}) • ${entry.filenames.take(3).join(', ')}',
+                                  maxLines: 1,
+                                  overflow: .ellipsis,
+                                  style: typography.body.xs,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _toggleChip(String label, bool active, ValueChanged<bool> onChanged) => FButton(
+    variant: active ? .secondary : .outline,
+    size: .xs,
+    mainAxisSize: .min,
+    prefix: Icon(active ? FLucideIcons.check : FLucideIcons.x, size: 12),
+    onPress: () => onChanged(!active),
+    child: Text(label),
+  );
+}
