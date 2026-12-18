@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter, ImageStat
 
 from backend.models import AiProvider, PhotoCluster, PhotoItem, VisualAskMatch
 from backend.photos_adapter import get_full_image_jpeg, get_thumbnail_jpeg
@@ -99,32 +99,96 @@ def run_apple_vision_ocr(image_bytes: bytes) -> str:
         return ""
 
 
+def _region_points(region: object) -> list[tuple[float, float]]:
+    if region is None:
+        return []
+    try:
+        points = region.normalizedPoints()
+        count = int(region.pointCount())
+        if count <= 0 or not points:
+            return []
+        return [(float(points[i].x), float(points[i].y)) for i in range(count)]
+    except Exception:
+        return []
+
+
 def _eye_aspect_ratio(eye_region: object) -> float | None:
     """Compute height/width ratio from an Apple Vision VNFaceLandmarkRegion2D eye contour."""
-    if eye_region is None:
+    pts = _region_points(eye_region)
+    if not pts:
         return None
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    width = max(xs) - min(xs)
+    height = max(ys) - min(ys)
+    if width <= 1e-6:
+        return None
+    return round(height / width, 4)
+
+
+def _lip_geometry(outer_region: object, inner_region: object) -> tuple[float | None, float | None]:
+    """Compute mouth smile curve (corners vs center) and inner opening aspect ratio."""
+    outer = _region_points(outer_region)
+    curve: float | None = None
+    if len(outer) >= 6:
+        left_pt = min(outer, key=lambda p: p[0])
+        right_pt = max(outer, key=lambda p: p[0])
+        width = max(1e-6, right_pt[0] - left_pt[0])
+        mid_y = sum(p[1] for p in outer) / len(outer)
+        corner_y = (left_pt[1] + right_pt[1]) / 2.0
+        curve = round((corner_y - mid_y) / width, 4)
+
+    open_ratio = _eye_aspect_ratio(inner_region)
+    return curve, open_ratio
+
+
+def analyze_pil_image_metrics(image_bytes: bytes) -> tuple[list[str], dict[str, float]]:
+    """Fast local exposure, darkness, highlight, contrast, and edge-sharpness analysis."""
+    tags: list[str] = []
+    metrics: dict[str, float] = {}
     try:
-        points = eye_region.normalizedPoints()
-        count = int(eye_region.pointCount())
-        if count <= 0 or not points:
-            return None
-        xs = [float(points[i].x) for i in range(count)]
-        ys = [float(points[i].y) for i in range(count)]
-        width = max(xs) - min(xs)
-        height = max(ys) - min(ys)
-        if width <= 1e-6:
-            return None
-        return round(height / width, 4)
+        with Image.open(io.BytesIO(image_bytes)) as img:
+            gray = img.convert("L")
+            gray.thumbnail((256, 256))
+            stat = ImageStat.Stat(gray)
+            mean_luma = round(float(stat.mean[0]), 2)
+            contrast_std = round(float(stat.stddev[0]), 2)
+
+            pixels = list(gray.getdata())
+            total = max(1, len(pixels))
+            dark_fraction = round(sum(1 for p in pixels if p < 38) / total, 4)
+            highlight_fraction = round(sum(1 for p in pixels if p > 240) / total, 4)
+
+            edges = gray.filter(ImageFilter.FIND_EDGES)
+            edge_stat = ImageStat.Stat(edges)
+            edge_sharpness = round(float(edge_stat.mean[0]), 2)
+
+            metrics = {
+                "mean_luma": mean_luma,
+                "dark_fraction": dark_fraction,
+                "highlight_fraction": highlight_fraction,
+                "contrast_std": contrast_std,
+                "blur_score": edge_sharpness,
+            }
+
+            if mean_luma < 52.0 or dark_fraction >= 0.72:
+                tags.extend(["very_dark", "underexposed"])
+            if mean_luma > 222.0 and highlight_fraction >= 0.45:
+                tags.append("overexposed")
+            if contrast_std < 18.0:
+                tags.append("low_contrast")
+            if edge_sharpness < 7.5:
+                tags.append("soft_blur")
     except Exception:
-        return None
+        pass
+    return sorted(set(tags)), metrics
 
 
 def analyze_visual_signals_apple_vision(
     image_bytes: bytes,
 ) -> tuple[list[str], dict[str, float], list[str]]:
-    """Inspect eyes, facial capture quality, horizon tilt, and scenes on-device via Apple Vision."""
-    tags: list[str] = []
-    metrics: dict[str, float] = {}
+    """Inspect eyes, expressions, head pose, exposure, tilt, and scenes via Vision + Pillow."""
+    tags, metrics = analyze_pil_image_metrics(image_bytes)
     extra_labels: list[str] = []
 
     try:
@@ -135,7 +199,7 @@ def analyze_visual_signals_apple_vision(
     except Exception:
         return tags, metrics, extra_labels
 
-    # 1. Facial landmarks (eye opening / blink / one-eye-closed detection)
+    # 1. Facial landmarks (eye opening/blink, smile/frown geometry, head yaw)
     try:
         handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(ns_data, None)
         landmarks_req = Vision.VNDetectFaceLandmarksRequest.alloc().init()
@@ -146,6 +210,13 @@ def analyze_visual_signals_apple_vision(
             min_eye = 1.0
             max_asym = 0.0
             for face in results:
+                yaw_val = getattr(face, "yaw", lambda: None)()
+                if yaw_val is not None:
+                    yaw_deg = round(abs(float(yaw_val)) * 57.2958, 1)
+                    metrics["yaw_deg"] = yaw_deg
+                    if yaw_deg >= 28.0:
+                        tags.append("looking_away")
+
                 lm = face.landmarks()
                 if lm is None:
                     continue
@@ -163,6 +234,22 @@ def analyze_visual_signals_apple_vision(
                         tags.extend(["one_eye_closed", "wink_or_half_blink"])
                     elif asym >= 0.09 and min(left_ar, right_ar) < 0.20:
                         tags.append("one_eye_closed")
+
+                mouth_curve, mouth_open = _lip_geometry(lm.outerLips(), lm.innerLips())
+                if mouth_curve is not None:
+                    metrics["mouth_curve"] = mouth_curve
+                    if mouth_curve >= 0.025:
+                        tags.append("smiling")
+                    elif mouth_curve <= -0.022:
+                        tags.append("frowning")
+                        if min_eye < 0.19:
+                            tags.extend(["crying_or_distressed", "sad"])
+                if mouth_open is not None:
+                    metrics["mouth_open_ratio"] = mouth_open
+                    if mouth_open >= 0.32:
+                        tags.append("mouth_open")
+                        if mouth_curve is not None and mouth_curve >= 0.02:
+                            tags.append("laughing")
             if min_eye < 1.0:
                 metrics["min_eye_ratio"] = min_eye
             if max_asym > 0.0:
@@ -170,7 +257,33 @@ def analyze_visual_signals_apple_vision(
     except Exception:
         pass
 
-    # 2. Apple Face Capture Quality (detects unflattering / awkward facial captures)
+    # 2. Apple Face Expressions (when supported on OS/ANE)
+    try:
+        handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(ns_data, None)
+        expr_req = Vision.VNDetectFaceExpressionsRequest.alloc().init()
+        ok, _ = handler.performRequests_error_([expr_req], None)
+        results = expr_req.results() if ok else None
+        if results:
+            for face in results:
+                exprs = getattr(face, "expressionsAndConfidence", lambda: None)()
+                if isinstance(exprs, dict):
+                    for key, conf in exprs.items():
+                        cval = float(conf)
+                        k = str(key).lower()
+                        if cval >= 0.45:
+                            if "smile" in k or "joy" in k or "happy" in k:
+                                tags.append("smiling")
+                                metrics["smile_score"] = round(max(metrics.get("smile_score", 0.0), cval), 3)
+                            elif "sad" in k or "cry" in k or "fear" in k or "distress" in k:
+                                tags.extend(["crying_or_distressed", "sad"])
+                            elif "surpris" in k:
+                                tags.append("surprised")
+                            elif "disgust" in k or "anger" in k:
+                                tags.append("awkward_face")
+    except Exception:
+        pass
+
+    # 3. Apple Face Capture Quality (detects unflattering / awkward facial captures)
     try:
         handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(ns_data, None)
         fq_req = Vision.VNDetectFaceCaptureQualityRequest.alloc().init()
@@ -190,7 +303,7 @@ def analyze_visual_signals_apple_vision(
     except Exception:
         pass
 
-    # 3. Horizon tilt angle
+    # 4. Horizon tilt angle
     try:
         handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(ns_data, None)
         horizon_req = Vision.VNDetectHorizonRequest.alloc().init()
@@ -204,7 +317,7 @@ def analyze_visual_signals_apple_vision(
     except Exception:
         pass
 
-    # 4. Scene / situation classification labels
+    # 5. Scene / situation classification labels
     try:
         handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(ns_data, None)
         cls_req = Vision.VNClassifyImageRequest.alloc().init()
@@ -316,11 +429,12 @@ def analyze_item_with_ai(
 
 
 def _match_local_visual_question(item: PhotoItem, question: str) -> tuple[bool, float, list[str], str]:
-    """Evaluate a visual question locally from Vision signals, metadata, labels, and cached tags."""
+    """Evaluate a visual question locally from Vision signals, lighting, metadata, and captions."""
     q = question.lower()
     tags = {t.lower() for t in item.visual_tags}
     labels = " ".join(item.labels).lower()
     reason_lower = (item.ai_reason or "").lower()
+    caption_lower = (item.ai_caption or "").lower()
     metrics = item.face_metrics
 
     if any(k in q for k in ("one eye", "half blink", "wink", "squint")):
@@ -328,6 +442,7 @@ def _match_local_visual_question(item: PhotoItem, question: str) -> tuple[bool, 
             "one_eye_closed" in tags
             or "wink_or_half_blink" in tags
             or "one eye" in reason_lower
+            or "one eye" in caption_lower
             or (metrics.get("eye_asymmetry", 0.0) >= 0.07 and metrics.get("min_eye_ratio", 1.0) < 0.18)
         )
         if hit:
@@ -355,9 +470,67 @@ def _match_local_visual_question(item: PhotoItem, question: str) -> tuple[bool, 
             )
         return False, 0.0, [], ""
 
+    if any(k in q for k in ("smile", "smiling", "laugh", "grin", "happy")):
+        hit = (
+            bool({"smiling", "laughing"} & tags)
+            or metrics.get("smile_score", 0.0) >= 0.45
+            or metrics.get("mouth_curve", 0.0) >= 0.025
+            or any(w in caption_lower or w in reason_lower for w in ("smil", "laugh", "happy"))
+        )
+        if hit:
+            return (
+                True,
+                0.88,
+                sorted({"smiling", "laughing"} & tags) or ["smiling"],
+                item.ai_caption or item.ai_reason or "Smiling or laughing expression detected.",
+            )
+        return False, 0.0, [], ""
+
+    if any(k in q for k in ("cry", "crying", "sad", "tear", "tears", "upset", "frown")):
+        hit = (
+            bool({"crying_or_distressed", "sad", "frowning"} & tags)
+            or metrics.get("mouth_curve", 0.0) <= -0.022
+            or any(w in caption_lower or w in reason_lower for w in ("cry", "tears", "sad", "upset", "frown"))
+        )
+        if hit:
+            return (
+                True,
+                0.86,
+                sorted({"crying_or_distressed", "sad", "frowning"} & tags) or ["crying_or_distressed"],
+                item.ai_caption or item.ai_reason or "Crying, frowning, or distressed expression detected.",
+            )
+        return False, 0.0, [], ""
+
+    if any(k in q for k in ("dark", "underexposed", "dim", "shadow", "black")):
+        hit = (
+            bool({"very_dark", "underexposed"} & tags)
+            or metrics.get("mean_luma", 255.0) < 52.0
+            or metrics.get("dark_fraction", 0.0) >= 0.72
+            or (item.scores.low_light is not None and item.scores.low_light < 0.25)
+            or "dark" in labels
+            or "dark" in caption_lower
+        )
+        if hit:
+            luma = metrics.get("mean_luma")
+            desc = f"Very dark exposure (luma {luma:.0f}/255)." if luma is not None else "Very dark / low-light frame."
+            return True, 0.85, sorted({"very_dark", "underexposed"} & tags) or ["very_dark"], item.ai_reason or desc
+        return False, 0.0, [], ""
+
+    if any(k in q for k in ("overexposed", "washed out", "blown out", "too bright")):
+        hit = "overexposed" in tags or (metrics.get("mean_luma", 0.0) > 222.0 and metrics.get("highlight_fraction", 0.0) >= 0.45)
+        if hit:
+            return True, 0.84, ["overexposed"], item.ai_reason or "Overexposed highlights / washed-out frame."
+        return False, 0.0, [], ""
+
+    if any(k in q for k in ("looking away", "side profile", "turned away")):
+        hit = "looking_away" in tags or metrics.get("yaw_deg", 0.0) >= 28.0
+        if hit:
+            return True, 0.82, ["looking_away"], item.ai_reason or "Subject turned or looking away from camera."
+        return False, 0.0, [], ""
+
     if any(k in q for k in ("ugly", "awkward", "unflattering", "bad face")):
         hit = (
-            bool({"unflattering_face", "awkward_face", "one_eye_closed", "eyes_closed"} & tags)
+            bool({"unflattering_face", "awkward_face", "one_eye_closed", "eyes_closed", "frowning", "looking_away"} & tags)
             or (metrics.get("face_quality", 1.0) < 0.35)
             or (bool(item.persons) and item.quality_tier in ("worst", "bad"))
         )
@@ -388,10 +561,22 @@ def _match_local_visual_question(item: PhotoItem, question: str) -> tuple[bool, 
             return True, 0.78, ["pocket_shot"], item.ai_reason or "Looks like an accidental or obstructed frame."
         return False, 0.0, [], ""
 
-    tokens = [tok for tok in re.findall(r"[a-z0-9_-]+", q) if len(tok) >= 3]
-    hay = " ".join([item.filename, labels, " ".join(tags), reason_lower, item.place_name or "", " ".join(item.albums)]).lower()
+    tokens = [tok for tok in re.findall(r"[a-z0-9_-]+", q) if len(tok) >= 3 and tok not in {"photo", "photos", "pic", "pics", "show", "find", "with", "from"}]
+    hay = " ".join(
+        [
+            item.filename,
+            labels,
+            " ".join(tags),
+            reason_lower,
+            caption_lower,
+            item.ocr_text or "",
+            item.place_name or "",
+            " ".join(item.albums),
+            " ".join(item.persons),
+        ]
+    ).lower()
     if tokens and all(tok in hay for tok in tokens):
-        return True, 0.75, sorted(tags)[:4], item.ai_reason or f"Matched labels/tags: {', '.join(tokens)}."
+        return True, 0.75, sorted(tags)[:4], item.ai_caption or item.ai_reason or f"Matched visual context: {', '.join(tokens)}."
     return False, 0.0, [], ""
 
 
@@ -406,7 +591,7 @@ def ask_item_visually(
     ollama_url: str = "http://127.0.0.1:11434",
     respect_pii_gate: bool = True,
 ) -> tuple[PhotoItem, VisualAskMatch | None, bool]:
-    """Inspect a single photo against a visual question using Apple Vision and/or active VLM."""
+    """Inspect a single photo against any visual question using Apple Vision/PIL and/or active VLM."""
     thumb_bytes = get_thumbnail_jpeg(item, source_mode)
     vision_tags, vision_metrics, extra_labels = (
         ([], {}, [])
@@ -443,9 +628,10 @@ def ask_item_visually(
 
     prompt = (
         f"Question about this photo: {question!r}.\n"
-        "Inspect eyes (one eye closed, blinking, squinting), facial expression, framing tilt, blur, or scene situation carefully.\n"
+        "Inspect facial expression (smiling, crying, frowning, squinting, one eye closed, blinking), "
+        "lighting (very dark, overexposed), objects, clothing, activities, framing tilt, or blur.\n"
         'Reply strictly as JSON: {"match": true | false, "confidence": 0.0..1.0, '
-        '"tags": ["short_snake_tag"], "reason": "<under 18 words>"}'
+        '"tags": ["short_snake_tag"], "caption": "<12 word description of photo>", "reason": "<under 18 words>"}'
     )
     resized = _resize_for_vlm(thumb_bytes, max_edge=640)
     raw = _call_vlm(
@@ -466,12 +652,14 @@ def ask_item_visually(
     raw_tags = parsed.get("tags")
     vlm_tags = [str(t).strip().lower().replace(" ", "_") for t in raw_tags] if isinstance(raw_tags, list) else []
     reason = str(parsed.get("reason") or raw[:140]).strip()
+    caption = str(parsed.get("caption") or "").strip() or enriched.ai_caption
     model_used = model or _default_model_for(provider)
 
     all_tags = sorted(set(enriched.visual_tags) | set(vlm_tags))
     updated = enriched.model_copy(
         update={
             "visual_tags": all_tags,
+            "ai_caption": caption,
             "ai_reason": reason or enriched.ai_reason,
             "ai_model": f"{provider}:{model_used}",
         }
@@ -483,6 +671,105 @@ def ask_item_visually(
         VisualAskMatch(item=updated, confidence=conf, reason=reason, matched_tags=vlm_tags or all_tags[:4]),
         False,
     )
+
+
+def index_item_visually(
+    item: PhotoItem,
+    *,
+    source_mode: str,
+    provider: AiProvider,
+    model: str | None = None,
+    api_key: str | None = None,
+    ollama_url: str = "http://127.0.0.1:11434",
+    respect_pii_gate: bool = True,
+) -> tuple[PhotoItem, bool]:
+    """Generate searchable expression, lighting, scene tags, and optional VLM caption for one photo."""
+    thumb_bytes = get_thumbnail_jpeg(item, source_mode)
+    is_demo = source_mode == "demo" or item.uuid.startswith("DEMO-")
+    vision_tags, vision_metrics, extra_labels = (
+        ([], {}, [])
+        if is_demo
+        else analyze_visual_signals_apple_vision(thumb_bytes)
+    )
+    ocr_text = item.ocr_text
+    if not ocr_text:
+        ocr_text = _demo_ocr_hint(item) if is_demo else run_apple_vision_ocr(thumb_bytes)
+    doc_category, has_pii = classify_ocr_document(ocr_text or "", item)
+
+    merged_tags = sorted(set(item.visual_tags) | set(vision_tags))
+    merged_metrics = {**item.face_metrics, **vision_metrics}
+    merged_labels = list(dict.fromkeys([*item.labels, *extra_labels]))
+
+    if provider == "apple_vision":
+        caption = item.ai_caption
+        if not caption:
+            parts = []
+            if item.persons:
+                parts.append(", ".join(item.persons))
+            if merged_tags:
+                parts.append(", ".join(t.replace("_", " ") for t in merged_tags[:3]))
+            if merged_labels:
+                parts.append(", ".join(merged_labels[:3]))
+            if item.place_name:
+                parts.append(f"in {item.place_name}")
+            caption = " • ".join(parts) if parts else item.filename
+        updated = item.model_copy(
+            update={
+                "ocr_text": ocr_text or "",
+                "doc_category": doc_category,
+                "visual_tags": merged_tags,
+                "face_metrics": merged_metrics,
+                "labels": merged_labels,
+                "ai_caption": caption,
+                "ai_model": item.ai_model or "apple-vision-index",
+            }
+        )
+        return updated, False
+
+    if provider in {"gemini", "openai"} and respect_pii_gate and (has_pii or bool(item.persons)):
+        updated = item.model_copy(
+            update={
+                "ocr_text": ocr_text or "",
+                "doc_category": doc_category,
+                "visual_tags": merged_tags,
+                "face_metrics": merged_metrics,
+                "labels": merged_labels,
+                "ai_model": "pii-gate+apple-vision",
+            }
+        )
+        return updated, True
+
+    prompt = (
+        "Index this photo for search. Summarize expression (smiling, laughing, crying, sad, eyes closed, winking), "
+        "lighting (dark, bright, overexposed), people/activities, and key objects.\n"
+        'Reply strictly as JSON: {"caption": "<under 16 words>", "tags": ["snake_tag_1", "snake_tag_2", "snake_tag_3"]}'
+    )
+    resized = _resize_for_vlm(thumb_bytes, max_edge=640)
+    raw = _call_vlm(
+        provider=provider,
+        image_bytes=resized,
+        prompt=prompt,
+        model=model,
+        api_key=api_key,
+        ollama_url=ollama_url,
+    )
+    parsed = _extract_json(raw)
+    raw_tags = parsed.get("tags")
+    vlm_tags = [str(t).strip().lower().replace(" ", "_") for t in raw_tags] if isinstance(raw_tags, list) else []
+    caption = str(parsed.get("caption") or item.ai_caption or "").strip() or None
+    model_used = model or _default_model_for(provider)
+    updated = item.model_copy(
+        update={
+            "ocr_text": ocr_text or "",
+            "doc_category": doc_category,
+            "visual_tags": sorted(set(merged_tags) | set(vlm_tags)),
+            "face_metrics": merged_metrics,
+            "labels": merged_labels,
+            "ai_caption": caption,
+            "ai_model": f"{provider}:{model_used}",
+        }
+    )
+    return updated, False
 
 
 def pick_best_cluster_with_ai(

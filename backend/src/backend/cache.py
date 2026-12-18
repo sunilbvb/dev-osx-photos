@@ -112,6 +112,7 @@ class LibraryCache:
                     ai_verdict TEXT,
                     ai_reason TEXT,
                     ai_model TEXT,
+                    ai_caption TEXT,
                     visual_tags_json TEXT NOT NULL DEFAULT '[]',
                     face_metrics_json TEXT NOT NULL DEFAULT '{}'
                 );
@@ -163,6 +164,7 @@ class LibraryCache:
                 ("ai_verdict", "TEXT"),
                 ("ai_reason", "TEXT"),
                 ("ai_model", "TEXT"),
+                ("ai_caption", "TEXT"),
                 ("visual_tags_json", "TEXT NOT NULL DEFAULT '[]'"),
                 ("face_metrics_json", "TEXT NOT NULL DEFAULT '{}'"),
             ):
@@ -196,7 +198,7 @@ class LibraryCache:
             existing_rows = {
                 row["uuid"]: row
                 for row in conn.execute(
-                    "SELECT uuid, triage_status, ocr_text, doc_category, ai_verdict, ai_reason, ai_model, visual_tags_json, face_metrics_json FROM photos"
+                    "SELECT uuid, triage_status, ocr_text, doc_category, ai_verdict, ai_reason, ai_model, ai_caption, visual_tags_json, face_metrics_json FROM photos"
                 )
             }
 
@@ -257,6 +259,11 @@ class LibraryCache:
                         prev["ai_reason"] if prev else item.ai_reason,
                         prev["ai_model"] if prev else item.ai_model,
                         (
+                            prev["ai_caption"]
+                            if prev and prev["ai_caption"]
+                            else item.ai_caption
+                        ),
+                        (
                             json.dumps(sorted(set(json.loads(prev["visual_tags_json"] or "[]")) | set(item.visual_tags)))
                             if prev
                             else json.dumps(item.visual_tags)
@@ -280,8 +287,8 @@ class LibraryCache:
                     quality_bucket, quality_tier, cleanup_reasons_json, protected_reasons_json,
                     roi_score, triage_status, has_local_preview, preview_path, original_path,
                     ocr_text, doc_category, ai_verdict, ai_reason, ai_model,
-                    visual_tags_json, face_metrics_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ai_caption, visual_tags_json, face_metrics_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 rows,
             )
@@ -517,10 +524,10 @@ class LibraryCache:
 
         if search:
             where_clauses.append(
-                "(filename LIKE ? OR labels_json LIKE ? OR persons_json LIKE ? OR visual_tags_json LIKE ? OR cleanup_reasons_json LIKE ? OR albums_json LIKE ? OR COALESCE(ocr_text, '') LIKE ? OR COALESCE(ai_reason, '') LIKE ? OR COALESCE(place_name, '') LIKE ? OR COALESCE(camera_model, '') LIKE ?)"
+                "(filename LIKE ? OR labels_json LIKE ? OR persons_json LIKE ? OR visual_tags_json LIKE ? OR cleanup_reasons_json LIKE ? OR albums_json LIKE ? OR COALESCE(ocr_text, '') LIKE ? OR COALESCE(ai_reason, '') LIKE ? OR COALESCE(ai_caption, '') LIKE ? OR COALESCE(place_name, '') LIKE ? OR COALESCE(camera_model, '') LIKE ?)"
             )
             like = f"%{search}%"
-            params.extend([like, like, like, like, like, like, like, like, like, like])
+            params.extend([like, like, like, like, like, like, like, like, like, like, like])
 
         where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
 
@@ -600,6 +607,7 @@ class LibraryCache:
         ai_verdict: str | None = None,
         ai_reason: str | None = None,
         ai_model: str | None = None,
+        ai_caption: str | None = None,
         visual_tags: list[str] | None = None,
         face_metrics: dict[str, float] | None = None,
         extra_labels: list[str] | None = None,
@@ -626,6 +634,7 @@ class LibraryCache:
                     ai_verdict = COALESCE(?, ai_verdict),
                     ai_reason = COALESCE(?, ai_reason),
                     ai_model = COALESCE(?, ai_model),
+                    ai_caption = COALESCE(?, ai_caption),
                     visual_tags_json = COALESCE(?, visual_tags_json),
                     face_metrics_json = COALESCE(?, face_metrics_json),
                     labels_json = COALESCE(?, labels_json)
@@ -637,6 +646,7 @@ class LibraryCache:
                     ai_verdict,
                     ai_reason,
                     ai_model,
+                    ai_caption,
                     merged_tags,
                     metrics_json,
                     merged_labels,
@@ -964,6 +974,7 @@ class LibraryCache:
             ai_verdict=row["ai_verdict"],
             ai_reason=row["ai_reason"],
             ai_model=row["ai_model"],
+            ai_caption=row["ai_caption"] if "ai_caption" in keys else None,
             visual_tags=json.loads(row["visual_tags_json"] or "[]") if "visual_tags_json" in keys else [],
             face_metrics=json.loads(row["face_metrics_json"] or "{}") if "face_metrics_json" in keys else {},
         )

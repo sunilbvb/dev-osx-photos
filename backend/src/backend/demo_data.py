@@ -15,6 +15,7 @@ _DEMO_SPECS = [
     ("IMG_4013.HEIC", "photo", 4_100_000, False, False, True, False, 0, "Apple", "iPhone 15 Pro", "Bengaluru, India", 12.9716, 77.5946, [], [], ["Street"], 0.24, -0.45, -0.30, -0.10, 0.15, 0.08),
     ("IMG_4014.HEIC", "photo", 4_250_000, True, False, True, True, 2_600_000, "Apple", "iPhone 15 Pro", "Bengaluru, India", 12.9716, 77.5946, ["City Walk"], ["Aarav"], ["Portrait"], 0.86, 0.10, 0.05, 0.05, 0.81, 0.65),
     ("IMG_4015_BLINK.HEIC", "photo", 4_050_000, False, False, True, False, 0, "Apple", "iPhone 15 Pro", "Bengaluru, India", 12.9716, 77.5946, ["City Walk"], ["Aarav"], ["Portrait", "Outdoor"], 0.27, -0.42, -0.15, 0.05, 0.16, 0.04),
+    ("IMG_4016_CRY.HEIC", "photo", 4_120_000, False, False, False, False, 0, "Apple", "iPhone 15 Pro", "Bengaluru, India", 12.9716, 77.5946, ["Family"], ["Maya"], ["Portrait", "Indoor"], 0.29, -0.32, -0.10, -0.12, 0.20, 0.06),
     ("VID_20240812_1944.MOV", "video", 1_450_000_000, False, False, False, False, 0, "Apple", "iPhone 15 Pro", "Bengaluru, India", 12.9716, 77.5946, [], [], ["Indoor", "Concert"], 0.22, -0.35, -0.25, -0.45, 0.12, 0.02),
     ("VID_20240903_1120.MOV", "video", 620_000_000, False, False, False, False, 0, "Apple", "iPhone 15 Pro", "Mysuru, India", 12.2958, 76.6394, [], [], ["Car", "Road"], 0.31, -0.15, -0.10, 0.00, 0.20, 0.05),
     ("VID_20241118_2102.MOV", "video", 490_000_000, True, False, False, False, 0, "Apple", "iPhone 15 Pro", "Bengaluru, India", 12.9716, 77.5946, ["Family"], ["Maya", "Aarav"], ["Celebration"], 0.82, 0.05, 0.02, 0.00, 0.78, 0.74),
@@ -23,6 +24,7 @@ _DEMO_SPECS = [
     ("WA_MEME_9012.JPG", "photo", 1_850_000, False, False, False, False, 0, None, None, None, None, None, [], [], ["Poster", "Meme"], 0.42, 0.00, 0.00, 0.00, 0.12, 0.01),
     ("WA_FLYER_9013.JPG", "photo", 2_250_000, False, False, False, False, 0, None, None, None, None, None, [], [], ["Flyer"], 0.48, 0.00, 0.00, 0.00, 0.15, 0.02),
     ("IMG_4118.HEIC", "photo", 5_400_000, False, False, False, True, 2_800_000, "Apple", "iPhone 15 Pro", "Bengaluru, India", 12.9716, 77.5946, [], [], ["Floor", "Dark"], 0.08, -0.85, -0.75, -0.82, 0.02, 0.00),
+    ("IMG_4119_DARK.HEIC", "photo", 4_950_000, False, False, False, False, 0, "Apple", "iPhone 15 Pro", "Bengaluru, India", 12.9716, 77.5946, [], [], ["Dark", "Indoor"], 0.11, -0.70, -0.78, -0.88, 0.03, 0.00),
     ("IMG_4122.HEIC", "photo", 3_950_000, False, False, False, False, 0, "Apple", "iPhone 15 Pro", "Bengaluru, India", 12.9716, 77.5946, [], [], ["Night", "Concert"], 0.19, -0.58, -0.62, -0.70, 0.09, 0.03),
     ("IMG_4130.HEIC", "photo", 4_800_000, False, False, True, True, 2_300_000, "Apple", "iPhone 15 Pro", "Goa, India", 15.2993, 74.1240, ["Goa Trip"], [], ["Beach"], 0.34, -0.12, -0.05, 0.10, 0.25, 0.05),
     ("IMG_4131.HEIC", "photo", 4_750_000, False, False, True, True, 2_250_000, "Apple", "iPhone 15 Pro", "Goa, India", 15.2993, 74.1240, ["Goa Trip"], [], ["Beach"], 0.56, 0.02, 0.00, 0.10, 0.42, 0.12),
@@ -84,7 +86,18 @@ def build_demo_items(thresholds: ScanThresholds) -> list[PhotoItem]:
         visual_tags: list[str] = []
         face_metrics: dict[str, float] = {}
         ai_reason: str | None = None
-        if filename == "IMG_4015_BLINK.HEIC":
+        ai_caption: str | None = None
+        if filename in {"IMG_4014.HEIC", "IMG_4244.HEIC"}:
+            visual_tags = ["smiling", "laughing"]
+            face_metrics = {
+                "face_count": 1.0,
+                "smile_score": 0.91,
+                "mouth_curve": 0.048,
+                "mouth_open_ratio": 0.36,
+                "face_quality": 0.89,
+            }
+            ai_caption = "Bright smiling portrait enjoying the outdoors."
+        elif filename == "IMG_4015_BLINK.HEIC":
             visual_tags = ["one_eye_closed", "wink_or_half_blink", "awkward_face"]
             face_metrics = {
                 "face_count": 1.0,
@@ -94,7 +107,20 @@ def build_demo_items(thresholds: ScanThresholds) -> list[PhotoItem]:
                 "eye_asymmetry": 0.17,
                 "face_quality": 0.24,
             }
+            ai_caption = "Aarav outdoors with right eye shut mid-blink."
             ai_reason = "Right eye closed while left eye is open (mid-blink capture)."
+        elif filename == "IMG_4016_CRY.HEIC":
+            visual_tags = ["crying_or_distressed", "sad", "frowning"]
+            face_metrics = {
+                "face_count": 1.0,
+                "left_eye_ratio": 0.17,
+                "right_eye_ratio": 0.17,
+                "min_eye_ratio": 0.17,
+                "mouth_curve": -0.045,
+                "face_quality": 0.29,
+            }
+            ai_caption = "Maya crying with downturned mouth and teary squinted eyes indoors."
+            ai_reason = "Frowning / crying expression detected on facial landmarks."
         elif filename == "IMG_4205_BLINK.HEIC":
             visual_tags = ["eyes_closed", "unflattering_face", "awkward_face"]
             face_metrics = {
@@ -105,11 +131,24 @@ def build_demo_items(thresholds: ScanThresholds) -> list[PhotoItem]:
                 "eye_asymmetry": 0.01,
                 "face_quality": 0.19,
             }
+            ai_caption = "Maya at dinner with both eyes closed."
             ai_reason = "Both eyes shut mid-conversation during dinner."
         elif filename == "IMG_4189_TILTED.HEIC":
             visual_tags = ["tilted_horizon", "pocket_shot"]
             face_metrics = {"horizon_deg": 14.5}
+            ai_caption = "Severely tilted street frame accidentally snapped at waist level."
             ai_reason = "Crooked 14.5 deg waist-level accidental frame."
+        elif filename in {"IMG_4118.HEIC", "IMG_4119_DARK.HEIC"}:
+            visual_tags = ["very_dark", "underexposed"]
+            if filename == "IMG_4118.HEIC":
+                visual_tags.append("pocket_shot")
+            face_metrics = {
+                "mean_luma": 24.5,
+                "dark_fraction": 0.89,
+                "blur_score": 11.2,
+            }
+            ai_caption = "Severely dark underexposed indoor/pocket frame."
+            ai_reason = "Very dark underexposed image (luma 24/255)."
 
         raw = PhotoItem(
             uuid=uuid,
@@ -142,6 +181,7 @@ def build_demo_items(thresholds: ScanThresholds) -> list[PhotoItem]:
             visual_tags=visual_tags,
             face_metrics=face_metrics,
             ai_reason=ai_reason,
+            ai_caption=ai_caption,
         )
         items.append(classify_and_score(raw, thresholds))
 

@@ -67,6 +67,7 @@ class PhotoItem(BaseModel):
     ai_verdict: str | None = None
     ai_reason: str | None = None
     ai_model: str | None = None
+    ai_caption: str | None = None
     visual_tags: list[str] = Field(default_factory=list)
     face_metrics: dict[str, float] = Field(default_factory=dict)
 
@@ -453,3 +454,25 @@ class VisualAskResponse(BaseModel):
     inspected_count: int
     skipped_pii_count: int = 0
     matches: list[VisualAskMatch] = Field(default_factory=list)
+
+
+class VisualIndexRequest(BaseModel):
+    """Batch-index lighting, facial expressions, scenes, and optional VLM captions."""
+
+    uuids: list[str] | None = None
+    provider: AiProvider = "apple_vision"
+    model: str | None = None
+    api_key: str | None = None
+    ollama_url: str = "http://127.0.0.1:11434"
+    respect_pii_gate: bool = True
+    only_unindexed: bool = True
+    limit: int = Field(default=30, ge=1, le=100)
+
+
+class VisualIndexResponse(BaseModel):
+    """Summary of batch visual indexing run."""
+
+    indexed_count: int
+    skipped_pii_count: int = 0
+    provider: AiProvider
+    items: list[PhotoItem] = Field(default_factory=list)
