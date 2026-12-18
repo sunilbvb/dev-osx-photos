@@ -30,10 +30,12 @@ find_uv() {
 }
 
 find_flutter() {
-  if command -v flutter >/dev/null 2>&1; then
-    command -v flutter
+  if [[ -n "${FLUTTER_BIN:-}" && -x "${FLUTTER_BIN:-}" ]]; then
+    echo "$FLUTTER_BIN"
   elif [[ -x "$HOME/Development/flutter/bin/flutter" ]]; then
     echo "$HOME/Development/flutter/bin/flutter"
+  elif command -v flutter >/dev/null 2>&1; then
+    command -v flutter
   elif [[ -x "/opt/homebrew/bin/flutter" ]]; then
     echo "/opt/homebrew/bin/flutter"
   else
