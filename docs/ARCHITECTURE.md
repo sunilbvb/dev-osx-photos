@@ -55,7 +55,8 @@
 | `GET` | `/api/trips` | Chronological and location-grouped trips and multi-day events. |
 | `GET` | `/api/facets` | Returns distinct albums, recognized people (`PersonSummary`), situations/labels, places, and years. |
 | `POST` | `/api/search/nl` | Natural-language search across visual tags, persons, albums, dates/ranges, situations, and OCR text. |
-| `POST` | `/api/ai/ask-photos` | Runs on-device Apple Vision facial-landmark/horizon/scene detection and/or VLM visual inspection (`one eye closed`, `awkward face`, etc.). |
+| `POST` | `/api/ai/ask-photos` | Evaluates any open-ended visual question (`smile photos`, `crying photos`, `dark photos`, `one eye closed`, etc.) via Vision/PIL or active VLM. |
+| `POST` | `/api/ai/index-library` | Batch-indexes facial expressions, lighting/exposure, scenes, OCR text, and optional VLM captions (`ai_caption`) for instant library queries. |
 | `GET` | `/api/audit-log` | Deletion batch history and cumulative reclaimed bytes. |
 | `GET` | `/api/photos/{uuid}/thumbnail` | Returns a 480px JPEG thumbnail from local derivatives, `sips` transcode, or iCloud/demo placeholder. |
 | `POST` | `/api/triage` | Sets `pending`, `keep`, `trash`, or `protect` for one or more UUIDs. |
