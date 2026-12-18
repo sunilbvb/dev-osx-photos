@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from backend.ai_analyzer import (
     analyze_item_with_ai,
+    ask_item_visually,
     is_apple_vision_available,
     is_mlx_vlm_available,
     pick_best_cluster_with_ai,
@@ -29,6 +30,7 @@ from backend.models import (
     ClusterListResponse,
     DeletePhotosRequest,
     DeletePhotosResponse,
+    FacetsResponse,
     GoalPlanRequest,
     GoalPlanResponse,
     LibrarySummary,
@@ -46,6 +48,9 @@ from backend.models import (
     TripListResponse,
     VideoRescueRequest,
     VideoRescueResponse,
+    VisualAskMatch,
+    VisualAskRequest,
+    VisualAskResponse,
 )
 from backend.nl_search import natural_language_search
 from backend.trips import build_trips
@@ -114,6 +119,10 @@ def create_app(
     def list_albums() -> AlbumListResponse:
         return AlbumListResponse(albums=cache.list_albums())
 
+    @app.get("/api/facets", response_model=FacetsResponse)
+    def list_facets() -> FacetsResponse:
+        return cache.list_facets()
+
     @app.post("/api/scan", response_model=ScanResponse)
     def scan(request: ScanRequest) -> ScanResponse:
         try:
@@ -134,6 +143,7 @@ def create_app(
         quality_tier: str = Query(default="all"),
         media_type: str = Query(default="all"),
         album: str = Query(default="all"),
+        person: str = Query(default="all"),
         year: str = Query(default="all"),
         live_only: bool = Query(default=False),
         non_camera_only: bool = Query(default=False),
@@ -151,6 +161,7 @@ def create_app(
             quality_tier=quality_tier,
             media_type=media_type,
             album=album,
+            person=person,
             year=year,
             live_only=live_only,
             non_camera_only=non_camera_only,
@@ -487,6 +498,83 @@ def create_app(
             skipped_pii_count=skipped_pii,
             provider=request.provider,
             items=updated_items,
+        )
+
+    @app.post("/api/ai/ask-photos", response_model=VisualAskResponse)
+    def ask_photos(request: VisualAskRequest) -> VisualAskResponse:
+        targets, _ = cache.list_photos(
+            bucket="all",
+            media_type="photo",
+            album=request.album or "all",
+            person=request.person or "all",
+            start_date=request.start_date,
+            end_date=request.end_date,
+            sort="worst_score",
+            offset=0,
+            limit=request.limit * 2,
+        )
+        q_lower = request.question.lower()
+        face_query = any(w in q_lower for w in ("eye", "blink", "face", "ugly", "awkward", "wink", "smile"))
+        if face_query:
+            targets.sort(
+                key=lambda it: (
+                    0 if (it.visual_tags or it.persons) else 1,
+                    0 if not it.is_screenshot else 1,
+                    it.scores.overall if it.scores.overall is not None else 0.5,
+                )
+            )
+        else:
+            targets.sort(
+                key=lambda it: (
+                    0 if not it.is_screenshot else 1,
+                    it.scores.overall if it.scores.overall is not None else 0.5,
+                )
+            )
+
+        selected = targets[: request.limit]
+        source_mode = cache.get_source_mode()
+        matches: list[VisualAskMatch] = []
+        skipped_pii = 0
+
+        for item in selected:
+            try:
+                updated, match, pii_blocked = ask_item_visually(
+                    item,
+                    question=request.question,
+                    source_mode=source_mode,
+                    provider=request.provider,
+                    model=request.model,
+                    api_key=request.api_key,
+                    ollama_url=request.ollama_url,
+                    respect_pii_gate=request.respect_pii_gate,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=f"Visual inspection error: {exc}") from exc
+
+            if pii_blocked:
+                skipped_pii += 1
+            if updated.visual_tags or updated.face_metrics or updated.ai_reason:
+                cache.update_ai_metadata(
+                    updated.uuid,
+                    ai_verdict=updated.ai_verdict,
+                    ai_reason=updated.ai_reason,
+                    ai_model=updated.ai_model,
+                    visual_tags=updated.visual_tags,
+                    face_metrics=updated.face_metrics,
+                    extra_labels=updated.labels,
+                )
+            if match is not None:
+                matches.append(match)
+
+        matches.sort(key=lambda m: (m.confidence, m.item.roi_score), reverse=True)
+        return VisualAskResponse(
+            question=request.question,
+            provider=request.provider,
+            inspected_count=len(selected),
+            skipped_pii_count=skipped_pii,
+            matches=matches,
         )
 
     @app.get("/api/analytics", response_model=AnalyticsResponse)

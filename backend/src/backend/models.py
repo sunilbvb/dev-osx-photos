@@ -67,6 +67,8 @@ class PhotoItem(BaseModel):
     ai_verdict: str | None = None
     ai_reason: str | None = None
     ai_model: str | None = None
+    visual_tags: list[str] = Field(default_factory=list)
+    face_metrics: dict[str, float] = Field(default_factory=dict)
 
 
 class BucketStats(BaseModel):
@@ -396,3 +398,58 @@ class AuditLogResponse(BaseModel):
     total_deleted_count: int
     total_reclaimed_bytes: int
     entries: list[AuditLogEntry]
+
+
+class PersonSummary(BaseModel):
+    """Recognized person facet with quality breakdown."""
+
+    name: str
+    total_count: int
+    total_bytes: int
+    worst_count: int = 0
+    bad_count: int = 0
+
+
+class FacetsResponse(BaseModel):
+    """Available library facets for album, person, situation, place, and year search."""
+
+    albums: list[str] = Field(default_factory=list)
+    persons: list[PersonSummary] = Field(default_factory=list)
+    situations: list[str] = Field(default_factory=list)
+    places: list[str] = Field(default_factory=list)
+    years: list[str] = Field(default_factory=list)
+
+
+class VisualAskRequest(BaseModel):
+    """Request to visually inspect photos against a natural-language question."""
+
+    question: str = Field(min_length=2, max_length=240)
+    provider: AiProvider = "apple_vision"
+    model: str | None = None
+    api_key: str | None = None
+    ollama_url: str = "http://127.0.0.1:11434"
+    respect_pii_gate: bool = True
+    person: str | None = None
+    album: str | None = None
+    start_date: str | None = None
+    end_date: str | None = None
+    limit: int = Field(default=24, ge=1, le=60)
+
+
+class VisualAskMatch(BaseModel):
+    """Matched photo from a visual AI / Apple Vision inspection pass."""
+
+    item: PhotoItem
+    confidence: float
+    reason: str
+    matched_tags: list[str] = Field(default_factory=list)
+
+
+class VisualAskResponse(BaseModel):
+    """Result of asking a direct visual question across candidate photos."""
+
+    question: str
+    provider: AiProvider
+    inspected_count: int
+    skipped_pii_count: int = 0
+    matches: list[VisualAskMatch] = Field(default_factory=list)

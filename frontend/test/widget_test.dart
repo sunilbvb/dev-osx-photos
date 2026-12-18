@@ -61,6 +61,7 @@ void main() {
       triageStatus: 'pending',
       hasLocalPreview: false,
       docCategory: 'receipt_bill',
+      visualTags: ['one_eye_closed'],
     );
 
     await tester.pumpWidget(
@@ -91,6 +92,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('IMG_2267.MOV'), findsOneWidget);
     expect(find.text('receipt_bill'), findsOneWidget);
+    expect(find.text('1 EYE CLOSED'), findsOneWidget);
   });
 
   testWidgets('ClustersView and AnalyticsGoalView render cleanly', (tester) async {

@@ -455,6 +455,36 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                                 ],
                               ),
                             ],
+                            if (item.persons.isNotEmpty) ...[
+                              Text('People', style: typography.body.sm.copyWith(fontWeight: .w600)),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  for (final person in item.persons)
+                                    FBadge(variant: .secondary, child: Text(person)),
+                                ],
+                              ),
+                            ],
+                            if (item.visualTags.isNotEmpty || item.faceMetrics.isNotEmpty) ...[
+                              Text('Visual & Expression Signals', style: typography.body.sm.copyWith(fontWeight: .w600)),
+                              if (item.visualTags.isNotEmpty)
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    for (final tag in item.visualTags)
+                                      FBadge(variant: .destructive, child: Text(tag.replaceAll('_', ' '))),
+                                  ],
+                                ),
+                              if (item.faceMetrics.isNotEmpty)
+                                Text(
+                                  item.faceMetrics.entries
+                                      .map((e) => '${e.key}: ${e.value.toStringAsFixed(2)}')
+                                      .join(' • '),
+                                  style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                                ),
+                            ],
                             if (item.labels.isNotEmpty) ...[
                               Text('Labels', style: typography.body.sm.copyWith(fontWeight: .w600)),
                               Wrap(

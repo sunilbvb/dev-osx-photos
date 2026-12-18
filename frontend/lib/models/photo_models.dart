@@ -56,6 +56,8 @@ class PhotoItem {
   final String? aiVerdict;
   final String? aiReason;
   final String? aiModel;
+  final List<String> visualTags;
+  final Map<String, double> faceMetrics;
 
   const PhotoItem({
     required this.uuid,
@@ -88,6 +90,8 @@ class PhotoItem {
     this.aiVerdict,
     this.aiReason,
     this.aiModel,
+    this.visualTags = const [],
+    this.faceMetrics = const {},
   });
 
   factory PhotoItem.fromJson(Map<String, dynamic> json) => PhotoItem(
@@ -121,6 +125,8 @@ class PhotoItem {
     aiVerdict: json['ai_verdict'] as String?,
     aiReason: json['ai_reason'] as String?,
     aiModel: json['ai_model'] as String?,
+    visualTags: _stringList(json['visual_tags']),
+    faceMetrics: _doubleMap(json['face_metrics']),
   );
 
   PhotoItem copyWith({
@@ -130,6 +136,8 @@ class PhotoItem {
     String? aiVerdict,
     String? aiReason,
     String? aiModel,
+    List<String>? visualTags,
+    Map<String, double>? faceMetrics,
   }) => PhotoItem(
     uuid: uuid,
     filename: filename,
@@ -161,10 +169,22 @@ class PhotoItem {
     aiVerdict: aiVerdict ?? this.aiVerdict,
     aiReason: aiReason ?? this.aiReason,
     aiModel: aiModel ?? this.aiModel,
+    visualTags: visualTags ?? this.visualTags,
+    faceMetrics: faceMetrics ?? this.faceMetrics,
   );
 
   static List<String> _stringList(Object? raw) =>
       raw is List ? raw.map((e) => e.toString()).toList() : const [];
+
+  static Map<String, double> _doubleMap(Object? raw) {
+    if (raw is! Map) return const {};
+    final out = <String, double>{};
+    for (final entry in raw.entries) {
+      final v = entry.value;
+      if (v is num) out[entry.key.toString()] = v.toDouble();
+    }
+    return out;
+  }
 }
 
 class BucketStats {
@@ -716,6 +736,103 @@ class AuditLogOutcome {
     totalReclaimedBytes: (json['total_reclaimed_bytes'] as num?)?.toInt() ?? 0,
     entries: (json['entries'] as List? ?? const [])
         .map((e) => AuditLogEntry.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
+class PersonSummary {
+  final String name;
+  final int totalCount;
+  final int totalBytes;
+  final int worstCount;
+  final int badCount;
+
+  const PersonSummary({
+    required this.name,
+    required this.totalCount,
+    required this.totalBytes,
+    this.worstCount = 0,
+    this.badCount = 0,
+  });
+
+  factory PersonSummary.fromJson(Map<String, dynamic> json) => PersonSummary(
+    name: json['name'] as String? ?? '',
+    totalCount: (json['total_count'] as num?)?.toInt() ?? 0,
+    totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+    worstCount: (json['worst_count'] as num?)?.toInt() ?? 0,
+    badCount: (json['bad_count'] as num?)?.toInt() ?? 0,
+  );
+}
+
+class LibraryFacets {
+  final List<String> albums;
+  final List<PersonSummary> persons;
+  final List<String> situations;
+  final List<String> places;
+  final List<String> years;
+
+  const LibraryFacets({
+    this.albums = const [],
+    this.persons = const [],
+    this.situations = const [],
+    this.places = const [],
+    this.years = const [],
+  });
+
+  factory LibraryFacets.fromJson(Map<String, dynamic> json) => LibraryFacets(
+    albums: (json['albums'] as List? ?? const []).map((e) => e.toString()).toList(),
+    persons: (json['persons'] as List? ?? const [])
+        .map((e) => PersonSummary.fromJson(e as Map<String, dynamic>))
+        .toList(),
+    situations: (json['situations'] as List? ?? const []).map((e) => e.toString()).toList(),
+    places: (json['places'] as List? ?? const []).map((e) => e.toString()).toList(),
+    years: (json['years'] as List? ?? const []).map((e) => e.toString()).toList(),
+  );
+}
+
+class VisualAskMatch {
+  final PhotoItem item;
+  final double confidence;
+  final String reason;
+  final List<String> matchedTags;
+
+  const VisualAskMatch({
+    required this.item,
+    required this.confidence,
+    required this.reason,
+    this.matchedTags = const [],
+  });
+
+  factory VisualAskMatch.fromJson(Map<String, dynamic> json) => VisualAskMatch(
+    item: PhotoItem.fromJson(json['item'] as Map<String, dynamic>),
+    confidence: (json['confidence'] as num?)?.toDouble() ?? 0.0,
+    reason: json['reason'] as String? ?? '',
+    matchedTags: (json['matched_tags'] as List? ?? const []).map((e) => e.toString()).toList(),
+  );
+}
+
+class VisualAskOutcome {
+  final String question;
+  final String provider;
+  final int inspectedCount;
+  final int skippedPiiCount;
+  final List<VisualAskMatch> matches;
+
+  const VisualAskOutcome({
+    required this.question,
+    required this.provider,
+    required this.inspectedCount,
+    this.skippedPiiCount = 0,
+    required this.matches,
+  });
+
+  factory VisualAskOutcome.fromJson(Map<String, dynamic> json) => VisualAskOutcome(
+    question: json['question'] as String? ?? '',
+    provider: json['provider'] as String? ?? 'apple_vision',
+    inspectedCount: (json['inspected_count'] as num?)?.toInt() ?? 0,
+    skippedPiiCount: (json['skipped_pii_count'] as num?)?.toInt() ?? 0,
+    matches: (json['matches'] as List? ?? const [])
+        .map((e) => VisualAskMatch.fromJson(e as Map<String, dynamic>))
         .toList(),
   );
 }

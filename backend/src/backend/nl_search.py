@@ -1,17 +1,76 @@
 from __future__ import annotations
 
+import calendar
 import re
+from datetime import datetime, timedelta, timezone
 
 from backend.cache import LibraryCache
 from backend.models import NaturalSearchResponse, PhotoItem
 
+_MONTHS: dict[str, int] = {
+    "jan": 1,
+    "january": 1,
+    "feb": 2,
+    "february": 2,
+    "mar": 3,
+    "march": 3,
+    "apr": 4,
+    "april": 4,
+    "may": 5,
+    "jun": 6,
+    "june": 6,
+    "jul": 7,
+    "july": 7,
+    "aug": 8,
+    "august": 8,
+    "sep": 9,
+    "sept": 9,
+    "september": 9,
+    "oct": 10,
+    "october": 10,
+    "nov": 11,
+    "november": 11,
+    "dec": 12,
+    "december": 12,
+}
+
+_SITUATION_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "dinner": ("food", "dinner", "restaurant", "cafe", "lunch", "meal", "menu"),
+    "food": ("food", "dinner", "restaurant", "cafe", "lunch", "meal", "menu"),
+    "restaurant": ("food", "dinner", "restaurant", "cafe", "menu"),
+    "party": ("celebration", "party", "birthday", "wedding", "concert"),
+    "celebration": ("celebration", "party", "birthday", "wedding", "concert"),
+    "birthday": ("celebration", "birthday", "party", "cake"),
+    "wedding": ("wedding", "celebration", "party"),
+    "beach": ("beach", "ocean", "sand", "sunset", "sea"),
+    "vacation": ("beach", "mountain", "sunset", "ocean", "trip", "goa", "manali", "jaipur"),
+    "hiking": ("mountain", "trail", "outdoor", "nature", "trek"),
+    "travel": ("car", "road", "airport", "flight", "train", "mountain", "beach"),
+    "work": ("desk", "cables", "document", "receipt", "screenshot", "chat", "qr"),
+    "pet": ("dog", "cat", "pet", "animal", "puppy", "kitten"),
+    "pets": ("dog", "cat", "pet", "animal"),
+}
+
 _STOP_WORDS = {
     "a",
+    "after",
+    "album",
+    "albums",
     "all",
     "an",
     "and",
     "at",
+    "before",
+    "between",
     "by",
+    "closed",
+    "date",
+    "day",
+    "days",
+    "eye",
+    "eyes",
+    "face",
+    "faces",
     "file",
     "files",
     "find",
@@ -20,15 +79,20 @@ _STOP_WORDS = {
     "image",
     "images",
     "in",
+    "is",
     "item",
     "items",
+    "last",
+    "looking",
     "me",
     "my",
     "no",
     "of",
     "on",
+    "one",
     "only",
     "or",
+    "person",
     "photo",
     "photos",
     "pic",
@@ -38,51 +102,207 @@ _STOP_WORDS = {
     "show",
     "that",
     "the",
+    "this",
     "to",
     "video",
     "videos",
     "with",
     "without",
+    "year",
 }
 
 _HANDLED_KEYWORDS = {
+    "accidental",
+    "awkward",
     "bad",
     "best",
     "big",
+    "blink",
+    "blinking",
     "blur",
     "blurry",
     "burst",
     "bursts",
+    "crooked",
     "dark",
     "downloaded",
     "exif",
-    "faces",
     "family",
+    "finger",
+    "floor",
     "forward",
     "forwarded",
     "good",
     "great",
     "heavy",
+    "horizon",
     "huge",
     "junk",
     "large",
+    "light",
     "live",
     "low",
-    "light",
     "meme",
     "memes",
+    "month",
+    "months",
     "movie",
+    "movies",
     "night",
     "non-camera",
     "people",
+    "pocket",
     "receipt",
     "receipts",
     "screenshot",
     "screenshots",
+    "shut",
+    "squint",
+    "squinting",
     "telegram",
+    "tilt",
+    "tilted",
+    "today",
+    "ugly",
+    "unflattering",
     "whatsapp",
+    "wink",
+    "winking",
     "worst",
+    "yesterday",
 }
+
+
+def _extract_date_filters(
+    lower: str,
+    now: datetime,
+) -> tuple[str | None, str | None, list[str], set[str], list[str]]:
+    """Parse exact dates, month/year pairs, and relative date phrases from a query."""
+    start_date: str | None = None
+    end_date: str | None = None
+    years: list[str] = []
+    consumed: set[str] = set()
+    labels: list[str] = []
+
+    exact_dates = re.findall(r"\b(\d{4}-\d{2}-\d{2})\b", lower)
+    if len(exact_dates) >= 2 and ("to" in lower or "between" in lower or "and" in lower):
+        start_date, end_date = sorted(exact_dates[:2])
+        consumed.update(exact_dates[:2])
+        labels.append(f"date:{start_date}..{end_date}")
+    elif exact_dates:
+        d = exact_dates[0]
+        consumed.add(d)
+        if f"after {d}" in lower:
+            start_date = d
+            labels.append(f"date:>={d}")
+        elif f"before {d}" in lower:
+            end_date = d
+            labels.append(f"date:<={d}")
+        else:
+            start_date = d
+            end_date = d
+            labels.append(f"date:{d}")
+
+    if start_date is None and end_date is None:
+        ym_matches = re.findall(r"\b((?:19|20)\d{2}-\d{2})\b", lower)
+        if ym_matches:
+            ym = ym_matches[0]
+            yr_num, mo_num = int(ym[:4]), int(ym[5:7])
+            last_day = calendar.monthrange(yr_num, max(1, min(12, mo_num)))[1]
+            start_date = f"{ym}-01"
+            end_date = f"{ym}-{last_day:02d}"
+            consumed.add(ym)
+            labels.append(f"month:{ym}")
+
+    if start_date is None and end_date is None:
+        month_match = re.search(
+            r"\b(" + "|".join(_MONTHS.keys()) + r")\b(?:\s+(19\d{2}|20\d{2}))?",
+            lower,
+        )
+        if month_match:
+            mo_word = month_match.group(1)
+            yr_word = month_match.group(2)
+            consumed.add(mo_word)
+            mo_num = _MONTHS[mo_word]
+            if yr_word:
+                yr_num = int(yr_word)
+                last_day = calendar.monthrange(yr_num, mo_num)[1]
+                start_date = f"{yr_num}-{mo_num:02d}-01"
+                end_date = f"{yr_num}-{mo_num:02d}-{last_day:02d}"
+                consumed.add(yr_word)
+                labels.append(f"month:{yr_num}-{mo_num:02d}")
+            else:
+                labels.append(f"month:{mo_num:02d}")
+
+    if "today" in lower and start_date is None:
+        today = now.strftime("%Y-%m-%d")
+        start_date = end_date = today
+        consumed.add("today")
+        labels.append(f"date:{today}")
+    elif "yesterday" in lower and start_date is None:
+        yday = (now - timedelta(days=1)).strftime("%Y-%m-%d")
+        start_date = end_date = yday
+        consumed.add("yesterday")
+        labels.append(f"date:{yday}")
+    elif rel_match := re.search(r"\blast\s+(\d+)\s+days\b", lower):
+        days = int(rel_match.group(1))
+        start_date = (now - timedelta(days=days)).strftime("%Y-%m-%d")
+        consumed.add(rel_match.group(1))
+        labels.append(f"last_{days}_days")
+    elif "this year" in lower:
+        yr = str(now.year)
+        years.append(yr)
+        labels.append(f"year:{yr}")
+    elif "last year" in lower:
+        yr = str(now.year - 1)
+        years.append(yr)
+        labels.append(f"year:{yr}")
+
+    found_years = re.findall(r"\b(19\d{2}|20\d{2})\b", lower)
+    if start_date is None and end_date is None:
+        for yr in found_years:
+            if f"before {yr}" in lower:
+                end_date = f"{int(yr) - 1}-12-31"
+                consumed.add(yr)
+                labels.append(f"before:{yr}")
+            elif f"after {yr}" in lower:
+                start_date = f"{int(yr) + 1}-01-01"
+                consumed.add(yr)
+                labels.append(f"after:{yr}")
+            elif yr not in consumed:
+                years.append(yr)
+                consumed.add(yr)
+                labels.append(f"year:{yr}")
+    else:
+        consumed.update(found_years)
+
+    return start_date, end_date, years, consumed, labels
+
+
+def _extract_named_entities(
+    lower: str,
+    known_values: list[str],
+) -> tuple[list[str], list[str], set[str]]:
+    """Detect known albums or persons mentioned in the query, supporting `without <name>`."""
+    include: list[str] = []
+    exclude: list[str] = []
+    consumed: set[str] = set()
+
+    for val in sorted(known_values, key=len, reverse=True):
+        v_low = val.strip().lower()
+        if not v_low:
+            continue
+        pattern = r"\b" + re.escape(v_low) + r"\b"
+        if not re.search(pattern, lower):
+            continue
+        neg_pattern = r"\b(?:without|no|exclude)\s+" + re.escape(v_low) + r"\b"
+        if re.search(neg_pattern, lower):
+            exclude.append(val)
+        else:
+            include.append(val)
+        consumed.update(re.findall(r"[a-z0-9_-]+", v_low))
+
+    return include, exclude, consumed
 
 
 def natural_language_search(
@@ -91,10 +311,23 @@ def natural_language_search(
     *,
     limit: int = 80,
 ) -> NaturalSearchResponse:
-    """Parse a natural-language query into structured filters and token relevance ranking."""
+    """Parse a natural-language query for defects, albums, dates, persons, situations, and OCR."""
     raw = query.strip()
     lower = raw.lower()
     interpreted: list[str] = []
+    now = datetime.now(timezone.utc)
+
+    facets = cache.list_facets()
+    person_names = [p.name for p in facets.persons]
+
+    include_albums, exclude_albums, album_tokens = _extract_named_entities(lower, facets.albums)
+    include_persons, exclude_persons, person_tokens = _extract_named_entities(lower, person_names)
+
+    start_date, end_date, years, date_tokens, date_labels = _extract_date_filters(lower, now)
+    month_only_num: int | None = None
+    for lbl in date_labels:
+        if lbl.startswith("month:") and len(lbl) == 8:
+            month_only_num = int(lbl.split(":")[1])
 
     want_videos = any(w in lower for w in ("video", "videos", "movie", "movies"))
     want_photos = any(w in lower for w in ("photo", "photos", "pic", "pics", "picture", "pictures", "image", "images"))
@@ -116,7 +349,14 @@ def natural_language_search(
         phrase in lower
         for phrase in ("without family", "without people", "no family", "no people", "no faces")
     )
-    years = re.findall(r"\b(19\d{2}|20\d{2})\b", lower)
+
+    want_one_eye_closed = any(p in lower for p in ("one eye", "half blink", "wink", "squint"))
+    want_eyes_closed = not want_one_eye_closed and any(
+        p in lower for p in ("eyes closed", "eyes shut", "blink", "eye closed", "shut eyes")
+    )
+    want_ugly_face = any(p in lower for p in ("ugly", "awkward", "unflattering", "bad face"))
+    want_tilted = any(p in lower for p in ("tilt", "crooked", "horizon"))
+    want_pocket = any(p in lower for p in ("pocket", "floor", "accidental", "finger"))
 
     if want_videos and not want_photos:
         interpreted.append("type:video")
@@ -126,6 +366,16 @@ def natural_language_search(
         interpreted.append("live_photo:true")
     if want_non_camera:
         interpreted.append("non_camera:true")
+    if want_one_eye_closed:
+        interpreted.append("visual:one_eye_closed")
+    if want_eyes_closed:
+        interpreted.append("visual:eyes_closed")
+    if want_ugly_face:
+        interpreted.append("visual:awkward_or_ugly")
+    if want_tilted:
+        interpreted.append("visual:tilted_horizon")
+    if want_pocket:
+        interpreted.append("visual:pocket_or_floor")
     if want_blurry:
         interpreted.append("blurry")
     if want_worst:
@@ -146,16 +396,20 @@ def natural_language_search(
         interpreted.append("documents/receipts")
     if exclude_people:
         interpreted.append("exclude:people")
-    for yr in years:
-        interpreted.append(f"year:{yr}")
+    interpreted.extend(f"album:{a}" for a in include_albums)
+    interpreted.extend(f"exclude_album:{a}" for a in exclude_albums)
+    interpreted.extend(f"person:{p}" for p in include_persons)
+    interpreted.extend(f"exclude_person:{p}" for p in exclude_persons)
+    interpreted.extend(date_labels)
 
+    handled_all = _STOP_WORDS | _HANDLED_KEYWORDS | album_tokens | person_tokens | date_tokens
     tokens = [
         t
         for t in re.findall(r"[a-z0-9_-]+", lower)
-        if t not in _STOP_WORDS and t not in _HANDLED_KEYWORDS and t not in years
+        if t not in handled_all
     ]
     if tokens:
-        interpreted.extend(f"text:{t}" for t in tokens)
+        interpreted.extend(f"situation/text:{t}" for t in tokens)
 
     items = cache.list_all_photos()
     matched: list[tuple[float, PhotoItem]] = []
@@ -175,6 +429,27 @@ def natural_language_search(
             continue
         if exclude_people and item.persons:
             continue
+
+        item_albums_lower = {a.lower() for a in item.albums}
+        if include_albums and not any(a.lower() in item_albums_lower for a in include_albums):
+            continue
+        if exclude_albums and any(a.lower() in item_albums_lower for a in exclude_albums):
+            continue
+
+        item_persons_lower = {p.lower() for p in item.persons}
+        if include_persons and not all(p.lower() in item_persons_lower for p in include_persons):
+            continue
+        if exclude_persons and any(p.lower() in item_persons_lower for p in exclude_persons):
+            continue
+
+        item_day = item.date_iso[:10]
+        if start_date and item_day < start_date:
+            continue
+        if end_date and item_day > end_date:
+            continue
+        if month_only_num is not None:
+            if len(item.date_iso) < 7 or item.date_iso[5:7] != f"{month_only_num:02d}":
+                continue
         if years and item.date_iso[:4] not in years:
             continue
 
@@ -184,6 +459,56 @@ def natural_language_search(
             continue
         if want_best and item.quality_tier != "best":
             continue
+
+        tags_lower = {t.lower() for t in item.visual_tags}
+        reason_lower = (item.ai_reason or "").lower()
+        labels_lower = " ".join(item.labels).lower()
+        metrics = item.face_metrics
+
+        if want_one_eye_closed:
+            hit = (
+                "one_eye_closed" in tags_lower
+                or "wink_or_half_blink" in tags_lower
+                or "one eye" in reason_lower
+                or (
+                    metrics.get("eye_asymmetry", 0.0) >= 0.07
+                    and metrics.get("min_eye_ratio", 1.0) < 0.20
+                )
+            )
+            if not hit:
+                continue
+
+        if want_eyes_closed:
+            hit = (
+                bool({"eyes_closed", "one_eye_closed", "wink_or_half_blink"} & tags_lower)
+                or "blink" in reason_lower
+                or "eyes shut" in reason_lower
+                or metrics.get("min_eye_ratio", 1.0) < 0.16
+            )
+            if not hit:
+                continue
+
+        if want_ugly_face:
+            hit = (
+                bool({"unflattering_face", "awkward_face", "one_eye_closed", "eyes_closed"} & tags_lower)
+                or metrics.get("face_quality", 1.0) < 0.35
+                or (bool(item.persons) and item.quality_tier in ("worst", "bad"))
+            )
+            if not hit:
+                continue
+
+        if want_tilted:
+            if "tilted_horizon" not in tags_lower and metrics.get("horizon_deg", 0.0) < 6.0:
+                continue
+
+        if want_pocket:
+            hit = (
+                "pocket_shot" in tags_lower
+                or any(w in labels_lower for w in ("pocket", "floor", "wall"))
+                or (item.quality_tier == "worst" and not item.persons)
+            )
+            if not hit:
+                continue
 
         if want_blurry:
             is_blur = (
@@ -195,7 +520,6 @@ def natural_language_search(
                 continue
 
         if want_night:
-            labels_lower = " ".join(item.labels).lower()
             is_low_light = (
                 (item.scores.low_light is not None and item.scores.low_light < 0.25)
                 or "night" in labels_lower
@@ -209,7 +533,7 @@ def natural_language_search(
                 [
                     item.doc_category or "",
                     item.ocr_text or "",
-                    " ".join(item.labels),
+                    labels_lower,
                     "screenshot" if item.is_screenshot else "",
                 ]
             ).lower()
@@ -222,25 +546,36 @@ def natural_language_search(
                 item.place_name or "",
                 " ".join(item.albums),
                 " ".join(item.persons),
-                " ".join(item.labels),
+                labels_lower,
+                " ".join(tags_lower),
                 item.ocr_text or "",
                 item.doc_category or "",
-                item.ai_reason or "",
+                reason_lower,
                 " ".join(item.cleanup_reasons),
                 item.camera_make or "",
                 item.camera_model or "",
             ]
         ).lower()
 
-        if tokens and not all(tok in searchable for tok in tokens):
+        token_ok = True
+        for tok in tokens:
+            candidates = _SITUATION_SYNONYMS.get(tok, (tok,))
+            if not any(cand in searchable for cand in candidates):
+                token_ok = False
+                break
+        if not token_ok:
             continue
 
         score = item.roi_score
         if want_large:
             score += item.size_bytes / (10 * 1024 * 1024)
+        if want_one_eye_closed or want_eyes_closed or want_ugly_face:
+            score += 6.0 if tags_lower else 2.0
         for tok in tokens:
             if item.place_name and tok in item.place_name.lower():
                 score += 4.0
+            if any(c in labels_lower for c in _SITUATION_SYNONYMS.get(tok, (tok,))):
+                score += 3.5
             if tok in (item.ocr_text or "").lower():
                 score += 3.0
         matched.append((score, item))

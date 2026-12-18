@@ -51,6 +51,11 @@ class PhotosApiClient {
     return raw.map((e) => AlbumSummary.fromJson(e as Map<String, dynamic>)).toList();
   }
 
+  Future<LibraryFacets> getFacets() async {
+    final json = await _requestJson('GET', '/api/facets');
+    return LibraryFacets.fromJson(json);
+  }
+
   Future<ScanOutcome> scanLibrary({
     String mode = 'auto',
     ScanThresholds thresholds = const ScanThresholds(),
@@ -74,6 +79,7 @@ class PhotosApiClient {
     String qualityTier = 'all',
     String mediaType = 'all',
     String album = 'all',
+    String person = 'all',
     String year = 'all',
     bool liveOnly = false,
     bool nonCameraOnly = false,
@@ -91,6 +97,7 @@ class PhotosApiClient {
       'quality_tier': qualityTier,
       'media_type': mediaType,
       'album': album,
+      'person': person,
       'year': year,
       if (liveOnly) 'live_only': 'true',
       if (nonCameraOnly) 'non_camera_only': 'true',
@@ -283,6 +290,35 @@ class PhotosApiClient {
   Future<AuditLogOutcome> getAuditLog() async {
     final json = await _requestJson('GET', '/api/audit-log');
     return AuditLogOutcome.fromJson(json);
+  }
+
+  Future<VisualAskOutcome> askPhotosVisually({
+    required String question,
+    required AiConfig config,
+    String? person,
+    String? album,
+    String? startDate,
+    String? endDate,
+    int limit = 24,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/ai/ask-photos',
+      body: {
+        'question': question,
+        'provider': config.provider,
+        if (config.model.isNotEmpty) 'model': config.model,
+        if (config.apiKey.isNotEmpty) 'api_key': config.apiKey,
+        'ollama_url': config.ollamaUrl,
+        'respect_pii_gate': config.respectPiiGate,
+        if (person != null && person != 'all') 'person': person,
+        if (album != null && album != 'all') 'album': album,
+        if (startDate != null && startDate.isNotEmpty) 'start_date': startDate,
+        if (endDate != null && endDate.isNotEmpty) 'end_date': endDate,
+        'limit': limit,
+      },
+    );
+    return VisualAskOutcome.fromJson(json);
   }
 
   Future<Map<String, dynamic>> _requestJson(

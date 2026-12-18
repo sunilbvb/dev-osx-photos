@@ -124,6 +124,15 @@ class PhotoCard extends StatelessWidget {
                             ),
                           ),
                         statusBadge,
+                        if (item.visualTags.contains('one_eye_closed'))
+                          FBadge(variant: .destructive, child: const Text('1 EYE CLOSED'))
+                        else if (item.visualTags.contains('eyes_closed'))
+                          FBadge(variant: .destructive, child: const Text('BLINK'))
+                        else if (item.visualTags.contains('awkward_face') ||
+                            item.visualTags.contains('unflattering_face'))
+                          FBadge(variant: .destructive, child: const Text('AWKWARD'))
+                        else if (item.visualTags.contains('tilted_horizon'))
+                          FBadge(variant: .secondary, child: const Text('TILTED')),
                         if (item.isLivePhoto)
                           FBadge(variant: .outline, child: const Text('LIVE')),
                         if (item.isNonCamera)

@@ -36,6 +36,7 @@ class _DashboardPageState extends State<DashboardPage> {
 
   LibrarySummary _summary = LibrarySummary.empty();
   List<AlbumSummary> _albums = const [];
+  LibraryFacets _facets = const LibraryFacets();
   List<PhotoItem> _items = const [];
   int _totalFiltered = 0;
 
@@ -44,12 +45,16 @@ class _DashboardPageState extends State<DashboardPage> {
   String _qualityTier = 'all';
   String _mediaType = 'all';
   String _selectedAlbum = 'all';
+  String _selectedPerson = 'all';
   String _selectedYear = 'all';
+  String? _startDateFilter;
+  String? _endDateFilter;
   bool _liveOnly = false;
   bool _nonCameraOnly = false;
   TripSummary? _activeTrip;
   bool _nlSearchActive = false;
   List<String> _nlInterpreted = const [];
+  bool _askingVisually = false;
   String _triageFilter = 'all';
   String _sort = 'roi';
   String _searchQuery = '';
@@ -99,7 +104,7 @@ class _DashboardPageState extends State<DashboardPage> {
       if (!mounted) return;
       _summary = summary;
       if (summary.sourceMode != 'unscanned') {
-        await Future.wait([_fetchAlbums(), _fetchPhotos()]);
+        await Future.wait([_fetchAlbums(), _fetchFacets(), _fetchPhotos()]);
       } else {
         setState(() => _loading = false);
       }
@@ -117,6 +122,14 @@ class _DashboardPageState extends State<DashboardPage> {
       final albums = await _api.listAlbums();
       if (!mounted) return;
       setState(() => _albums = albums);
+    } catch (_) {}
+  }
+
+  Future<void> _fetchFacets() async {
+    try {
+      final facets = await _api.getFacets();
+      if (!mounted) return;
+      setState(() => _facets = facets);
     } catch (_) {}
   }
 
@@ -142,11 +155,12 @@ class _DashboardPageState extends State<DashboardPage> {
         qualityTier: _qualityTier,
         mediaType: _mediaType,
         album: _selectedAlbum,
+        person: _selectedPerson,
         year: _selectedYear,
         liveOnly: _liveOnly,
         nonCameraOnly: _nonCameraOnly,
-        startDate: _activeTrip?.startDate,
-        endDate: _activeTrip?.endDate,
+        startDate: _startDateFilter ?? _activeTrip?.startDate,
+        endDate: _endDateFilter ?? _activeTrip?.endDate,
         place: _activeTrip?.placeName,
         triageStatus: _triageFilter,
         search: _searchQuery,
@@ -323,7 +337,7 @@ class _DashboardPageState extends State<DashboardPage> {
       _summary = outcome.summary;
       _clusters = const [];
       _goalPlan = null;
-      await Future.wait([_fetchAlbums(), _fetchPhotos()]);
+      await Future.wait([_fetchAlbums(), _fetchFacets(), _fetchPhotos()]);
       if (!mounted) return;
       showFToast(
         context: context,
@@ -603,12 +617,140 @@ class _DashboardPageState extends State<DashboardPage> {
     }
   }
 
+  Future<void> _askPhotosVisually({String? overrideQuestion}) async {
+    final q = (overrideQuestion ?? _searchQuery).trim();
+    if (q.length < 2) {
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.circleAlert),
+        title: const Text('Enter a visual question first (e.g. "one eye closed")'),
+      );
+      return;
+    }
+    if (_askingVisually) return;
+    setState(() {
+      _askingVisually = true;
+      _nlSearchActive = true;
+      if (overrideQuestion != null) {
+        _searchQuery = q;
+        _searchController.text = q;
+      }
+    });
+    try {
+      final outcome = await _api.askPhotosVisually(
+        question: q,
+        config: _aiConfig,
+        person: _selectedPerson,
+        album: _selectedAlbum,
+        startDate: _startDateFilter ?? _activeTrip?.startDate,
+        endDate: _endDateFilter ?? _activeTrip?.endDate,
+        limit: 24,
+      );
+      if (!mounted) return;
+      setState(() {
+        _items = outcome.matches.map((m) => m.item).toList();
+        _totalFiltered = _items.length;
+        _nlInterpreted = [
+          'visual_ask:${outcome.provider}',
+          'inspected:${outcome.inspectedCount}',
+          if (outcome.skippedPiiCount > 0) 'pii_skipped:${outcome.skippedPiiCount}',
+        ];
+        _askingVisually = false;
+      });
+      await _fetchFacets();
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.sparkles),
+        title: Text('Visual AI checked ${outcome.inspectedCount} photo(s)'),
+        description: Text('Found ${outcome.matches.length} matching "${outcome.question}".'),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _askingVisually = false);
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Visual AI search failed'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  void _openDateFilterDialog() {
+    final startCtrl = TextEditingController(text: _startDateFilter ?? '');
+    final endCtrl = TextEditingController(text: _endDateFilter ?? '');
+    showFDialog<void>(
+      context: context,
+      builder: (ctx, _, _) => FDialog(
+        constraints: const BoxConstraints(minWidth: 360, maxWidth: 460),
+        builder: (context, _) => Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: .min,
+            crossAxisAlignment: .stretch,
+            spacing: 12,
+            children: [
+              Text('Filter by Date Range', style: context.theme.typography.display.sm.copyWith(fontWeight: .w600)),
+              FTextField(
+                control: .managed(controller: startCtrl),
+                label: const Text('From Date (YYYY-MM-DD)'),
+                hint: '2025-01-01',
+              ),
+              FTextField(
+                control: .managed(controller: endCtrl),
+                label: const Text('To Date (YYYY-MM-DD)'),
+                hint: '2025-01-31',
+              ),
+              Row(
+                mainAxisAlignment: .end,
+                spacing: 8,
+                children: [
+                  FButton(
+                    variant: .outline,
+                    size: .sm,
+                    mainAxisSize: .min,
+                    onPress: () {
+                      Navigator.of(ctx).pop();
+                      _selectFilter(clearDates: true);
+                    },
+                    child: const Text('Clear'),
+                  ),
+                  FButton(
+                    variant: .primary,
+                    size: .sm,
+                    mainAxisSize: .min,
+                    onPress: () {
+                      final s = startCtrl.text.trim();
+                      final e = endCtrl.text.trim();
+                      Navigator.of(ctx).pop();
+                      _selectFilter(
+                        startDate: s.isEmpty ? null : s,
+                        endDate: e.isEmpty ? null : e,
+                        clearDates: s.isEmpty && e.isEmpty,
+                      );
+                    },
+                    child: const Text('Apply Date Filter'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   void _selectFilter({
     String? bucket,
     String? qualityTier,
     String? mediaType,
     String? album,
+    String? person,
     String? year,
+    String? startDate,
+    String? endDate,
+    bool clearDates = false,
     bool? liveOnly,
     bool? nonCameraOnly,
     TripSummary? trip,
@@ -621,6 +763,13 @@ class _DashboardPageState extends State<DashboardPage> {
       if (qualityTier != null) _qualityTier = qualityTier;
       if (mediaType != null) _mediaType = mediaType;
       if (year != null) _selectedYear = year;
+      if (clearDates) {
+        _startDateFilter = null;
+        _endDateFilter = null;
+      } else {
+        if (startDate != null) _startDateFilter = startDate;
+        if (endDate != null) _endDateFilter = endDate;
+      }
       if (liveOnly != null) _liveOnly = liveOnly;
       if (nonCameraOnly != null) _nonCameraOnly = nonCameraOnly;
       if (clearTrip) {
@@ -631,6 +780,12 @@ class _DashboardPageState extends State<DashboardPage> {
       if (album != null) {
         _selectedAlbum = album;
         if (album != 'all' && bucket == null) {
+          _bucket = 'all';
+        }
+      }
+      if (person != null) {
+        _selectedPerson = person;
+        if (person != 'all' && bucket == null) {
           _bucket = 'all';
         }
       }
@@ -860,6 +1015,25 @@ class _DashboardPageState extends State<DashboardPage> {
                 ),
             ],
           ),
+        if (_facets.persons.isNotEmpty)
+          FSidebarGroup(
+            label: Text('PEOPLE (${_facets.persons.length})'),
+            children: [
+              FSidebarItem(
+                icon: const Icon(Icons.people_outline),
+                label: const Text('All People'),
+                selected: _selectedPerson == 'all' && _activeSection == 'triage',
+                onPress: () => _selectFilter(person: 'all'),
+              ),
+              for (final person in _facets.persons.take(15))
+                FSidebarItem(
+                  icon: const Icon(Icons.person_outline),
+                  label: Text('${person.name} (${person.totalCount})'),
+                  selected: _selectedPerson == person.name && _activeSection == 'triage',
+                  onPress: () => _selectFilter(person: person.name),
+                ),
+            ],
+          ),
       ],
     );
   }
@@ -990,7 +1164,7 @@ class _DashboardPageState extends State<DashboardPage> {
           await _setBatchTriage(uuids, 'trash');
           if (!mounted) return;
           showFToast(
-            context: context,
+            context: this.context,
             icon: const Icon(FLucideIcons.trash2),
             title: Text('Marked ${uuids.length} plan item(s) as Trash'),
           );
@@ -1035,7 +1209,9 @@ class _DashboardPageState extends State<DashboardPage> {
                               qualityTier: 'all',
                               mediaType: 'all',
                               album: 'all',
+                              person: 'all',
                               year: 'all',
+                              clearDates: true,
                               liveOnly: false,
                               nonCameraOnly: false,
                               clearTrip: true,
@@ -1322,8 +1498,8 @@ class _DashboardPageState extends State<DashboardPage> {
                 },
               ),
               hint: _nlSearchActive
-                  ? 'e.g. blurry Goa without family...'
-                  : 'Search filename, album, OCR text...',
+                  ? 'Ask: "one eye closed", "Maya dinner", "2025-01"...'
+                  : 'Search album, person, date, OCR, situation...',
               prefixBuilder: (ctx, style, variants) => FTextField.prefixIconBuilder(
                 ctx,
                 style,
@@ -1344,6 +1520,26 @@ class _DashboardPageState extends State<DashboardPage> {
             },
             child: Text(_nlSearchActive ? 'Smart Search: ON' : 'Ask Library (NL)'),
           ),
+          FButton(
+            variant: .secondary,
+            size: .xs,
+            mainAxisSize: .min,
+            prefix: const Icon(FLucideIcons.eye, size: 12),
+            onPress: _askingVisually ? null : () => _askPhotosVisually(),
+            child: Text(_askingVisually ? 'Inspecting Vision/AI...' : 'Visual Scan'),
+          ),
+          FButton(
+            variant: (_startDateFilter != null || _endDateFilter != null) ? .primary : .outline,
+            size: .xs,
+            mainAxisSize: .min,
+            prefix: const Icon(Icons.calendar_today_outlined, size: 12),
+            onPress: _openDateFilterDialog,
+            child: Text(
+              (_startDateFilter != null || _endDateFilter != null)
+                  ? 'Date: ${_startDateFilter ?? '..'}→${_endDateFilter ?? '..'}'
+                  : 'Date Filter',
+            ),
+          ),
           _mediaChip('all', 'All Media'),
           _mediaChip('photo', 'Photos Only'),
           _mediaChip('video', 'Videos Only'),
@@ -1361,6 +1557,15 @@ class _DashboardPageState extends State<DashboardPage> {
             onPress: () => _selectFilter(nonCameraOnly: !_nonCameraOnly),
             child: Text('No EXIF (${_summary.nonCameraCount})'),
           ),
+          if (_selectedPerson != 'all')
+            FButton(
+              variant: .secondary,
+              size: .xs,
+              mainAxisSize: .min,
+              prefix: const Icon(FLucideIcons.x, size: 12),
+              onPress: () => _selectFilter(person: 'all'),
+              child: Text('Person: $_selectedPerson'),
+            ),
           if (_activeTrip != null)
             FButton(
               variant: .secondary,
@@ -1394,6 +1599,39 @@ class _DashboardPageState extends State<DashboardPage> {
               prefix: const Icon(FLucideIcons.x, size: 12),
               onPress: () => _selectFilter(year: 'all'),
               child: Text('Year: $_selectedYear'),
+            ),
+        ],
+      ),
+      Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        crossAxisAlignment: .center,
+        children: [
+          Text(
+            'Ask Examples:',
+            style: context.theme.typography.body.xs.copyWith(color: context.theme.colors.mutedForeground),
+          ),
+          for (final sample in const [
+            'one eye closed',
+            'eyes closed',
+            'awkward face',
+            'tilted horizon',
+            'food & dinner',
+            'receipts',
+          ])
+            FButton(
+              variant: _nlSearchActive && _searchQuery == sample ? .secondary : .outline,
+              size: .xs,
+              mainAxisSize: .min,
+              onPress: () {
+                setState(() {
+                  _nlSearchActive = true;
+                  _searchQuery = sample;
+                  _searchController.text = sample;
+                });
+                _fetchPhotos();
+              },
+              child: Text(sample),
             ),
         ],
       ),
@@ -1490,7 +1728,9 @@ class _DashboardPageState extends State<DashboardPage> {
                   spacing: 10,
                   children: [
                     Icon(FLucideIcons.sparkles, size: 22, color: colors.primary),
-                    Text('Ready to Inspect Your Library', style: typography.display.sm.copyWith(fontWeight: .w700)),
+                    Expanded(
+                      child: Text('Ready to Inspect Your Library', style: typography.display.sm.copyWith(fontWeight: .w700)),
+                    ),
                   ],
                 ),
                 Text(
@@ -1498,8 +1738,9 @@ class _DashboardPageState extends State<DashboardPage> {
                   'burst extras, and screenshots by recoverable iCloud space—or try Demo Mode first.',
                   style: typography.body.sm.copyWith(color: colors.mutedForeground),
                 ),
-                Row(
+                Wrap(
                   spacing: 10,
+                  runSpacing: 10,
                   children: [
                     FButton(
                       variant: .primary,

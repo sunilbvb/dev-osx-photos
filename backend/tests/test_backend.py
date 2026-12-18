@@ -21,6 +21,7 @@ from backend.models import (
     StageAlbumRequest,
     TriageUpdateRequest,
     VideoRescueRequest,
+    VisualAskRequest,
 )
 from backend.scoring import classify_and_score, compute_quality_tier
 
@@ -131,6 +132,7 @@ class ApiAndCacheTests(unittest.TestCase):
                 quality_tier="all",
                 media_type="all",
                 album="all",
+                person="all",
                 year="all",
                 live_only=False,
                 non_camera_only=False,
@@ -160,6 +162,7 @@ class ApiAndCacheTests(unittest.TestCase):
                 quality_tier="worst",
                 media_type="photo",
                 album="Goa Trip",
+                person="all",
                 year="all",
                 live_only=False,
                 non_camera_only=False,
@@ -180,6 +183,7 @@ class ApiAndCacheTests(unittest.TestCase):
                 quality_tier="all",
                 media_type="video",
                 album="all",
+                person="all",
                 year="all",
                 live_only=False,
                 non_camera_only=False,
@@ -291,6 +295,7 @@ class ApiAndCacheTests(unittest.TestCase):
                 quality_tier="all",
                 media_type="video",
                 album="all",
+                person="all",
                 year="all",
                 live_only=False,
                 non_camera_only=False,
@@ -350,6 +355,7 @@ class ApiAndCacheTests(unittest.TestCase):
                 quality_tier="all",
                 media_type="all",
                 album="all",
+                person="all",
                 year="all",
                 live_only=True,
                 non_camera_only=False,
@@ -370,6 +376,7 @@ class ApiAndCacheTests(unittest.TestCase):
                 quality_tier="all",
                 media_type="all",
                 album="all",
+                person="all",
                 year="all",
                 live_only=False,
                 non_camera_only=True,
@@ -408,6 +415,97 @@ class ApiAndCacheTests(unittest.TestCase):
 
             status = ai_status_fn(ollama_url="http://127.0.0.1:59999")
             self.assertEqual(status.mlx_vlm_available, is_mlx_vlm_available())
+
+    def test_visual_ask_people_albums_dates_and_situations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "test.db"
+            app = create_app(cache_path=db_path)
+
+            scan_fn = _route_endpoint(app, "/api/scan", "POST")
+            list_fn = _route_endpoint(app, "/api/photos", "GET")
+            facets_fn = _route_endpoint(app, "/api/facets", "GET")
+            nl_search_fn = _route_endpoint(app, "/api/search/nl", "POST")
+            ask_fn = _route_endpoint(app, "/api/ai/ask-photos", "POST")
+
+            scan_fn(ScanRequest(mode="demo"))
+
+            # Facets expose albums, recognized people, situations, places, and years
+            facets = facets_fn()
+            self.assertIn("Goa Trip", facets.albums)
+            person_names = {p.name for p in facets.persons}
+            self.assertIn("Aarav", person_names)
+            self.assertIn("Maya", person_names)
+            self.assertGreater(len(facets.situations), 0)
+
+            # Person filter in GET /api/photos
+            maya_photos = list_fn(
+                bucket="all",
+                quality_tier="all",
+                media_type="all",
+                album="all",
+                person="Maya",
+                year="all",
+                live_only=False,
+                non_camera_only=False,
+                start_date=None,
+                end_date=None,
+                place=None,
+                triage_status="all",
+                search=None,
+                sort="roi",
+                offset=0,
+                limit=50,
+            )
+            self.assertGreater(maya_photos.total, 0)
+            self.assertTrue(all("Maya" in i.persons for i in maya_photos.items))
+
+            # Natural language: one eye closed (visual defect)
+            one_eye = nl_search_fn(NaturalSearchRequest(query="photos with one eye closed"))
+            self.assertEqual(one_eye.total, 1)
+            self.assertEqual(one_eye.items[0].filename, "IMG_4015_BLINK.HEIC")
+            self.assertIn("visual:one_eye_closed", one_eye.interpreted_filters)
+
+            # Natural language: person + situation + blink
+            maya_dinner = nl_search_fn(NaturalSearchRequest(query="Maya eyes closed at dinner"))
+            self.assertEqual(maya_dinner.total, 1)
+            self.assertEqual(maya_dinner.items[0].filename, "IMG_4205_BLINK.HEIC")
+            self.assertIn("person:Maya", maya_dinner.interpreted_filters)
+
+            # Natural language: album + tier
+            goa_worst = nl_search_fn(NaturalSearchRequest(query="worst photos in Goa Trip album"))
+            self.assertEqual(goa_worst.total, 1)
+            self.assertIn("album:Goa Trip", goa_worst.interpreted_filters)
+
+            # Natural language: specific month / date
+            jan_items = nl_search_fn(NaturalSearchRequest(query="photos in Jan 2025"))
+            self.assertGreater(jan_items.total, 0)
+            self.assertTrue(all(i.date_iso.startswith("2025-01") for i in jan_items.items))
+
+            # Natural language: situation synonym ("food" -> Dinner) + tilted horizon
+            food_items = nl_search_fn(NaturalSearchRequest(query="food photos"))
+            self.assertGreater(food_items.total, 0)
+            tilted = nl_search_fn(NaturalSearchRequest(query="tilted horizon photos"))
+            self.assertEqual(tilted.total, 1)
+            self.assertEqual(tilted.items[0].filename, "IMG_4189_TILTED.HEIC")
+
+            # Live visual ask endpoint (Apple Vision / cached telemetry)
+            ask_one_eye = ask_fn(
+                VisualAskRequest(question="one eye closed", provider="apple_vision", limit=30)
+            )
+            self.assertGreater(ask_one_eye.inspected_count, 0)
+            self.assertEqual(len(ask_one_eye.matches), 1)
+            self.assertEqual(ask_one_eye.matches[0].item.filename, "IMG_4015_BLINK.HEIC")
+
+            ask_maya = ask_fn(
+                VisualAskRequest(
+                    question="eyes closed",
+                    provider="apple_vision",
+                    person="Maya",
+                    limit=20,
+                )
+            )
+            self.assertEqual(len(ask_maya.matches), 1)
+            self.assertEqual(ask_maya.matches[0].item.filename, "IMG_4205_BLINK.HEIC")
 
 
 if __name__ == "__main__":

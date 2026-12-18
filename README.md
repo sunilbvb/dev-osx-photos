@@ -15,7 +15,7 @@
 - **Near-Duplicate & Burst Clustering:** Apple Vision (`VNGenerateImageFeaturePrintRequest`) & perceptual dHash clustering picks the sharpest winner and stages extras in one click.
 - **Live Photo Storage Analyzer:** Measures paired `.MOV` byte overhead across all Live Photos so you can spot Live Photo bloat immediately.
 - **Trip & Event Mode:** Groups photos chronologically and geographically (`GET /api/trips`) so you can clean up individual trips in context.
-- **Natural-Language Search (`Ask Library`):** Query metadata, places, quality tiers, EXIF status, people exclusions, and OCR text (e.g. `"blurry Goa without family"`, `"whatsapp junk"`, `"receipts"`).
+- **Natural-Language & Visual Search (`Ask Library` + `Visual Scan`):** Query photos directly by **people** (`"Maya"`), **albums** (`"Goa Trip album"`), **specific dates or ranges** (`"2025-01-14"`, `"Jan 2025"`, `"last 30 days"`), **situations** (`"food & dinner"`, `"concert"`, `"beach"`), and **visual flaws** (`"one eye closed"`, `"eyes closed"`, `"awkward face"`, `"tilted horizon"`). On-device Apple Vision (`VNDetectFaceLandmarksRequest`, `VNDetectFaceCaptureQualityRequest`, `VNDetectHorizonRequest`, `VNClassifyImageRequest`) and active VLMs (`Ollama` / `mlx-vlm` / `Gemini` / `OpenAI`) score eye asymmetry and expression defects so ugly shots are easy to isolate and delete while keeping better frames.
 - **Local & Opt-In Frontier AI:**
   - **Tier 1 (Offline on Mac):** Apple Vision OCR (`VNRecognizeTextRequest`), **Ollama**, or optional in-process **`mlx-vlm`** on Apple Silicon.
   - **Tier 2 (Opt-In Cloud):** **Gemini** & **OpenAI** with 3x3 contact-sheet "Best-of-N" cluster tie-breaking behind a local PII/face privacy gate.

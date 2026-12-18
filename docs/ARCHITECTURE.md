@@ -53,7 +53,9 @@
 | `POST` | `/api/scan` | Scans Apple Photos (`mode`: `auto`, `photos`, `demo`) with custom `ScanThresholds`. |
 | `GET` | `/api/photos` | Filtered, sorted, paginated list (`bucket`, `quality_tier`, `media_type`, `album`, `year`, `live_only`, `non_camera_only`, `start_date`, `end_date`, `place`, `triage_status`, `search`, `sort`). |
 | `GET` | `/api/trips` | Chronological and location-grouped trips and multi-day events. |
-| `POST` | `/api/search/nl` | Natural-language search with interpreted filter pills and relevance ranking. |
+| `GET` | `/api/facets` | Returns distinct albums, recognized people (`PersonSummary`), situations/labels, places, and years. |
+| `POST` | `/api/search/nl` | Natural-language search across visual tags, persons, albums, dates/ranges, situations, and OCR text. |
+| `POST` | `/api/ai/ask-photos` | Runs on-device Apple Vision facial-landmark/horizon/scene detection and/or VLM visual inspection (`one eye closed`, `awkward face`, etc.). |
 | `GET` | `/api/audit-log` | Deletion batch history and cumulative reclaimed bytes. |
 | `GET` | `/api/photos/{uuid}/thumbnail` | Returns a 480px JPEG thumbnail from local derivatives, `sips` transcode, or iCloud/demo placeholder. |
 | `POST` | `/api/triage` | Sets `pending`, `keep`, `trash`, or `protect` for one or more UUIDs. |

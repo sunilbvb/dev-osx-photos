@@ -14,6 +14,7 @@ _DEMO_SPECS = [
     ("IMG_4012.HEIC", "photo", 3_800_000, False, False, False, True, 2_400_000, "Apple", "iPhone 15 Pro", "Bengaluru, India", 12.9716, 77.5946, [], [], ["Outdoor"], 0.14, -0.72, -0.60, -0.20, 0.10, 0.05),
     ("IMG_4013.HEIC", "photo", 4_100_000, False, False, True, False, 0, "Apple", "iPhone 15 Pro", "Bengaluru, India", 12.9716, 77.5946, [], [], ["Street"], 0.24, -0.45, -0.30, -0.10, 0.15, 0.08),
     ("IMG_4014.HEIC", "photo", 4_250_000, True, False, True, True, 2_600_000, "Apple", "iPhone 15 Pro", "Bengaluru, India", 12.9716, 77.5946, ["City Walk"], ["Aarav"], ["Portrait"], 0.86, 0.10, 0.05, 0.05, 0.81, 0.65),
+    ("IMG_4015_BLINK.HEIC", "photo", 4_050_000, False, False, True, False, 0, "Apple", "iPhone 15 Pro", "Bengaluru, India", 12.9716, 77.5946, ["City Walk"], ["Aarav"], ["Portrait", "Outdoor"], 0.27, -0.42, -0.15, 0.05, 0.16, 0.04),
     ("VID_20240812_1944.MOV", "video", 1_450_000_000, False, False, False, False, 0, "Apple", "iPhone 15 Pro", "Bengaluru, India", 12.9716, 77.5946, [], [], ["Indoor", "Concert"], 0.22, -0.35, -0.25, -0.45, 0.12, 0.02),
     ("VID_20240903_1120.MOV", "video", 620_000_000, False, False, False, False, 0, "Apple", "iPhone 15 Pro", "Mysuru, India", 12.2958, 76.6394, [], [], ["Car", "Road"], 0.31, -0.15, -0.10, 0.00, 0.20, 0.05),
     ("VID_20241118_2102.MOV", "video", 490_000_000, True, False, False, False, 0, "Apple", "iPhone 15 Pro", "Bengaluru, India", 12.9716, 77.5946, ["Family"], ["Maya", "Aarav"], ["Celebration"], 0.82, 0.05, 0.02, 0.00, 0.78, 0.74),
@@ -29,8 +30,10 @@ _DEMO_SPECS = [
     ("IMG_4146.HEIC", "photo", 4_100_000, False, False, False, False, 0, "Apple", "iPhone 15 Pro", "Goa, India", 15.2993, 74.1240, ["Goa Trip"], [], ["Sand", "Blur"], 0.13, -0.74, -0.45, -0.20, 0.05, 0.02),
     ("VID_20250104_0915.MOV", "video", 285_000_000, False, False, False, False, 0, None, None, None, None, None, [], [], ["Screen Recording"], 0.16, -0.20, 0.00, 0.00, 0.05, 0.01),
     ("IMG_4188.HEIC", "photo", 4_300_000, False, False, False, False, 0, "Apple", "iPhone 15 Pro", "Bengaluru, India", 12.9716, 77.5946, [], [], ["Desk", "Cables"], 0.18, -0.49, -0.20, -0.15, 0.08, 0.02),
+    ("IMG_4189_TILTED.HEIC", "photo", 3_900_000, False, False, False, False, 0, "Apple", "iPhone 15 Pro", "Bengaluru, India", 12.9716, 77.5946, ["City Walk"], [], ["Street", "Pocket"], 0.12, -0.68, -0.30, -0.10, 0.04, 0.01),
     ("IMG_4192.PNG", "photo", 1_850_000, False, True, False, False, 0, None, None, None, None, None, [], [], ["Chat"], 0.10, -0.08, 0.00, 0.00, 0.03, 0.01),
     ("IMG_4204.HEIC", "photo", 5_200_000, False, False, False, True, 2_500_000, "Apple", "iPhone 15 Pro", "Jaipur, India", 26.9124, 75.7873, [], ["Maya"], ["Food", "Dinner"], 0.21, -0.48, -0.35, -0.40, 0.18, 0.12),
+    ("IMG_4205_BLINK.HEIC", "photo", 5_050_000, False, False, True, False, 0, "Apple", "iPhone 15 Pro", "Jaipur, India", 26.9124, 75.7873, ["Family"], ["Maya"], ["Food", "Dinner", "Portrait"], 0.15, -0.56, -0.25, -0.30, 0.10, 0.02),
     ("IMG_4210.HEIC", "photo", 4_600_000, False, False, False, False, 0, "Apple", "iPhone 15 Pro", "Jaipur, India", 26.9124, 75.7873, [], [], ["Sky", "Cloud"], 0.67, 0.05, 0.02, 0.05, 0.55, 0.20),
     ("VID_20250214_1830.MOV", "video", 910_000_000, False, False, False, False, 0, "Apple", "iPhone 15 Pro", "Bengaluru, India", 12.9716, 77.5946, [], [], ["Traffic"], 0.25, -0.30, -0.20, -0.30, 0.10, 0.03),
     ("IMG_4225.PNG", "photo", 2_600_000, False, True, False, False, 0, None, None, None, None, None, [], [], ["QR Code"], 0.14, -0.06, 0.00, 0.00, 0.05, 0.04),
@@ -78,6 +81,36 @@ def build_demo_items(thresholds: ScanThresholds) -> list[PhotoItem]:
         else:
             dt = base_time - timedelta(days=idx * 4, hours=idx % 9)
 
+        visual_tags: list[str] = []
+        face_metrics: dict[str, float] = {}
+        ai_reason: str | None = None
+        if filename == "IMG_4015_BLINK.HEIC":
+            visual_tags = ["one_eye_closed", "wink_or_half_blink", "awkward_face"]
+            face_metrics = {
+                "face_count": 1.0,
+                "left_eye_ratio": 0.25,
+                "right_eye_ratio": 0.08,
+                "min_eye_ratio": 0.08,
+                "eye_asymmetry": 0.17,
+                "face_quality": 0.24,
+            }
+            ai_reason = "Right eye closed while left eye is open (mid-blink capture)."
+        elif filename == "IMG_4205_BLINK.HEIC":
+            visual_tags = ["eyes_closed", "unflattering_face", "awkward_face"]
+            face_metrics = {
+                "face_count": 1.0,
+                "left_eye_ratio": 0.09,
+                "right_eye_ratio": 0.10,
+                "min_eye_ratio": 0.09,
+                "eye_asymmetry": 0.01,
+                "face_quality": 0.19,
+            }
+            ai_reason = "Both eyes shut mid-conversation during dinner."
+        elif filename == "IMG_4189_TILTED.HEIC":
+            visual_tags = ["tilted_horizon", "pocket_shot"]
+            face_metrics = {"horizon_deg": 14.5}
+            ai_reason = "Crooked 14.5 deg waist-level accidental frame."
+
         raw = PhotoItem(
             uuid=uuid,
             filename=filename,
@@ -106,6 +139,9 @@ def build_demo_items(thresholds: ScanThresholds) -> list[PhotoItem]:
                 behavioral=behavioral,
             ),
             has_local_preview=True,
+            visual_tags=visual_tags,
+            face_metrics=face_metrics,
+            ai_reason=ai_reason,
         )
         items.append(classify_and_score(raw, thresholds))
 

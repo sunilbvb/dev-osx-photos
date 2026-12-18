@@ -9,7 +9,9 @@ from backend.models import (
     AlbumSummary,
     AuditLogEntry,
     BucketStats,
+    FacetsResponse,
     LibrarySummary,
+    PersonSummary,
     PhotoCluster,
     PhotoItem,
     QualityBucket,
@@ -109,7 +111,9 @@ class LibraryCache:
                     doc_category TEXT,
                     ai_verdict TEXT,
                     ai_reason TEXT,
-                    ai_model TEXT
+                    ai_model TEXT,
+                    visual_tags_json TEXT NOT NULL DEFAULT '[]',
+                    face_metrics_json TEXT NOT NULL DEFAULT '{}'
                 );
 
                 CREATE TABLE IF NOT EXISTS clusters (
@@ -159,6 +163,8 @@ class LibraryCache:
                 ("ai_verdict", "TEXT"),
                 ("ai_reason", "TEXT"),
                 ("ai_model", "TEXT"),
+                ("visual_tags_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("face_metrics_json", "TEXT NOT NULL DEFAULT '{}'"),
             ):
                 if col_name not in cols:
                     conn.execute(f"ALTER TABLE photos ADD COLUMN {col_name} {col_def}")
@@ -190,7 +196,7 @@ class LibraryCache:
             existing_rows = {
                 row["uuid"]: row
                 for row in conn.execute(
-                    "SELECT uuid, triage_status, ocr_text, doc_category, ai_verdict, ai_reason, ai_model FROM photos"
+                    "SELECT uuid, triage_status, ocr_text, doc_category, ai_verdict, ai_reason, ai_model, visual_tags_json, face_metrics_json FROM photos"
                 )
             }
 
@@ -250,6 +256,16 @@ class LibraryCache:
                         prev["ai_verdict"] if prev else item.ai_verdict,
                         prev["ai_reason"] if prev else item.ai_reason,
                         prev["ai_model"] if prev else item.ai_model,
+                        (
+                            json.dumps(sorted(set(json.loads(prev["visual_tags_json"] or "[]")) | set(item.visual_tags)))
+                            if prev
+                            else json.dumps(item.visual_tags)
+                        ),
+                        (
+                            prev["face_metrics_json"]
+                            if prev and prev["face_metrics_json"] not in (None, "", "{}")
+                            else json.dumps(item.face_metrics)
+                        ),
                     )
                 )
 
@@ -263,8 +279,9 @@ class LibraryCache:
                     albums_json, persons_json, labels_json, scores_json,
                     quality_bucket, quality_tier, cleanup_reasons_json, protected_reasons_json,
                     roi_score, triage_status, has_local_preview, preview_path, original_path,
-                    ocr_text, doc_category, ai_verdict, ai_reason, ai_model
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ocr_text, doc_category, ai_verdict, ai_reason, ai_model,
+                    visual_tags_json, face_metrics_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 rows,
             )
@@ -432,6 +449,7 @@ class LibraryCache:
         quality_tier: str | None = None,
         media_type: str | None = None,
         album: str | None = None,
+        person: str | None = None,
         year: str | None = None,
         live_only: bool = False,
         non_camera_only: bool = False,
@@ -464,8 +482,12 @@ class LibraryCache:
             params.append(media_type)
 
         if album and album != "all":
-            where_clauses.append("EXISTS (SELECT 1 FROM json_each(albums_json) WHERE value = ?)")
+            where_clauses.append("EXISTS (SELECT 1 FROM json_each(albums_json) WHERE LOWER(value) = LOWER(?))")
             params.append(album)
+
+        if person and person != "all":
+            where_clauses.append("EXISTS (SELECT 1 FROM json_each(persons_json) WHERE LOWER(value) = LOWER(?))")
+            params.append(person)
 
         if year and year != "all":
             where_clauses.append("substr(date_iso, 1, 4) = ?")
@@ -495,10 +517,10 @@ class LibraryCache:
 
         if search:
             where_clauses.append(
-                "(filename LIKE ? OR labels_json LIKE ? OR cleanup_reasons_json LIKE ? OR albums_json LIKE ? OR COALESCE(ocr_text, '') LIKE ? OR COALESCE(ai_reason, '') LIKE ? OR COALESCE(place_name, '') LIKE ? OR COALESCE(camera_model, '') LIKE ?)"
+                "(filename LIKE ? OR labels_json LIKE ? OR persons_json LIKE ? OR visual_tags_json LIKE ? OR cleanup_reasons_json LIKE ? OR albums_json LIKE ? OR COALESCE(ocr_text, '') LIKE ? OR COALESCE(ai_reason, '') LIKE ? OR COALESCE(place_name, '') LIKE ? OR COALESCE(camera_model, '') LIKE ?)"
             )
             like = f"%{search}%"
-            params.extend([like, like, like, like, like, like, like, like])
+            params.extend([like, like, like, like, like, like, like, like, like, like])
 
         where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
 
@@ -578,8 +600,24 @@ class LibraryCache:
         ai_verdict: str | None = None,
         ai_reason: str | None = None,
         ai_model: str | None = None,
+        visual_tags: list[str] | None = None,
+        face_metrics: dict[str, float] | None = None,
+        extra_labels: list[str] | None = None,
     ) -> None:
         with self._connect() as conn:
+            row = conn.execute(
+                "SELECT visual_tags_json, face_metrics_json, labels_json FROM photos WHERE uuid = ?",
+                (uuid,),
+            ).fetchone()
+            merged_tags = None
+            if visual_tags is not None and row is not None:
+                existing_tags = json.loads(row["visual_tags_json"] or "[]")
+                merged_tags = json.dumps(sorted(set(existing_tags) | set(visual_tags)))
+            merged_labels = None
+            if extra_labels and row is not None:
+                existing_labels = json.loads(row["labels_json"] or "[]")
+                merged_labels = json.dumps(list(dict.fromkeys([*existing_labels, *extra_labels])))
+            metrics_json = json.dumps(face_metrics) if face_metrics is not None else None
             conn.execute(
                 """
                 UPDATE photos
@@ -587,11 +625,102 @@ class LibraryCache:
                     doc_category = COALESCE(?, doc_category),
                     ai_verdict = COALESCE(?, ai_verdict),
                     ai_reason = COALESCE(?, ai_reason),
-                    ai_model = COALESCE(?, ai_model)
+                    ai_model = COALESCE(?, ai_model),
+                    visual_tags_json = COALESCE(?, visual_tags_json),
+                    face_metrics_json = COALESCE(?, face_metrics_json),
+                    labels_json = COALESCE(?, labels_json)
                 WHERE uuid = ?
                 """,
-                (ocr_text, doc_category, ai_verdict, ai_reason, ai_model, uuid),
+                (
+                    ocr_text,
+                    doc_category,
+                    ai_verdict,
+                    ai_reason,
+                    ai_model,
+                    merged_tags,
+                    metrics_json,
+                    merged_labels,
+                    uuid,
+                ),
             )
+
+    def list_facets(self) -> FacetsResponse:
+        """Return distinct albums, recognized people, situations/labels, places, and years."""
+        albums = [a.name for a in self.list_albums()]
+        with self._connect() as conn:
+            person_rows = conn.execute(
+                """
+                SELECT
+                    p_name.value AS person_name,
+                    p.quality_tier AS quality_tier,
+                    COUNT(*) AS cnt,
+                    COALESCE(SUM(p.size_bytes), 0) AS bytes
+                FROM photos p, json_each(p.persons_json) AS p_name
+                GROUP BY p_name.value, p.quality_tier
+                """
+            ).fetchall()
+            label_rows = conn.execute(
+                """
+                SELECT l.value AS label_name, COUNT(*) AS cnt
+                FROM photos p, json_each(p.labels_json) AS l
+                GROUP BY l.value
+                ORDER BY cnt DESC, l.value ASC
+                LIMIT 30
+                """
+            ).fetchall()
+            place_rows = conn.execute(
+                """
+                SELECT place_name, COUNT(*) AS cnt
+                FROM photos
+                WHERE place_name IS NOT NULL AND place_name != ''
+                GROUP BY place_name
+                ORDER BY cnt DESC, place_name ASC
+                LIMIT 30
+                """
+            ).fetchall()
+            year_rows = conn.execute(
+                """
+                SELECT DISTINCT substr(date_iso, 1, 4) AS yr
+                FROM photos
+                WHERE length(date_iso) >= 4
+                ORDER BY yr DESC
+                """
+            ).fetchall()
+
+        by_person: dict[str, dict[str, int]] = {}
+        for row in person_rows:
+            name = str(row["person_name"])
+            stats = by_person.setdefault(
+                name,
+                {"total_count": 0, "total_bytes": 0, "worst_count": 0, "bad_count": 0},
+            )
+            cnt = int(row["cnt"])
+            stats["total_count"] += cnt
+            stats["total_bytes"] += int(row["bytes"])
+            if row["quality_tier"] == "worst":
+                stats["worst_count"] += cnt
+            elif row["quality_tier"] == "bad":
+                stats["bad_count"] += cnt
+
+        persons = [
+            PersonSummary(
+                name=name,
+                total_count=s["total_count"],
+                total_bytes=s["total_bytes"],
+                worst_count=s["worst_count"],
+                bad_count=s["bad_count"],
+            )
+            for name, s in by_person.items()
+        ]
+        persons.sort(key=lambda p: (-p.total_count, p.name.lower()))
+
+        return FacetsResponse(
+            albums=albums,
+            persons=persons,
+            situations=[str(r["label_name"]) for r in label_rows],
+            places=[str(r["place_name"]) for r in place_rows],
+            years=[str(r["yr"]) for r in year_rows],
+        )
 
     def replace_clusters(self, clusters: list[PhotoCluster]) -> None:
         with self._connect() as conn:
@@ -835,4 +964,6 @@ class LibraryCache:
             ai_verdict=row["ai_verdict"],
             ai_reason=row["ai_reason"],
             ai_model=row["ai_model"],
+            visual_tags=json.loads(row["visual_tags_json"] or "[]") if "visual_tags_json" in keys else [],
+            face_metrics=json.loads(row["face_metrics_json"] or "{}") if "face_metrics_json" in keys else {},
         )
