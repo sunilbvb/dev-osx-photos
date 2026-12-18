@@ -411,11 +411,18 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                                   style: typography.body.xs,
                                 ),
                             ],
-                            if (item.aiReason != null || (item.ocrText != null && item.ocrText!.isNotEmpty)) ...[
+                            if (item.aiReason != null ||
+                                item.aiCaption != null ||
+                                (item.ocrText != null && item.ocrText!.isNotEmpty)) ...[
                               const FDivider(),
-                              Text('AI & OCR Analysis', style: typography.body.sm.copyWith(fontWeight: .w600)),
+                              Text('AI, Caption & OCR', style: typography.body.sm.copyWith(fontWeight: .w600)),
                               if (item.aiVerdict != null)
                                 FBadge(variant: .secondary, child: Text('${item.aiVerdict} (${item.aiModel ?? ''})')),
+                              if (item.aiCaption != null && item.aiCaption!.isNotEmpty)
+                                Text(
+                                  item.aiCaption!,
+                                  style: typography.body.xs.copyWith(fontWeight: .w600),
+                                ),
                               if (item.aiReason != null)
                                 Text(item.aiReason!, style: typography.body.xs),
                               if (item.ocrText != null && item.ocrText!.isNotEmpty)

@@ -56,6 +56,7 @@ class PhotoItem {
   final String? aiVerdict;
   final String? aiReason;
   final String? aiModel;
+  final String? aiCaption;
   final List<String> visualTags;
   final Map<String, double> faceMetrics;
 
@@ -90,6 +91,7 @@ class PhotoItem {
     this.aiVerdict,
     this.aiReason,
     this.aiModel,
+    this.aiCaption,
     this.visualTags = const [],
     this.faceMetrics = const {},
   });
@@ -125,6 +127,7 @@ class PhotoItem {
     aiVerdict: json['ai_verdict'] as String?,
     aiReason: json['ai_reason'] as String?,
     aiModel: json['ai_model'] as String?,
+    aiCaption: json['ai_caption'] as String?,
     visualTags: _stringList(json['visual_tags']),
     faceMetrics: _doubleMap(json['face_metrics']),
   );
@@ -136,6 +139,7 @@ class PhotoItem {
     String? aiVerdict,
     String? aiReason,
     String? aiModel,
+    String? aiCaption,
     List<String>? visualTags,
     Map<String, double>? faceMetrics,
   }) => PhotoItem(
@@ -169,6 +173,7 @@ class PhotoItem {
     aiVerdict: aiVerdict ?? this.aiVerdict,
     aiReason: aiReason ?? this.aiReason,
     aiModel: aiModel ?? this.aiModel,
+    aiCaption: aiCaption ?? this.aiCaption,
     visualTags: visualTags ?? this.visualTags,
     faceMetrics: faceMetrics ?? this.faceMetrics,
   );
@@ -833,6 +838,29 @@ class VisualAskOutcome {
     skippedPiiCount: (json['skipped_pii_count'] as num?)?.toInt() ?? 0,
     matches: (json['matches'] as List? ?? const [])
         .map((e) => VisualAskMatch.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
+class VisualIndexOutcome {
+  final int indexedCount;
+  final int skippedPiiCount;
+  final String provider;
+  final List<PhotoItem> items;
+
+  const VisualIndexOutcome({
+    required this.indexedCount,
+    this.skippedPiiCount = 0,
+    required this.provider,
+    required this.items,
+  });
+
+  factory VisualIndexOutcome.fromJson(Map<String, dynamic> json) => VisualIndexOutcome(
+    indexedCount: (json['indexed_count'] as num?)?.toInt() ?? 0,
+    skippedPiiCount: (json['skipped_pii_count'] as num?)?.toInt() ?? 0,
+    provider: json['provider'] as String? ?? 'apple_vision',
+    items: (json['items'] as List? ?? const [])
+        .map((e) => PhotoItem.fromJson(e as Map<String, dynamic>))
         .toList(),
   );
 }

@@ -128,9 +128,20 @@ class PhotoCard extends StatelessWidget {
                           FBadge(variant: .destructive, child: const Text('1 EYE CLOSED'))
                         else if (item.visualTags.contains('eyes_closed'))
                           FBadge(variant: .destructive, child: const Text('BLINK'))
+                        else if (item.visualTags.contains('crying_or_distressed') ||
+                            item.visualTags.contains('sad'))
+                          FBadge(variant: .destructive, child: const Text('CRYING'))
+                        else if (item.visualTags.contains('smiling') ||
+                            item.visualTags.contains('laughing'))
+                          FBadge(variant: .primary, child: const Text('SMILE'))
                         else if (item.visualTags.contains('awkward_face') ||
                             item.visualTags.contains('unflattering_face'))
                           FBadge(variant: .destructive, child: const Text('AWKWARD'))
+                        else if (item.visualTags.contains('very_dark') ||
+                            item.visualTags.contains('underexposed'))
+                          FBadge(variant: .secondary, child: const Text('DARK'))
+                        else if (item.visualTags.contains('overexposed'))
+                          FBadge(variant: .secondary, child: const Text('OVEREXPOSED'))
                         else if (item.visualTags.contains('tilted_horizon'))
                           FBadge(variant: .secondary, child: const Text('TILTED')),
                         if (item.isLivePhoto)

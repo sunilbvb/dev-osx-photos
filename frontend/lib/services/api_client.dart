@@ -321,6 +321,29 @@ class PhotosApiClient {
     return VisualAskOutcome.fromJson(json);
   }
 
+  Future<VisualIndexOutcome> indexVisualLibrary({
+    required AiConfig config,
+    List<String>? uuids,
+    bool onlyUnindexed = true,
+    int limit = 30,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/ai/index-library',
+      body: {
+        'uuids': ?uuids,
+        'provider': config.provider,
+        if (config.model.isNotEmpty) 'model': config.model,
+        if (config.apiKey.isNotEmpty) 'api_key': config.apiKey,
+        'ollama_url': config.ollamaUrl,
+        'respect_pii_gate': config.respectPiiGate,
+        'only_unindexed': onlyUnindexed,
+        'limit': limit,
+      },
+    );
+    return VisualIndexOutcome.fromJson(json);
+  }
+
   Future<Map<String, dynamic>> _requestJson(
     String method,
     String path, {

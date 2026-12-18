@@ -61,6 +61,7 @@ void main() {
       triageStatus: 'pending',
       hasLocalPreview: false,
       docCategory: 'receipt_bill',
+      aiCaption: 'Smiling portrait with receipt visible.',
       visualTags: ['one_eye_closed'],
     );
 

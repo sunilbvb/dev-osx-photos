@@ -78,6 +78,7 @@ class _DashboardPageState extends State<DashboardPage> {
   bool _loading = true;
   bool _scanning = false;
   bool _analyzingBatch = false;
+  bool _indexingLibrary = false;
   String? _connectionError;
   Timer? _searchDebounce;
 
@@ -436,6 +437,41 @@ class _DashboardPageState extends State<DashboardPage> {
         context: context,
         variant: .destructive,
         title: const Text('AI analysis failed'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  Future<void> _indexVisualLibrary() async {
+    if (_indexingLibrary) return;
+    setState(() => _indexingLibrary = true);
+    try {
+      final res = await _api.indexVisualLibrary(
+        config: _aiConfig,
+        onlyUnindexed: true,
+        limit: 30,
+      );
+      if (!mounted) return;
+      final byUuid = {for (final i in res.items) i.uuid: i};
+      setState(() {
+        _items = _items.map((i) => byUuid[i.uuid] ?? i).toList();
+        _indexingLibrary = false;
+      });
+      await _fetchFacets();
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.sparkles),
+        title: Text('Indexed ${res.indexedCount} photo(s) (${res.provider})'),
+        description: const Text('Facial expressions, lighting, scenes & captions saved.'),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _indexingLibrary = false);
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Visual indexing failed'),
         description: Text(e.toString()),
       );
     }
@@ -1498,7 +1534,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 },
               ),
               hint: _nlSearchActive
-                  ? 'Ask: "one eye closed", "Maya dinner", "2025-01"...'
+                  ? 'Ask anything: "smile", "crying", "dark", "one eye closed"...'
                   : 'Search album, person, date, OCR, situation...',
               prefixBuilder: (ctx, style, variants) => FTextField.prefixIconBuilder(
                 ctx,
@@ -1591,6 +1627,14 @@ class _DashboardPageState extends State<DashboardPage> {
             onPress: _analyzingBatch ? null : () => _analyzeBatch(),
             child: Text(_analyzingBatch ? 'Running OCR/AI...' : 'Run OCR/AI (Top 12)'),
           ),
+          FButton(
+            variant: .outline,
+            size: .xs,
+            mainAxisSize: .min,
+            prefix: const Icon(FLucideIcons.layers, size: 12),
+            onPress: _indexingLibrary ? null : _indexVisualLibrary,
+            child: Text(_indexingLibrary ? 'Indexing Visuals...' : 'Index Visual Tags (30)'),
+          ),
           if (_selectedYear != 'all')
             FButton(
               variant: .secondary,
@@ -1612,6 +1656,9 @@ class _DashboardPageState extends State<DashboardPage> {
             style: context.theme.typography.body.xs.copyWith(color: context.theme.colors.mutedForeground),
           ),
           for (final sample in const [
+            'smile photos',
+            'crying photos',
+            'dark photos',
             'one eye closed',
             'eyes closed',
             'awkward face',
