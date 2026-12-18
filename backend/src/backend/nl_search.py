@@ -159,6 +159,25 @@ _HANDLED_KEYWORDS = {
     "shut",
     "squint",
     "squinting",
+    "cry",
+    "crying",
+    "sad",
+    "tear",
+    "tears",
+    "frown",
+    "frowning",
+    "upset",
+    "smile",
+    "smiling",
+    "laugh",
+    "laughing",
+    "grin",
+    "happy",
+    "dim",
+    "underexposed",
+    "overexposed",
+    "blown",
+    "washed",
     "telegram",
     "tilt",
     "tilted",
@@ -342,7 +361,8 @@ def natural_language_search(
     want_best = any(w in lower for w in ("best", "great", "sharp"))
     want_screenshot = "screenshot" in lower
     want_burst = "burst" in lower
-    want_night = any(w in lower for w in ("night", "dark", "low light"))
+    want_night = any(w in lower for w in ("night", "dark", "low light", "underexposed", "dim"))
+    want_overexposed = any(w in lower for w in ("overexposed", "washed out", "blown out"))
     want_large = any(w in lower for w in ("large", "huge", "heavy", "big"))
     want_receipt = any(w in lower for w in ("receipt", "invoice", "bill", "document", "doc"))
     exclude_people = any(
@@ -354,6 +374,9 @@ def natural_language_search(
     want_eyes_closed = not want_one_eye_closed and any(
         p in lower for p in ("eyes closed", "eyes shut", "blink", "eye closed", "shut eyes")
     )
+    want_smiling = any(p in lower for p in ("smile", "smiling", "laugh", "grin", "happy"))
+    want_crying = any(p in lower for p in ("cry", "crying", "sad", "tear", "tears", "upset", "frown"))
+    want_looking_away = any(p in lower for p in ("looking away", "side profile", "turned away"))
     want_ugly_face = any(p in lower for p in ("ugly", "awkward", "unflattering", "bad face"))
     want_tilted = any(p in lower for p in ("tilt", "crooked", "horizon"))
     want_pocket = any(p in lower for p in ("pocket", "floor", "accidental", "finger"))
@@ -370,6 +393,12 @@ def natural_language_search(
         interpreted.append("visual:one_eye_closed")
     if want_eyes_closed:
         interpreted.append("visual:eyes_closed")
+    if want_smiling:
+        interpreted.append("expression:smiling")
+    if want_crying:
+        interpreted.append("expression:crying_or_sad")
+    if want_looking_away:
+        interpreted.append("pose:looking_away")
     if want_ugly_face:
         interpreted.append("visual:awkward_or_ugly")
     if want_tilted:
@@ -389,7 +418,9 @@ def natural_language_search(
     if want_burst:
         interpreted.append("bucket:burst_extra")
     if want_night:
-        interpreted.append("low_light")
+        interpreted.append("lighting:dark_or_low_light")
+    if want_overexposed:
+        interpreted.append("lighting:overexposed")
     if want_large:
         interpreted.append("sort:largest")
     if want_receipt:
@@ -510,9 +541,36 @@ def natural_language_search(
             if not hit:
                 continue
 
+        if want_smiling:
+            caption_lower = (item.ai_caption or "").lower()
+            hit = (
+                bool({"smiling", "laughing"} & tags_lower)
+                or metrics.get("smile_score", 0.0) >= 0.45
+                or metrics.get("mouth_curve", 0.0) >= 0.025
+                or "smil" in caption_lower
+                or "laugh" in caption_lower
+            )
+            if not hit:
+                continue
+
+        if want_crying:
+            caption_lower = (item.ai_caption or "").lower()
+            hit = (
+                bool({"crying_or_distressed", "sad", "frowning"} & tags_lower)
+                or metrics.get("mouth_curve", 0.0) <= -0.022
+                or any(w in caption_lower or w in reason_lower for w in ("cry", "tear", "sad", "frown", "upset"))
+            )
+            if not hit:
+                continue
+
+        if want_looking_away:
+            if "looking_away" not in tags_lower and metrics.get("yaw_deg", 0.0) < 28.0:
+                continue
+
         if want_blurry:
             is_blur = (
                 item.quality_bucket == "blurry"
+                or "soft_blur" in tags_lower
                 or item.quality_tier in ("worst", "bad")
                 or (item.scores.failure is not None and item.scores.failure <= -0.3)
             )
@@ -520,12 +578,25 @@ def natural_language_search(
                 continue
 
         if want_night:
+            caption_lower = (item.ai_caption or "").lower()
             is_low_light = (
-                (item.scores.low_light is not None and item.scores.low_light < 0.25)
+                bool({"very_dark", "underexposed"} & tags_lower)
+                or metrics.get("mean_luma", 255.0) < 52.0
+                or metrics.get("dark_fraction", 0.0) >= 0.72
+                or (item.scores.low_light is not None and item.scores.low_light < 0.25)
                 or "night" in labels_lower
+                or "dark" in labels_lower
                 or "low light" in labels_lower
+                or "dark" in caption_lower
             )
             if not is_low_light:
+                continue
+
+        if want_overexposed:
+            hit = "overexposed" in tags_lower or (
+                metrics.get("mean_luma", 0.0) > 222.0 and metrics.get("highlight_fraction", 0.0) >= 0.45
+            )
+            if not hit:
                 continue
 
         if want_receipt:
@@ -550,6 +621,7 @@ def natural_language_search(
                 " ".join(tags_lower),
                 item.ocr_text or "",
                 item.doc_category or "",
+                item.ai_caption or "",
                 reason_lower,
                 " ".join(item.cleanup_reasons),
                 item.camera_make or "",

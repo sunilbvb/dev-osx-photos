@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from backend.ai_analyzer import (
     analyze_item_with_ai,
     ask_item_visually,
+    index_item_visually,
     is_apple_vision_available,
     is_mlx_vlm_available,
     pick_best_cluster_with_ai,
@@ -51,6 +52,8 @@ from backend.models import (
     VisualAskMatch,
     VisualAskRequest,
     VisualAskResponse,
+    VisualIndexRequest,
+    VisualIndexResponse,
 )
 from backend.nl_search import natural_language_search
 from backend.trips import build_trips
@@ -575,6 +578,64 @@ def create_app(
             inspected_count=len(selected),
             skipped_pii_count=skipped_pii,
             matches=matches,
+        )
+
+    @app.post("/api/ai/index-library", response_model=VisualIndexResponse)
+    def index_library_visually(request: VisualIndexRequest) -> VisualIndexResponse:
+        if request.uuids:
+            targets = cache.get_items_by_uuids(request.uuids)
+        else:
+            targets, _ = cache.list_photos(
+                bucket="all",
+                media_type="photo",
+                sort="newest",
+                offset=0,
+                limit=request.limit * 2,
+            )
+            if request.only_unindexed:
+                targets = [t for t in targets if not t.ai_caption and not t.visual_tags]
+
+        selected = targets[: request.limit]
+        source_mode = cache.get_source_mode()
+        indexed_items = []
+        skipped_pii = 0
+
+        for item in selected:
+            try:
+                updated, pii_blocked = index_item_visually(
+                    item,
+                    source_mode=source_mode,
+                    provider=request.provider,
+                    model=request.model,
+                    api_key=request.api_key,
+                    ollama_url=request.ollama_url,
+                    respect_pii_gate=request.respect_pii_gate,
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=f"Visual indexing error: {exc}") from exc
+
+            if pii_blocked:
+                skipped_pii += 1
+            cache.update_ai_metadata(
+                updated.uuid,
+                ocr_text=updated.ocr_text,
+                doc_category=updated.doc_category,
+                ai_reason=updated.ai_reason,
+                ai_model=updated.ai_model,
+                ai_caption=updated.ai_caption,
+                visual_tags=updated.visual_tags,
+                face_metrics=updated.face_metrics,
+                extra_labels=updated.labels,
+            )
+            indexed_items.append(updated)
+
+        return VisualIndexResponse(
+            indexed_count=len(indexed_items),
+            skipped_pii_count=skipped_pii,
+            provider=request.provider,
+            items=indexed_items,
         )
 
     @app.get("/api/analytics", response_model=AnalyticsResponse)

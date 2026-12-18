@@ -22,6 +22,7 @@ from backend.models import (
     TriageUpdateRequest,
     VideoRescueRequest,
     VisualAskRequest,
+    VisualIndexRequest,
 )
 from backend.scoring import classify_and_score, compute_quality_tier
 
@@ -426,6 +427,7 @@ class ApiAndCacheTests(unittest.TestCase):
             facets_fn = _route_endpoint(app, "/api/facets", "GET")
             nl_search_fn = _route_endpoint(app, "/api/search/nl", "POST")
             ask_fn = _route_endpoint(app, "/api/ai/ask-photos", "POST")
+            index_fn = _route_endpoint(app, "/api/ai/index-library", "POST")
 
             scan_fn(ScanRequest(mode="demo"))
 
@@ -506,6 +508,30 @@ class ApiAndCacheTests(unittest.TestCase):
             )
             self.assertEqual(len(ask_maya.matches), 1)
             self.assertEqual(ask_maya.matches[0].item.filename, "IMG_4205_BLINK.HEIC")
+
+            # Systematic open-ended expression & lighting queries
+            smiling = nl_search_fn(NaturalSearchRequest(query="smile photos"))
+            self.assertGreaterEqual(smiling.total, 2)
+            self.assertIn("expression:smiling", smiling.interpreted_filters)
+            self.assertTrue(any("smiling" in i.visual_tags for i in smiling.items))
+
+            crying = nl_search_fn(NaturalSearchRequest(query="crying photos"))
+            self.assertEqual(crying.total, 1)
+            self.assertEqual(crying.items[0].filename, "IMG_4016_CRY.HEIC")
+            self.assertIn("expression:crying_or_sad", crying.interpreted_filters)
+
+            dark = nl_search_fn(NaturalSearchRequest(query="dark photos"))
+            self.assertGreaterEqual(dark.total, 2)
+            self.assertIn("lighting:dark_or_low_light", dark.interpreted_filters)
+            self.assertTrue(any(i.filename == "IMG_4119_DARK.HEIC" for i in dark.items))
+
+            ask_crying = ask_fn(VisualAskRequest(question="crying or sad photos", provider="apple_vision", limit=30))
+            self.assertEqual(len(ask_crying.matches), 1)
+            self.assertEqual(ask_crying.matches[0].item.filename, "IMG_4016_CRY.HEIC")
+
+            indexed = index_fn(VisualIndexRequest(provider="apple_vision", only_unindexed=True, limit=10))
+            self.assertGreater(indexed.indexed_count, 0)
+            self.assertTrue(all(it.ai_caption for it in indexed.items))
 
 
 if __name__ == "__main__":
