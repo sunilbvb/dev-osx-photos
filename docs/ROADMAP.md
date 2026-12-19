@@ -28,4 +28,10 @@
 - [x] **Live Photo Storage Analyzer:** Tracks `is_live_photo` count and paired `.MOV` byte overhead (`live_video_bytes`)
 - [x] **Natural-Language Library Search (`Ask Library`):** Parses queries like `"blurry Goa without family"` or `"whatsapp junk"` via `POST /api/search/nl`
 - [x] **Trip & Event Mode:** Chronological + GPS/place clustering via `GET /api/trips`
-- [x] **Deletion Audit Log & Weekly Cleanup Digest:** Persistent `deletion_audit` history + `--digest [--notify]` CLI and `deploy/macos/com.devosxphotos.digest.plist`
+- [x] **Deletion Audit Log & Weekly Cleanup Digest:** Persistent `deletion_audit` history + CSV export (`/api/audit-log/export`) + `--digest [--notify]` CLI and `deploy/macos/com.devosxphotos.digest.plist`
+
+## Phase 6 — Background Visual Indexing, Recipes & Twin Compare (Implemented)
+- [x] **Rotation-Invariant Expression & Eye Geometry:** Fixed tilted-face EAR/lip geometry and calibrated Apple Vision expression parsing (`smiling`, `crying_or_distressed`, `one_eye_closed`, `eyes_closed`, `group_shot`, `surprised`, `suspicious`)
+- [x] **Background Visual Indexer & Live Coverage UI:** Daemon-threaded indexer (`indexer.py`) with `Index 100` / `Index 500` / `Index All Cached` / `Stop`, live ETA, and clickable tag pills
+- [x] **Smart Cleanup Recipes:** Seeded and user-saved 1-click NL cleanup queries (`/api/recipes` + `Save Recipe` in Smart Search)
+- [x] **Side-by-Side Twin Compare:** Compare same-window shots directly from the detail modal with `Recommended Keep` scoring and instant Keep/Trash/Delete actions

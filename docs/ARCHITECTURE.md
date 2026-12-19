@@ -38,7 +38,8 @@
 | `photos_adapter.py` | Lazy-imports `osxphotos` and `photoscript`; extracts EXIF camera/place/Live Photo video sizes; transcodes HEIC/RAW via `sips`; triggers `Open in Photos` or PhotoKit trash deletion. |
 | `trips.py` | Groups photos into trips & events using chronological continuity, Haversine GPS distance, and place shifts. |
 | `nl_search.py` | Parses natural-language library queries into structured quality, location, exclusion, and OCR filters. |
-| `ai_analyzer.py` | Apple Vision OCR, optional in-process `mlx-vlm` (Apple Silicon), Ollama, Gemini, OpenAI, and PII gate. |
+| `ai_analyzer.py` | Rotation-invariant Apple Vision eye/mouth geometry & calibrated expressions, OCR, optional `mlx-vlm` (Apple Silicon), Ollama, Gemini, OpenAI, and PII gate. |
+| `indexer.py` | Daemon-threaded background visual indexer with live progress, ETA, stop control, and tag coverage stats. |
 | `video_rescue.py` | `AVFoundation` 6-frame storyboard generation and `avconvert` 1080p HEVC archive shrink. |
 | `demo_data.py` | Generates a 26-item demo dataset with Live Photos, places, and non-camera chat downloads for offline testing. |
 | `app.py` | FastAPI app factory (`create_app`) and REST routes with localhost CORS. |
@@ -57,7 +58,15 @@
 | `POST` | `/api/search/nl` | Natural-language search across visual tags, persons, albums, dates/ranges, situations, and OCR text. |
 | `POST` | `/api/ai/ask-photos` | Evaluates any open-ended visual question (`smile photos`, `crying photos`, `dark photos`, `one eye closed`, etc.) via Vision/PIL or active VLM. |
 | `POST` | `/api/ai/index-library` | Batch-indexes facial expressions, lighting/exposure, scenes, OCR text, and optional VLM captions (`ai_caption`) for instant library queries. |
+| `GET` | `/api/visual-stats` | Live visual indexing coverage (`indexed_photos` / `total_photos`) and tag counts. |
+| `POST` | `/api/ai/index-job/start` | Starts a background daemon visual indexing job over local thumbnails. |
+| `GET` | `/api/ai/index-job/status` | Live progress, ETA, errors, and updated `visual_stats` for the indexing job. |
+| `POST` | `/api/ai/index-job/stop` | Signals the active background visual indexing job to stop gracefully. |
+| `GET` / `POST` | `/api/recipes` | Lists seeded/saved smart cleanup recipes or creates a new saved NL query recipe. |
+| `DELETE` | `/api/recipes/{recipe_id}` | Deletes a saved smart cleanup recipe. |
+| `GET` | `/api/photos/{uuid}/twins` | Returns closest same-window twin photos and computes `recommended_keep_uuid`. |
 | `GET` | `/api/audit-log` | Deletion batch history and cumulative reclaimed bytes. |
+| `GET` | `/api/audit-log/export` | Streams the deletion audit log as downloadable CSV. |
 | `GET` | `/api/photos/{uuid}/thumbnail` | Returns a 480px JPEG thumbnail from local derivatives, `sips` transcode, or iCloud/demo placeholder. |
 | `POST` | `/api/triage` | Sets `pending`, `keep`, `trash`, or `protect` for one or more UUIDs. |
 | `POST` | `/api/stage` | Stages trash-marked (or explicit) UUIDs into an Apple Photos album. |

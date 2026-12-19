@@ -20,7 +20,10 @@
   - **Tier 1 (Offline on Mac):** Apple Vision OCR (`VNRecognizeTextRequest`), **Ollama**, or optional in-process **`mlx-vlm`** on Apple Silicon.
   - **Tier 2 (Opt-In Cloud):** **Gemini** & **OpenAI** with 3x3 contact-sheet "Best-of-N" cluster tie-breaking behind a local PII/face privacy gate.
 - **Video Rescue Tools:** 6-frame `AVFoundation` storyboard previews + 1080p HEVC archive compression via `avconvert`.
-- **Safe Stage, Direct Delete & Audit Log:** Stage `Trash` items to an Apple Photos review album, move selected items directly to Apple Photos **Recently Deleted** via PhotoKit, inspect history in the **Deletion Audit Log**, and receive optional weekly CLI/Notification Center digests (`--digest --notify`).
+- **Background Visual Indexer & Live Tag Coverage:** Index cached thumbnails in the background (`Index 100` / `Index 500` / `Index All Cached`) with live progress, ETA, and clickable tag counts (`Smile`, `Crying`, `1 Eye Closed`, `Eyes Closed`, `Dark`, `Group`). Rotation-invariant eye/mouth geometry and calibrated Apple Vision expression parsing ensure accurate detection on tilted and portrait faces.
+- **Smart Cleanup Recipes:** Seeded and custom one-click saved NL cleanup queries (`POST /api/recipes`, `Save Recipe` from Smart Search).
+- **Side-by-Side Twin Compare:** From any photo detail modal, click **Compare Twins** to compare same-moment shots with a `Recommended Keep` badge and 1-click Keep / Trash / Delete actions.
+- **Safe Stage, Direct Delete & Audit Log (with CSV Export):** Stage `Trash` items to an Apple Photos review album, move selected items directly to Apple Photos **Recently Deleted** via PhotoKit, inspect history or export CSV (`/api/audit-log/export`), and receive optional weekly CLI/Notification Center digests (`--digest --notify`).
 - **Built-In Demo Mode:** Explore the complete UI and workflow immediately with a 26-item synthetic library—no Photos permissions required.
 
 ---
