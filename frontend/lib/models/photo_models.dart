@@ -865,6 +865,125 @@ class VisualIndexOutcome {
   );
 }
 
+class VisualStats {
+  final int totalPhotos;
+  final int indexedPhotos;
+  final double indexedPercent;
+  final Map<String, int> tagCounts;
+
+  const VisualStats({
+    this.totalPhotos = 0,
+    this.indexedPhotos = 0,
+    this.indexedPercent = 0.0,
+    this.tagCounts = const {},
+  });
+
+  factory VisualStats.fromJson(Map<String, dynamic> json) {
+    final rawTags = json['tag_counts'];
+    final tags = <String, int>{};
+    if (rawTags is Map) {
+      for (final entry in rawTags.entries) {
+        final v = entry.value;
+        if (v is num) tags[entry.key.toString()] = v.toInt();
+      }
+    }
+    return VisualStats(
+      totalPhotos: (json['total_photos'] as num?)?.toInt() ?? 0,
+      indexedPhotos: (json['indexed_photos'] as num?)?.toInt() ?? 0,
+      indexedPercent: (json['indexed_percent'] as num?)?.toDouble() ?? 0.0,
+      tagCounts: tags,
+    );
+  }
+}
+
+class VisualIndexJobStatus {
+  final bool running;
+  final int total;
+  final int processed;
+  final int indexed;
+  final int errors;
+  final String? currentFilename;
+  final double percent;
+  final double? etaSeconds;
+  final String provider;
+  final String? lastFinishedAt;
+  final VisualStats? visualStats;
+
+  const VisualIndexJobStatus({
+    this.running = false,
+    this.total = 0,
+    this.processed = 0,
+    this.indexed = 0,
+    this.errors = 0,
+    this.currentFilename,
+    this.percent = 0.0,
+    this.etaSeconds,
+    this.provider = 'apple_vision',
+    this.lastFinishedAt,
+    this.visualStats,
+  });
+
+  factory VisualIndexJobStatus.fromJson(Map<String, dynamic> json) => VisualIndexJobStatus(
+    running: json['running'] as bool? ?? false,
+    total: (json['total'] as num?)?.toInt() ?? 0,
+    processed: (json['processed'] as num?)?.toInt() ?? 0,
+    indexed: (json['indexed'] as num?)?.toInt() ?? 0,
+    errors: (json['errors'] as num?)?.toInt() ?? 0,
+    currentFilename: json['current_filename'] as String?,
+    percent: (json['percent'] as num?)?.toDouble() ?? 0.0,
+    etaSeconds: (json['eta_seconds'] as num?)?.toDouble(),
+    provider: json['provider'] as String? ?? 'apple_vision',
+    lastFinishedAt: json['last_finished_at'] as String?,
+    visualStats: json['visual_stats'] is Map<String, dynamic>
+        ? VisualStats.fromJson(json['visual_stats'] as Map<String, dynamic>)
+        : null,
+  );
+}
+
+class SmartRecipe {
+  final int id;
+  final String name;
+  final String query;
+  final String description;
+  final String createdAt;
+
+  const SmartRecipe({
+    required this.id,
+    required this.name,
+    required this.query,
+    this.description = '',
+    this.createdAt = '',
+  });
+
+  factory SmartRecipe.fromJson(Map<String, dynamic> json) => SmartRecipe(
+    id: (json['id'] as num?)?.toInt() ?? 0,
+    name: json['name'] as String? ?? '',
+    query: json['query'] as String? ?? '',
+    description: json['description'] as String? ?? '',
+    createdAt: json['created_at'] as String? ?? '',
+  );
+}
+
+class TwinCompareOutcome {
+  final PhotoItem target;
+  final List<PhotoItem> twins;
+  final String? recommendedKeepUuid;
+
+  const TwinCompareOutcome({
+    required this.target,
+    this.twins = const [],
+    this.recommendedKeepUuid,
+  });
+
+  factory TwinCompareOutcome.fromJson(Map<String, dynamic> json) => TwinCompareOutcome(
+    target: PhotoItem.fromJson(json['target'] as Map<String, dynamic>),
+    twins: (json['twins'] as List? ?? const [])
+        .map((e) => PhotoItem.fromJson(e as Map<String, dynamic>))
+        .toList(),
+    recommendedKeepUuid: json['recommended_keep_uuid'] as String?,
+  );
+}
+
 String formatBytes(int bytes) {
   if (bytes <= 0) return '0 MB';
   const kb = 1024;

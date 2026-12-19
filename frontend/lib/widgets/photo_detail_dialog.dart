@@ -3,6 +3,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/photo_models.dart';
+import 'twin_compare_dialog.dart';
 import 'video_player_view.dart';
 import 'video_rescue_dialog.dart';
 
@@ -21,6 +22,7 @@ class PhotoDetailDialog extends StatefulWidget {
   final Future<PhotoItem> Function(PhotoItem item) onAnalyzeItem;
   final Future<VideoRescueOutcome> Function(PhotoItem item, String destDir, bool compress1080p)
       onRescueVideo;
+  final Future<TwinCompareOutcome> Function(String uuid)? onLoadTwins;
 
   const PhotoDetailDialog({
     required this.items,
@@ -36,6 +38,7 @@ class PhotoDetailDialog extends StatefulWidget {
     required this.onOpenInPhotos,
     required this.onAnalyzeItem,
     required this.onRescueVideo,
+    this.onLoadTwins,
     super.key,
   });
 
@@ -51,6 +54,7 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
   bool _playingVideo = false;
   bool _fetchOriginal = false;
   bool _analyzing = false;
+  bool _loadingTwins = false;
 
   @override
   void initState() {
@@ -153,6 +157,28 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
         onRescue: (destDir, compress) => widget.onRescueVideo(item, destDir, compress),
       ),
     );
+  }
+
+  Future<void> _openTwinCompare() async {
+    final loader = widget.onLoadTwins;
+    if (loader == null || _loadingTwins) return;
+    setState(() => _loadingTwins = true);
+    try {
+      final result = await loader(_current.uuid);
+      if (!mounted) return;
+      showFDialog<void>(
+        context: context,
+        builder: (context, _, _) => TwinCompareDialog(
+          comparison: result,
+          thumbnailUrlBuilder: widget.thumbnailUrlBuilder,
+          fullImageUrlBuilder: widget.fullImageUrlBuilder,
+          onSetTriage: widget.onSetTriage,
+          onDeleteItem: widget.onDeleteItem,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _loadingTwins = false);
+    }
   }
 
   Future<void> _deleteCurrent() async {
@@ -268,6 +294,17 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                     child: const Text('Open in Photos (O)'),
                   ),
                   const SizedBox(width: 8),
+                  if (widget.onLoadTwins != null) ...[
+                    FButton(
+                      variant: .outline,
+                      size: .xs,
+                      mainAxisSize: .min,
+                      prefix: const Icon(FLucideIcons.layers, size: 13),
+                      onPress: _loadingTwins ? null : _openTwinCompare,
+                      child: Text(_loadingTwins ? 'Finding Twins...' : 'Compare Twins'),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                   if (item.mediaType == 'photo') ...[
                     FButton(
                       variant: .outline,

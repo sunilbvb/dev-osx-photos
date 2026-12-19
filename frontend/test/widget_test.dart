@@ -177,11 +177,30 @@ void main() {
               totalReclaimedBytes: 5000000,
               entries: [],
             ),
+            visualStats: const VisualStats(
+              totalPhotos: 100,
+              indexedPhotos: 42,
+              indexedPercent: 42.0,
+              tagCounts: {'smiling': 12, 'crying_or_distressed': 2, 'one_eye_closed': 1},
+            ),
+            recipes: const [
+              SmartRecipe(
+                id: 1,
+                name: 'Blinking & One Eye Closed',
+                query: 'one eye closed',
+                description: 'Find blink/awkward frames.',
+              ),
+            ],
             plan: null,
             loading: false,
             onSelectYear: (_) {},
             onSelectTrip: (_) {},
             onSelectLivePhotos: () {},
+            onStartIndexJob: (_) async {},
+            onStopIndexJob: () async {},
+            onRunRecipeQuery: (_) {},
+            onDeleteRecipe: (_) async {},
+            onExportAuditCsv: () {},
             onGeneratePlan: (_, _, _, _, _, _) async {},
             onMarkPlanTrash: (_) async {},
           ),
@@ -189,11 +208,16 @@ void main() {
       ),
     );
     await tester.pump();
+    expect(find.text('Visual Expression & Lighting Indexer'), findsOneWidget);
+    expect(find.text('Smile (12)'), findsOneWidget);
+    expect(find.text('Smart Cleanup Recipes'), findsOneWidget);
+    expect(find.text('Blinking & One Eye Closed'), findsOneWidget);
     expect(find.text('Storage Rescue Goal Mode'), findsOneWidget);
     expect(find.text('2025'), findsOneWidget);
     expect(find.text('Live Photo Storage Analyzer'), findsOneWidget);
     expect(find.text('Goa · Jan 2025'), findsOneWidget);
     expect(find.text('Deletion Audit Log'), findsOneWidget);
+    expect(find.text('Export CSV'), findsOneWidget);
   });
 
   testWidgets('app root builds cleanly', (tester) async {

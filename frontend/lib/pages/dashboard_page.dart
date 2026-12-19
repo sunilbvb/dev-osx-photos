@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -73,6 +74,9 @@ class _DashboardPageState extends State<DashboardPage> {
   List<TripSummary> _trips = const [];
   AuditLogOutcome? _auditLog;
   GoalPlanOutcome? _goalPlan;
+  VisualStats? _visualStats;
+  VisualIndexJobStatus? _indexJob;
+  List<SmartRecipe> _recipes = const [];
   bool _analyticsLoading = false;
 
   bool _loading = true;
@@ -81,6 +85,7 @@ class _DashboardPageState extends State<DashboardPage> {
   bool _indexingLibrary = false;
   String? _connectionError;
   Timer? _searchDebounce;
+  Timer? _indexPollTimer;
 
   @override
   void initState() {
@@ -91,6 +96,7 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _indexPollTimer?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -286,17 +292,234 @@ class _DashboardPageState extends State<DashboardPage> {
         _api.getAnalytics(),
         _api.listTrips(),
         _api.getAuditLog(),
+        _api.getVisualStats(),
+        _api.getIndexJobStatus(),
+        _api.listRecipes(),
       ]);
       if (!mounted) return;
+      final job = results[4]! as VisualIndexJobStatus;
       setState(() {
         _yearStats = results[0]! as List<YearStats>;
         _trips = results[1]! as List<TripSummary>;
         _auditLog = results[2]! as AuditLogOutcome;
+        _visualStats = results[3]! as VisualStats;
+        _indexJob = job;
+        _recipes = results[5]! as List<SmartRecipe>;
         _analyticsLoading = false;
       });
+      if (job.running) _ensureIndexPolling();
     } catch (_) {
       if (mounted) setState(() => _analyticsLoading = false);
     }
+  }
+
+  void _ensureIndexPolling() {
+    _indexPollTimer?.cancel();
+    _indexPollTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
+      try {
+        final status = await _api.getIndexJobStatus();
+        if (!mounted) return;
+        setState(() {
+          _indexJob = status;
+          if (status.visualStats != null) _visualStats = status.visualStats;
+        });
+        if (!status.running) {
+          _indexPollTimer?.cancel();
+          _indexPollTimer = null;
+          showFToast(
+            context: context,
+            icon: const Icon(FLucideIcons.sparkles),
+            title: const Text('Visual indexing complete'),
+            description: Text(
+              'Indexed ${status.indexed} photo(s)'
+              '${status.errors > 0 ? ' (${status.errors} errors)' : ''}.',
+            ),
+          );
+          _fetchPhotos();
+        }
+      } catch (_) {}
+    });
+  }
+
+  Future<void> _startIndexJob(int limit) async {
+    try {
+      final status = await _api.startIndexJob(
+        config: _aiConfig,
+        limit: limit,
+      );
+      if (!mounted) return;
+      setState(() {
+        _indexJob = status;
+        if (status.visualStats != null) _visualStats = status.visualStats;
+      });
+      if (status.running) {
+        _ensureIndexPolling();
+      }
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.sparkles),
+        title: Text(
+          limit == 0
+              ? 'Started full visual indexing job'
+              : 'Started visual indexing job (up to $limit photos)',
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Could not start visual indexer'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  Future<void> _stopIndexJob() async {
+    try {
+      final status = await _api.stopIndexJob();
+      if (!mounted) return;
+      _indexPollTimer?.cancel();
+      _indexPollTimer = null;
+      setState(() => _indexJob = status);
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.square),
+        title: const Text('Stopped visual indexing job'),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Could not stop indexer'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  void _runRecipeQuery(String query) {
+    setState(() {
+      _activeSection = 'triage';
+      _nlSearchActive = true;
+      _searchQuery = query;
+      _searchController.text = query;
+    });
+    _fetchPhotos();
+  }
+
+  Future<void> _deleteRecipe(int recipeId) async {
+    try {
+      await _api.deleteRecipe(recipeId);
+      if (!mounted) return;
+      setState(() => _recipes = _recipes.where((r) => r.id != recipeId).toList());
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.trash2),
+        title: const Text('Deleted recipe'),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Could not delete recipe'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  Future<void> _saveCurrentAsRecipe() async {
+    final q = _searchQuery.trim();
+    if (q.length < 2) return;
+    final nameCtrl = TextEditingController(text: q.length > 36 ? q.substring(0, 36) : q);
+    final descCtrl = TextEditingController();
+    showFDialog<void>(
+      context: context,
+      builder: (ctx, _, _) => FDialog(
+        constraints: const BoxConstraints(minWidth: 360, maxWidth: 460),
+        builder: (context, _) => Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: .min,
+            crossAxisAlignment: .stretch,
+            spacing: 12,
+            children: [
+              Text('Save Smart Cleanup Recipe', style: context.theme.typography.display.sm.copyWith(fontWeight: .w600)),
+              Text('Query: "$q"', style: context.theme.typography.body.xs.copyWith(color: context.theme.colors.mutedForeground)),
+              FTextField(
+                control: .managed(controller: nameCtrl),
+                label: const Text('Recipe Name'),
+                hint: 'e.g. Blurry Vacation Shots',
+              ),
+              FTextField(
+                control: .managed(controller: descCtrl),
+                label: const Text('Description (optional)'),
+                hint: 'What this recipe finds',
+              ),
+              Row(
+                mainAxisAlignment: .end,
+                spacing: 8,
+                children: [
+                  FButton(
+                    variant: .outline,
+                    size: .sm,
+                    mainAxisSize: .min,
+                    onPress: () => Navigator.of(ctx).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                  FButton(
+                    variant: .primary,
+                    size: .sm,
+                    mainAxisSize: .min,
+                    onPress: () async {
+                      final name = nameCtrl.text.trim();
+                      if (name.length < 2) return;
+                      Navigator.of(ctx).pop();
+                      try {
+                        final created = await _api.createRecipe(
+                          name: name,
+                          query: q,
+                          description: descCtrl.text.trim(),
+                        );
+                        if (!mounted) return;
+                        setState(() => _recipes = [..._recipes, created]);
+                        showFToast(
+                          context: this.context,
+                          icon: const Icon(FLucideIcons.check),
+                          title: Text('Saved recipe "${created.name}"'),
+                        );
+                      } catch (e) {
+                        if (!mounted) return;
+                        showFToast(
+                          context: this.context,
+                          variant: .destructive,
+                          title: const Text('Could not save recipe'),
+                          description: Text(e.toString()),
+                        );
+                      }
+                    },
+                    child: const Text('Save Recipe'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _exportAuditCsv() async {
+    final url = _api.auditLogExportUrl();
+    await Clipboard.setData(ClipboardData(text: url));
+    if (!mounted) return;
+    showFToast(
+      context: context,
+      icon: const Icon(FLucideIcons.download),
+      title: const Text('Audit CSV URL copied to clipboard'),
+      description: Text(url),
+    );
   }
 
   Future<void> _generateGoalPlan(
@@ -497,6 +720,7 @@ class _DashboardPageState extends State<DashboardPage> {
         onAnalyzeItem: _analyzeSingleItem,
         onRescueVideo: (item, destDir, compress) =>
             _api.rescueVideo(uuid: item.uuid, destDir: destDir, compress1080p: compress),
+        onLoadTwins: (uuid) => _api.getPhotoTwins(uuid),
       ),
     );
   }
@@ -1191,10 +1415,18 @@ class _DashboardPageState extends State<DashboardPage> {
         trips: _trips,
         auditLog: _auditLog,
         plan: _goalPlan,
+        visualStats: _visualStats,
+        indexJob: _indexJob,
+        recipes: _recipes,
         loading: _analyticsLoading,
         onSelectYear: (year) => _selectFilter(year: year, bucket: 'all'),
         onSelectTrip: (trip) => _selectFilter(trip: trip, bucket: 'all'),
         onSelectLivePhotos: () => _selectFilter(liveOnly: true, bucket: 'all'),
+        onStartIndexJob: _startIndexJob,
+        onStopIndexJob: _stopIndexJob,
+        onRunRecipeQuery: _runRecipeQuery,
+        onDeleteRecipe: _deleteRecipe,
+        onExportAuditCsv: _exportAuditCsv,
         onGeneratePlan: _generateGoalPlan,
         onMarkPlanTrash: (uuids) async {
           await _setBatchTriage(uuids, 'trash');
@@ -1663,6 +1895,8 @@ class _DashboardPageState extends State<DashboardPage> {
             'eyes closed',
             'awkward face',
             'tilted horizon',
+            'group shots',
+            'surprised',
             'food & dinner',
             'receipts',
           ])
@@ -1694,6 +1928,15 @@ class _DashboardPageState extends State<DashboardPage> {
             ),
             for (final token in _nlInterpreted)
               FBadge(variant: .secondary, child: Text(token)),
+            if (_searchQuery.trim().length >= 2)
+              FButton(
+                variant: .outline,
+                size: .xs,
+                mainAxisSize: .min,
+                prefix: const Icon(FLucideIcons.bookmarkPlus, size: 12),
+                onPress: _saveCurrentAsRecipe,
+                child: const Text('Save Recipe'),
+              ),
           ],
         ),
       Wrap(

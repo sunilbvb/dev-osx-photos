@@ -292,6 +292,82 @@ class PhotosApiClient {
     return AuditLogOutcome.fromJson(json);
   }
 
+  String auditLogExportUrl() => '$baseUrl/api/audit-log/export';
+
+  Future<VisualStats> getVisualStats() async {
+    final json = await _requestJson('GET', '/api/visual-stats');
+    return VisualStats.fromJson(json);
+  }
+
+  Future<VisualIndexJobStatus> startIndexJob({
+    required AiConfig config,
+    bool onlyUnindexed = true,
+    bool prioritizePeople = true,
+    int limit = 200,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/ai/index-job/start',
+      body: {
+        'provider': config.provider,
+        if (config.model.isNotEmpty) 'model': config.model,
+        if (config.apiKey.isNotEmpty) 'api_key': config.apiKey,
+        'ollama_url': config.ollamaUrl,
+        'respect_pii_gate': config.respectPiiGate,
+        'only_unindexed': onlyUnindexed,
+        'prioritize_people': prioritizePeople,
+        'limit': limit,
+      },
+    );
+    return VisualIndexJobStatus.fromJson(json);
+  }
+
+  Future<VisualIndexJobStatus> getIndexJobStatus() async {
+    final json = await _requestJson('GET', '/api/ai/index-job/status');
+    return VisualIndexJobStatus.fromJson(json);
+  }
+
+  Future<VisualIndexJobStatus> stopIndexJob() async {
+    final json = await _requestJson('POST', '/api/ai/index-job/stop');
+    return VisualIndexJobStatus.fromJson(json);
+  }
+
+  Future<List<SmartRecipe>> listRecipes() async {
+    final json = await _requestJson('GET', '/api/recipes');
+    final raw = (json['recipes'] as List? ?? const []);
+    return raw.map((e) => SmartRecipe.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<SmartRecipe> createRecipe({
+    required String name,
+    required String query,
+    String description = '',
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/recipes',
+      body: {
+        'name': name,
+        'query': query,
+        'description': description,
+      },
+    );
+    return SmartRecipe.fromJson(json);
+  }
+
+  Future<void> deleteRecipe(int recipeId) async {
+    await _requestJson('DELETE', '/api/recipes/$recipeId');
+  }
+
+  Future<TwinCompareOutcome> getPhotoTwins(String uuid, {int windowSeconds = 300}) async {
+    final uri = Uri(
+      path: '/api/photos/$uuid/twins',
+      queryParameters: {'window_seconds': '$windowSeconds'},
+    );
+    final json = await _requestJson('GET', uri.toString());
+    return TwinCompareOutcome.fromJson(json);
+  }
+
   Future<VisualAskOutcome> askPhotosVisually({
     required String question,
     required AiConfig config,

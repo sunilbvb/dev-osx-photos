@@ -9,10 +9,18 @@ class AnalyticsGoalView extends StatefulWidget {
   final List<TripSummary> trips;
   final AuditLogOutcome? auditLog;
   final GoalPlanOutcome? plan;
+  final VisualStats? visualStats;
+  final VisualIndexJobStatus? indexJob;
+  final List<SmartRecipe> recipes;
   final bool loading;
   final ValueChanged<String> onSelectYear;
   final ValueChanged<TripSummary> onSelectTrip;
   final VoidCallback onSelectLivePhotos;
+  final Future<void> Function(int limit)? onStartIndexJob;
+  final Future<void> Function()? onStopIndexJob;
+  final ValueChanged<String>? onRunRecipeQuery;
+  final Future<void> Function(int recipeId)? onDeleteRecipe;
+  final VoidCallback? onExportAuditCsv;
   final Future<void> Function(
     double targetGb,
     bool videos,
@@ -29,10 +37,18 @@ class AnalyticsGoalView extends StatefulWidget {
     required this.trips,
     this.auditLog,
     required this.plan,
+    this.visualStats,
+    this.indexJob,
+    this.recipes = const [],
     required this.loading,
     required this.onSelectYear,
     required this.onSelectTrip,
     required this.onSelectLivePhotos,
+    this.onStartIndexJob,
+    this.onStopIndexJob,
+    this.onRunRecipeQuery,
+    this.onDeleteRecipe,
+    this.onExportAuditCsv,
     required this.onGeneratePlan,
     required this.onMarkPlanTrash,
     super.key,
@@ -82,6 +98,8 @@ class _AnalyticsGoalViewState extends State<AnalyticsGoalView> {
         crossAxisAlignment: .stretch,
         spacing: 16,
         children: [
+          _buildIndexerCard(context),
+          if (widget.recipes.isNotEmpty) _buildRecipesCard(context),
           FCard(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -322,15 +340,34 @@ class _AnalyticsGoalViewState extends State<AnalyticsGoalView> {
                   crossAxisAlignment: .start,
                   spacing: 8,
                   children: [
-                    Row(
-                      mainAxisAlignment: .spaceBetween,
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 8,
+                      alignment: .spaceBetween,
+                      crossAxisAlignment: .center,
                       children: [
                         Text('Deletion Audit Log', style: typography.display.sm.copyWith(fontWeight: .w700)),
-                        FBadge(
-                          variant: .secondary,
-                          child: Text(
-                            '${widget.auditLog!.totalDeletedCount} real deleted • ${formatBytes(widget.auditLog!.totalReclaimedBytes)} reclaimed',
-                          ),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          crossAxisAlignment: .center,
+                          children: [
+                            FBadge(
+                              variant: .secondary,
+                              child: Text(
+                                '${widget.auditLog!.totalDeletedCount} real deleted • ${formatBytes(widget.auditLog!.totalReclaimedBytes)} reclaimed',
+                              ),
+                            ),
+                            if (widget.onExportAuditCsv != null)
+                              FButton(
+                                variant: .outline,
+                                size: .xs,
+                                mainAxisSize: .min,
+                                prefix: const Icon(FLucideIcons.download, size: 12),
+                                onPress: widget.onExportAuditCsv,
+                                child: const Text('Export CSV'),
+                              ),
+                          ],
                         ),
                       ],
                     ),
@@ -370,6 +407,224 @@ class _AnalyticsGoalViewState extends State<AnalyticsGoalView> {
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildIndexerCard(BuildContext context) {
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+    final stats = widget.indexJob?.visualStats ?? widget.visualStats;
+    final job = widget.indexJob;
+    final isRunning = job?.running ?? false;
+    final coverageRatio = (stats != null && stats.totalPhotos > 0)
+        ? (stats.indexedPhotos / stats.totalPhotos).clamp(0.0, 1.0)
+        : 0.0;
+    final jobRatio = (job != null && job.total > 0)
+        ? (job.processed / job.total).clamp(0.0, 1.0)
+        : coverageRatio;
+
+    const featuredTags = [
+      ('smiling', 'Smile', 'smile photos'),
+      ('crying_or_distressed', 'Crying', 'crying photos'),
+      ('one_eye_closed', '1 Eye Closed', 'one eye closed'),
+      ('eyes_closed', 'Eyes Closed', 'eyes closed'),
+      ('very_dark', 'Dark', 'dark photos'),
+      ('group_shot', 'Group', 'group shots'),
+    ];
+
+    return FCard(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: .start,
+          spacing: 12,
+          children: [
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              alignment: .spaceBetween,
+              crossAxisAlignment: .center,
+              children: [
+                Column(
+                  crossAxisAlignment: .start,
+                  spacing: 2,
+                  children: [
+                    Text(
+                      'Visual Expression & Lighting Indexer',
+                      style: typography.display.sm.copyWith(fontWeight: .w700),
+                    ),
+                    Text(
+                      stats != null
+                          ? '${stats.indexedPhotos} / ${stats.totalPhotos} photos indexed (${stats.indexedPercent.toStringAsFixed(1)}%)'
+                          : 'Index local thumbnails with Apple Vision to unlock smile, crying, eye-blink, and lighting search.',
+                      style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    if (isRunning && widget.onStopIndexJob != null)
+                      FButton(
+                        variant: .destructive,
+                        size: .xs,
+                        mainAxisSize: .min,
+                        prefix: const Icon(FLucideIcons.square, size: 12),
+                        onPress: widget.onStopIndexJob,
+                        child: const Text('Stop'),
+                      )
+                    else if (widget.onStartIndexJob != null) ...[
+                      FButton(
+                        variant: .primary,
+                        size: .xs,
+                        mainAxisSize: .min,
+                        prefix: const Icon(FLucideIcons.sparkles, size: 12),
+                        onPress: () => widget.onStartIndexJob!(100),
+                        child: const Text('Index 100'),
+                      ),
+                      FButton(
+                        variant: .outline,
+                        size: .xs,
+                        mainAxisSize: .min,
+                        onPress: () => widget.onStartIndexJob!(500),
+                        child: const Text('Index 500'),
+                      ),
+                      FButton(
+                        variant: .outline,
+                        size: .xs,
+                        mainAxisSize: .min,
+                        onPress: () => widget.onStartIndexJob!(0),
+                        child: const Text('Index All Cached'),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+            FDeterminateProgress(value: isRunning ? jobRatio : coverageRatio),
+            if (isRunning && job != null)
+              Text(
+                'Running: ${job.processed}/${job.total} (${job.percent.toStringAsFixed(1)}%) • '
+                'Indexed ${job.indexed} • Errors ${job.errors}'
+                '${job.etaSeconds != null ? ' • ETA ${job.etaSeconds!.round()}s' : ''}'
+                '${job.currentFilename != null ? ' • ${job.currentFilename}' : ''}',
+                style: typography.body.xs.copyWith(color: colors.mutedForeground),
+              ),
+            if (stats != null)
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final (tagKey, label, query) in featuredTags)
+                    FButton(
+                      variant: (stats.tagCounts[tagKey] ?? 0) > 0 ? .secondary : .outline,
+                      size: .xs,
+                      mainAxisSize: .min,
+                      onPress: widget.onRunRecipeQuery == null
+                          ? null
+                          : () => widget.onRunRecipeQuery!(query),
+                      child: Text('$label (${stats.tagCounts[tagKey] ?? 0})'),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRecipesCard(BuildContext context) {
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+
+    return FCard(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: .start,
+          spacing: 10,
+          children: [
+            Text('Smart Cleanup Recipes', style: typography.display.sm.copyWith(fontWeight: .w700)),
+            Text(
+              'One-click saved searches for common cleanup targets. Save custom queries from the Smart Search bar.',
+              style: typography.body.xs.copyWith(color: colors.mutedForeground),
+            ),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                for (final recipe in widget.recipes)
+                  Container(
+                    width: 280,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: colors.border),
+                      color: colors.background,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: .start,
+                      spacing: 6,
+                      children: [
+                        Row(
+                          mainAxisAlignment: .spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                recipe.name,
+                                maxLines: 1,
+                                overflow: .ellipsis,
+                                style: typography.body.sm.copyWith(fontWeight: .w600),
+                              ),
+                            ),
+                            if (widget.onDeleteRecipe != null)
+                              FButton.icon(
+                                variant: .ghost,
+                                size: .xs,
+                                semanticsLabel: 'Delete recipe',
+                                onPress: () => widget.onDeleteRecipe!(recipe.id),
+                                child: const Icon(FLucideIcons.trash2, size: 13),
+                              ),
+                          ],
+                        ),
+                        if (recipe.description.isNotEmpty)
+                          Text(
+                            recipe.description,
+                            maxLines: 2,
+                            overflow: .ellipsis,
+                            style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                          ),
+                        Row(
+                          mainAxisAlignment: .spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '"${recipe.query}"',
+                                maxLines: 1,
+                                overflow: .ellipsis,
+                                style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                              ),
+                            ),
+                            FButton(
+                              variant: .secondary,
+                              size: .xs,
+                              mainAxisSize: .min,
+                              onPress: widget.onRunRecipeQuery == null
+                                  ? null
+                                  : () => widget.onRunRecipeQuery!(recipe.query),
+                              child: const Text('Run'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
