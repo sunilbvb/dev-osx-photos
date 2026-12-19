@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from backend.ai_analyzer import classify_ocr_document, is_mlx_vlm_available, render_contact_sheet
 from backend.app import create_app
@@ -24,6 +26,7 @@ from backend.models import (
     VisualAskRequest,
     VisualIndexRequest,
 )
+from backend.photos_adapter import open_in_photos_app
 from backend.scoring import classify_and_score, compute_quality_tier
 
 
@@ -532,6 +535,43 @@ class ApiAndCacheTests(unittest.TestCase):
             indexed = index_fn(VisualIndexRequest(provider="apple_vision", only_unindexed=True, limit=10))
             self.assertGreater(indexed.indexed_count, 0)
             self.assertTrue(all(it.ai_caption for it in indexed.items))
+
+    def test_open_in_photos_uses_fast_url_scheme_and_fallback(self) -> None:
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(list(cmd))
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        with patch("backend.photos_adapter.subprocess.run", side_effect=fake_run):
+            simulated, msg = open_in_photos_app(
+                uuid="32EEBC0E-12F6-4BAD-AAC9-9A55FC157886/L0/001",
+                source_mode="photos",
+            )
+        self.assertFalse(simulated)
+        self.assertIn("Photos.app", msg)
+        self.assertEqual(calls[0], ["open", "photos://asset?identifier=32EEBC0E-12F6-4BAD-AAC9-9A55FC157886"])
+        self.assertEqual(calls[1], ["open", "-a", "Photos"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sample_file = Path(tmp) / "IMG_1.HEIC"
+            sample_file.write_bytes(b"test")
+            fallback_calls: list[list[str]] = []
+
+            def fail_photos_ok_finder(cmd, **kwargs):
+                fallback_calls.append(list(cmd))
+                rc = 0 if cmd[:2] == ["open", "-R"] else 1
+                return subprocess.CompletedProcess(cmd, rc, stdout="", stderr="unavailable" if rc else "")
+
+            with patch("backend.photos_adapter.subprocess.run", side_effect=fail_photos_ok_finder):
+                sim2, msg2 = open_in_photos_app(
+                    uuid="32EEBC0E-12F6-4BAD-AAC9-9A55FC157886",
+                    source_mode="photos",
+                    original_path=str(sample_file),
+                )
+            self.assertFalse(sim2)
+            self.assertIn("Finder", msg2)
+            self.assertEqual(fallback_calls[-1], ["open", "-R", str(sample_file)])
 
 
 if __name__ == "__main__":

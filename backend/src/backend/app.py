@@ -212,6 +212,7 @@ def create_app(
             simulated, message = open_in_photos_app(
                 uuid=item.uuid,
                 source_mode=cache.get_source_mode(),
+                original_path=item.original_path,
             )
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc

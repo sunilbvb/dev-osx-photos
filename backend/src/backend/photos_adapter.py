@@ -345,13 +345,34 @@ def _render_icloud_placeholder(item: PhotoItem) -> bytes:
     return buf.getvalue()
 
 
+def _fetch_photokit_assets(uuids: list[str]) -> list[object]:
+    """Fetch PHAsset objects via native PhotoKit (expanding /L0/001 identifiers cleanly)."""
+    import Photos
+    from osxphotos.photokit_utils import wait_for_photokit_authorization
+
+    if not wait_for_photokit_authorization():
+        raise PermissionError(
+            "Photos permission is required. "
+            "Allow Photos access for Terminal in System Settings → Privacy & Security → Photos."
+        )
+
+    expanded_ids = list(dict.fromkeys([*uuids, *(f"{u.split('/')[0]}/L0/001" for u in uuids)]))
+    fetch_options = Photos.PHFetchOptions.alloc().init()
+    fetch_result = Photos.PHAsset.fetchAssetsWithLocalIdentifiers_options_(
+        expanded_ids,
+        fetch_options,
+    )
+    count = fetch_result.count() if fetch_result is not None else 0
+    return [fetch_result.objectAtIndex_(idx) for idx in range(count)]
+
+
 def stage_uuids_to_album(
     *,
     uuids: list[str],
     album_name: str,
     source_mode: str,
 ) -> tuple[int, bool, str]:
-    """Add staged UUIDs to an Apple Photos album via photoscript (never deletes assets)."""
+    """Add staged UUIDs to an Apple Photos album via native PhotoKit (never blocks on AppleScript)."""
     if source_mode == "demo":
         return (
             len(uuids),
@@ -359,40 +380,89 @@ def stage_uuids_to_album(
             f"Simulated staging {len(uuids)} demo item(s) to album '{album_name}'.",
         )
 
-    import photoscript
+    import Photos
 
-    library = photoscript.PhotosLibrary()
-    album = library.album(album_name, create=True)
-    photos = list(library.photos(uuid=uuids))
-    if not photos:
+    assets = _fetch_photokit_assets(uuids)
+    if not assets:
         return 0, False, "No matching photos found in Apple Photos for the selected UUIDs."
 
-    album.add(photos)
+    existing_album = None
+    albums_res = Photos.PHAssetCollection.fetchAssetCollectionsWithType_subtype_options_(
+        Photos.PHAssetCollectionTypeAlbum,
+        Photos.PHAssetCollectionSubtypeAlbumRegular,
+        None,
+    )
+    if albums_res is not None:
+        for idx in range(albums_res.count()):
+            col = albums_res.objectAtIndex_(idx)
+            if str(col.localizedTitle() or "") == album_name:
+                existing_album = col
+                break
+
+    def change_block() -> None:
+        if existing_album is not None:
+            req = Photos.PHAssetCollectionChangeRequest.changeRequestForAssetCollection_(existing_album)
+        else:
+            req = Photos.PHAssetCollectionChangeRequest.creationRequestForAssetCollectionWithTitle_(album_name)
+        req.addAssets_(assets)
+
+    success, error = Photos.PHPhotoLibrary.sharedPhotoLibrary().performChangesAndWait_error_(
+        change_block,
+        None,
+    )
+    if not success:
+        raise RuntimeError(f"Apple Photos failed to stage album '{album_name}': {error}")
+
     return (
-        len(photos),
+        len(assets),
         False,
-        f"Staged {len(photos)} item(s) to Apple Photos album '{album_name}'. "
+        f"Staged {len(assets)} item(s) to Apple Photos album '{album_name}'. "
         "Review and delete them safely inside Photos.app.",
     )
 
 
-def open_in_photos_app(*, uuid: str, source_mode: str) -> tuple[bool, str]:
-    """Activate Apple Photos.app and spotlight the exact photo or video."""
+def open_in_photos_app(
+    *,
+    uuid: str,
+    source_mode: str,
+    original_path: str | None = None,
+) -> tuple[bool, str]:
+    """Activate Apple Photos.app and open the asset via macOS photos:// URL without AppleScript hangs."""
     if source_mode == "demo" or uuid.startswith("DEMO-"):
         return True, "Simulated opening demo item in Apple Photos.app."
 
-    import photoscript
+    base_uuid = uuid.split("/")[0].strip()
+    deep_link = f"photos://asset?identifier={base_uuid}"
 
-    last_error: Exception | None = None
-    for candidate_id in (uuid, f"{uuid}/L0/001"):
-        try:
-            photoscript.Photo(candidate_id).spotlight()
-            return False, "Opened in Apple Photos.app."
-        except Exception as exc:
-            last_error = exc
-            continue
+    # 1. Fast native CoreServices launch: open Photos.app and jump directly to the asset URL.
+    res_url = subprocess.run(
+        ["open", deep_link],
+        capture_output=True,
+        text=True,
+        timeout=4,
+    )
+    res_app = subprocess.run(
+        ["open", "-a", "Photos"],
+        capture_output=True,
+        text=True,
+        timeout=4,
+    )
+    if res_url.returncode == 0 or res_app.returncode == 0:
+        return False, "Opened in Apple Photos.app."
 
-    raise RuntimeError(f"Could not reveal asset in Photos.app: {last_error}")
+    # 2. Fallback: reveal local original in Finder if available on disk.
+    if original_path and Path(original_path).is_file():
+        res_finder = subprocess.run(
+            ["open", "-R", original_path],
+            capture_output=True,
+            text=True,
+            timeout=4,
+        )
+        if res_finder.returncode == 0:
+            return False, "Revealed local media file in Finder."
+
+    detail = res_url.stderr.strip() or res_app.stderr.strip() or "LaunchServices returned non-zero status"
+    raise RuntimeError(f"Could not open Photos.app: {detail}")
 
 
 def delete_uuids_from_photos(
@@ -409,25 +479,10 @@ def delete_uuids_from_photos(
         )
 
     import Photos
-    from osxphotos.photokit_utils import wait_for_photokit_authorization
 
-    if not wait_for_photokit_authorization():
-        raise PermissionError(
-            "Photos permission is required to delete items. "
-            "Allow Photos access for Terminal in System Settings → Privacy & Security → Photos."
-        )
-
-    expanded_ids = list(dict.fromkeys([*uuids, *(f"{u}/L0/001" for u in uuids)]))
-    fetch_options = Photos.PHFetchOptions.alloc().init()
-    fetch_result = Photos.PHAsset.fetchAssetsWithLocalIdentifiers_options_(
-        expanded_ids,
-        fetch_options,
-    )
-    count = fetch_result.count() if fetch_result is not None else 0
-    if count == 0:
+    assets = _fetch_photokit_assets(uuids)
+    if not assets:
         return 0, False, "No matching assets found in Apple Photos for deletion."
-
-    assets = [fetch_result.objectAtIndex_(idx) for idx in range(count)]
 
     def change_block() -> None:
         Photos.PHAssetChangeRequest.deleteAssets_(assets)
