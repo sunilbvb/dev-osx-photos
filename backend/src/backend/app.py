@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import csv
+import io
 import os
 from pathlib import Path
 
@@ -47,14 +49,22 @@ from backend.models import (
     TriageUpdateRequest,
     TriageUpdateResponse,
     TripListResponse,
+    SmartRecipe,
+    SmartRecipeCreateRequest,
+    SmartRecipeListResponse,
+    TwinCompareResponse,
     VideoRescueRequest,
     VideoRescueResponse,
     VisualAskMatch,
     VisualAskRequest,
     VisualAskResponse,
+    VisualIndexJobRequest,
+    VisualIndexJobStatus,
     VisualIndexRequest,
     VisualIndexResponse,
+    VisualStatsResponse,
 )
+from backend.indexer import VisualIndexer
 from backend.nl_search import natural_language_search
 from backend.trips import build_trips
 from backend.video_rescue import (
@@ -85,6 +95,7 @@ def create_app(
     resolved_web_dir = web_dir or Path(os.environ.get("DEV_OSX_PHOTOS_WEB_DIR", DEFAULT_WEB_DIR))
     has_web_ui = (resolved_web_dir / "index.html").is_file()
     cache = LibraryCache(db_path)
+    indexer = VisualIndexer(cache)
 
     app = FastAPI(
         title="dev-osx-photos API",
@@ -685,6 +696,92 @@ def create_app(
             total_reclaimed_bytes=total_reclaimed,
             entries=entries,
         )
+
+    @app.get("/api/audit-log/export")
+    def export_audit_log_csv() -> Response:
+        entries, _, _ = cache.list_audit_log(limit=500)
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["id", "deleted_at", "deleted_count", "total_bytes", "simulated", "filenames", "reasons"])
+        for entry in entries:
+            writer.writerow(
+                [
+                    entry.id,
+                    entry.deleted_at,
+                    entry.deleted_count,
+                    entry.total_bytes,
+                    entry.simulated,
+                    "; ".join(entry.filenames),
+                    "; ".join(entry.reasons),
+                ]
+            )
+        return Response(
+            content=buf.getvalue(),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="dev-osx-photos-audit-log.csv"'},
+        )
+
+    @app.get("/api/visual-stats", response_model=VisualStatsResponse)
+    def visual_stats() -> VisualStatsResponse:
+        return cache.get_visual_stats()
+
+    @app.post("/api/ai/index-job/start", response_model=VisualIndexJobStatus)
+    def start_index_job(request: VisualIndexJobRequest) -> VisualIndexJobStatus:
+        return indexer.start(
+            provider=request.provider,
+            model=request.model,
+            api_key=request.api_key,
+            ollama_url=request.ollama_url,
+            respect_pii_gate=request.respect_pii_gate,
+            only_unindexed=request.only_unindexed,
+            prioritize_people=request.prioritize_people,
+            limit=request.limit,
+        )
+
+    @app.get("/api/ai/index-job/status", response_model=VisualIndexJobStatus)
+    def index_job_status() -> VisualIndexJobStatus:
+        return indexer.status()
+
+    @app.post("/api/ai/index-job/stop", response_model=VisualIndexJobStatus)
+    def stop_index_job() -> VisualIndexJobStatus:
+        return indexer.stop()
+
+    @app.get("/api/recipes", response_model=SmartRecipeListResponse)
+    def list_recipes() -> SmartRecipeListResponse:
+        return SmartRecipeListResponse(recipes=cache.list_recipes())
+
+    @app.post("/api/recipes", response_model=SmartRecipe)
+    def create_recipe(request: SmartRecipeCreateRequest) -> SmartRecipe:
+        return cache.create_recipe(
+            name=request.name,
+            query=request.query,
+            description=request.description,
+        )
+
+    @app.delete("/api/recipes/{recipe_id}")
+    def delete_recipe(recipe_id: int) -> dict[str, object]:
+        deleted = cache.delete_recipe(recipe_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail=f"Unknown recipe id: {recipe_id}")
+        return {"deleted": True, "id": recipe_id}
+
+    @app.get("/api/photos/{uuid}/twins", response_model=TwinCompareResponse)
+    def get_photo_twins(uuid: str, window_seconds: int = Query(default=300, ge=10, le=3600)) -> TwinCompareResponse:
+        target, twins = cache.find_twins(uuid, window_seconds=window_seconds)
+        if target is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        pool = [target, *twins]
+
+        def _rank_key(item):
+            tags = set(item.visual_tags)
+            blink_penalty = -0.6 if ({"one_eye_closed", "eyes_closed", "crying_or_distressed"} & tags) else 0.0
+            smile_bonus = 0.25 if ({"smiling", "laughing"} & tags) else 0.0
+            fav_bonus = 0.35 if item.is_favorite else 0.0
+            overall = item.scores.overall if item.scores.overall is not None else 0.0
+            return overall + blink_penalty + smile_bonus + fav_bonus
+
+        best = max(pool, key=_rank_key)
+        return TwinCompareResponse(target=target, twins=twins, recommended_keep_uuid=best.uuid)
 
     if has_web_ui:
         app.mount("/", StaticFiles(directory=resolved_web_dir, html=True), name="web-ui")

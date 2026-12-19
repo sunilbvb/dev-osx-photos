@@ -17,9 +17,11 @@ from backend.models import (
     QualityBucket,
     QualityTier,
     ScoreBreakdown,
+    SmartRecipe,
     SortOption,
     TierStats,
     TriageStatus,
+    VisualStatsResponse,
     YearStats,
 )
 from backend.scoring import compute_quality_tier
@@ -139,6 +141,14 @@ class LibraryCache:
                     reasons_json TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS recipes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    query TEXT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_photos_bucket ON photos(quality_bucket);
                 CREATE INDEX IF NOT EXISTS idx_photos_triage ON photos(triage_status);
                 CREATE INDEX IF NOT EXISTS idx_photos_roi ON photos(roi_score DESC);
@@ -175,6 +185,26 @@ class LibraryCache:
                 self._backfill_quality_tiers(conn)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_tier ON photos(quality_tier)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_date ON photos(date_iso)")
+            self._seed_default_recipes(conn)
+
+    @staticmethod
+    def _seed_default_recipes(conn: sqlite3.Connection) -> None:
+        count = conn.execute("SELECT COUNT(*) FROM recipes").fetchone()[0]
+        if count > 0:
+            return
+        now_iso = datetime.now(timezone.utc).isoformat()
+        defaults = [
+            ("Blinking / One Eye Closed", "one eye closed", "Find half-blink or asymmetric-eye shots to review & delete."),
+            ("Crying / Sad Expressions", "crying photos", "Surface frowning, distressed, or teary moments."),
+            ("Smiling & Laughing", "smile photos", "Quickly browse your best smiling and laughing shots."),
+            ("Very Dark & Pocket Shots", "dark photos", "Catch underexposed, dim, or accidental pocket frames."),
+            ("Group Shots to Check", "group shots", "Review multi-person frames for blinks or awkward expressions."),
+            ("Chat / Web Junk (No EXIF)", "whatsapp junk", "Find downloaded forwards and memes without camera EXIF."),
+        ]
+        conn.executemany(
+            "INSERT INTO recipes (name, query, description, created_at) VALUES (?, ?, ?, ?)",
+            [(n, q, d, now_iso) for n, q, d in defaults],
+        )
 
     @staticmethod
     def _backfill_quality_tiers(conn: sqlite3.Connection) -> None:
@@ -935,6 +965,124 @@ class LibraryCache:
         with self._connect() as conn:
             row = conn.execute("SELECT source_mode FROM scan_meta WHERE id = 1").fetchone()
             return row["source_mode"] if row else "unscanned"
+
+    def list_index_candidates(
+        self,
+        *,
+        only_unindexed: bool = True,
+        prioritize_people: bool = True,
+        limit: int = 200,
+    ) -> list[PhotoItem]:
+        """Select local-preview photos prioritized for fast background visual indexing."""
+        clauses = ["media_type = 'photo'", "has_local_preview = 1"]
+        if only_unindexed:
+            clauses.append("(visual_tags_json = '[]' AND (ai_caption IS NULL OR ai_caption = ''))")
+        where_sql = "WHERE " + " AND ".join(clauses)
+        order_sql = (
+            "CASE WHEN persons_json != '[]' THEN 0 ELSE 1 END, "
+            "CASE WHEN is_screenshot = 0 THEN 0 ELSE 1 END, "
+            "date_iso DESC"
+            if prioritize_people
+            else "date_iso DESC"
+        )
+        limit_sql = f"LIMIT {int(limit)}" if limit > 0 else ""
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM photos {where_sql} ORDER BY {order_sql} {limit_sql}"
+            ).fetchall()
+        return [self._row_to_item(r) for r in rows]
+
+    def get_visual_stats(self) -> VisualStatsResponse:
+        """Aggregate indexed coverage and visual tag counts across all photos."""
+        with self._connect() as conn:
+            totals = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS total_photos,
+                    COALESCE(SUM(CASE WHEN visual_tags_json != '[]' OR (ai_caption IS NOT NULL AND ai_caption != '') THEN 1 ELSE 0 END), 0) AS indexed_photos
+                FROM photos
+                WHERE media_type = 'photo'
+                """
+            ).fetchone()
+            tag_rows = conn.execute(
+                """
+                SELECT t.value AS tag, COUNT(*) AS cnt
+                FROM photos p, json_each(p.visual_tags_json) AS t
+                WHERE p.media_type = 'photo'
+                GROUP BY t.value
+                ORDER BY cnt DESC
+                """
+            ).fetchall()
+
+        total_photos = int(totals["total_photos"]) if totals else 0
+        indexed_photos = int(totals["indexed_photos"]) if totals else 0
+        pct = round((indexed_photos / total_photos) * 100.0, 1) if total_photos > 0 else 0.0
+        tag_counts = {str(r["tag"]): int(r["cnt"]) for r in tag_rows}
+        return VisualStatsResponse(
+            total_photos=total_photos,
+            indexed_photos=indexed_photos,
+            indexed_percent=pct,
+            tag_counts=tag_counts,
+        )
+
+    def list_recipes(self) -> list[SmartRecipe]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM recipes ORDER BY id ASC").fetchall()
+        return [
+            SmartRecipe(
+                id=int(r["id"]),
+                name=str(r["name"]),
+                query=str(r["query"]),
+                description=str(r["description"] or ""),
+                created_at=str(r["created_at"]),
+            )
+            for r in rows
+        ]
+
+    def create_recipe(self, *, name: str, query: str, description: str = "") -> SmartRecipe:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO recipes (name, query, description, created_at) VALUES (?, ?, ?, ?)",
+                (name.strip(), query.strip(), description.strip(), now_iso),
+            )
+            rid = int(cur.lastrowid or 0)
+        return SmartRecipe(id=rid, name=name.strip(), query=query.strip(), description=description.strip(), created_at=now_iso)
+
+    def delete_recipe(self, recipe_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
+            return cur.rowcount > 0
+
+    def find_twins(self, uuid: str, *, window_seconds: int = 300) -> tuple[PhotoItem | None, list[PhotoItem]]:
+        """Find nearby photos captured within window_seconds of uuid for side-by-side comparison."""
+        target = self.get_photo(uuid)
+        if target is None or not target.date_iso:
+            return target, []
+        try:
+            target_dt = datetime.fromisoformat(target.date_iso.replace("Z", "+00:00")).replace(tzinfo=None)
+        except ValueError:
+            return target, []
+
+        day_prefix = target.date_iso[:10]
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM photos WHERE media_type = 'photo' AND uuid != ? AND substr(date_iso, 1, 10) = ?",
+                (uuid, day_prefix),
+            ).fetchall()
+
+        nearby: list[tuple[float, PhotoItem]] = []
+        for row in rows:
+            cand = self._row_to_item(row)
+            try:
+                cdt = datetime.fromisoformat(cand.date_iso.replace("Z", "+00:00")).replace(tzinfo=None)
+            except ValueError:
+                continue
+            delta = abs((cdt - target_dt).total_seconds())
+            if delta <= window_seconds:
+                nearby.append((delta, cand))
+        nearby.sort(key=lambda pair: pair[0])
+        return target, [item for _, item in nearby[:8]]
 
     @staticmethod
     def _row_to_item(row: sqlite3.Row) -> PhotoItem:

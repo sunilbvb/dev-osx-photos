@@ -476,3 +476,73 @@ class VisualIndexResponse(BaseModel):
     skipped_pii_count: int = 0
     provider: AiProvider
     items: list[PhotoItem] = Field(default_factory=list)
+
+
+class VisualStatsResponse(BaseModel):
+    """Live coverage and tag counts across the indexed library."""
+
+    total_photos: int
+    indexed_photos: int
+    indexed_percent: float = 0.0
+    tag_counts: dict[str, int] = Field(default_factory=dict)
+
+
+class VisualIndexJobRequest(BaseModel):
+    """Request to start background visual indexing of local thumbnails."""
+
+    provider: AiProvider = "apple_vision"
+    model: str | None = None
+    api_key: str | None = None
+    ollama_url: str = "http://127.0.0.1:11434"
+    respect_pii_gate: bool = True
+    only_unindexed: bool = True
+    prioritize_people: bool = True
+    limit: int = Field(default=200, ge=0, le=50000)
+
+
+class VisualIndexJobStatus(BaseModel):
+    """Live progress snapshot for background visual indexing."""
+
+    running: bool
+    total: int
+    processed: int
+    indexed: int
+    errors: int
+    current_filename: str | None = None
+    percent: float = 0.0
+    eta_seconds: float | None = None
+    provider: AiProvider = "apple_vision"
+    last_finished_at: str | None = None
+    visual_stats: VisualStatsResponse | None = None
+
+
+class SmartRecipe(BaseModel):
+    """Saved one-click natural-language cleanup query."""
+
+    id: int
+    name: str
+    query: str
+    description: str = ""
+    created_at: str
+
+
+class SmartRecipeCreateRequest(BaseModel):
+    """Create a new saved smart cleanup recipe."""
+
+    name: str = Field(min_length=2, max_length=80)
+    query: str = Field(min_length=2, max_length=240)
+    description: str = ""
+
+
+class SmartRecipeListResponse(BaseModel):
+    """List of saved smart cleanup recipes."""
+
+    recipes: list[SmartRecipe] = Field(default_factory=list)
+
+
+class TwinCompareResponse(BaseModel):
+    """Closest same-moment twin photos for quick Keep-vs-Delete comparison."""
+
+    target: PhotoItem
+    twins: list[PhotoItem] = Field(default_factory=list)
+    recommended_keep_uuid: str | None = None

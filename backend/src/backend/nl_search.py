@@ -172,7 +172,13 @@ _HANDLED_KEYWORDS = {
     "laugh",
     "laughing",
     "grin",
+    "group",
+    "groups",
     "happy",
+    "shot",
+    "shots",
+    "surprised",
+    "suspicious",
     "dim",
     "underexposed",
     "overexposed",
@@ -377,6 +383,8 @@ def natural_language_search(
     want_smiling = any(p in lower for p in ("smile", "smiling", "laugh", "grin", "happy"))
     want_crying = any(p in lower for p in ("cry", "crying", "sad", "tear", "tears", "upset", "frown"))
     want_looking_away = any(p in lower for p in ("looking away", "side profile", "turned away"))
+    want_group = any(p in lower for p in ("group shot", "group photo", "group"))
+    want_surprised = "surprised" in lower
     want_ugly_face = any(p in lower for p in ("ugly", "awkward", "unflattering", "bad face"))
     want_tilted = any(p in lower for p in ("tilt", "crooked", "horizon"))
     want_pocket = any(p in lower for p in ("pocket", "floor", "accidental", "finger"))
@@ -399,6 +407,10 @@ def natural_language_search(
         interpreted.append("expression:crying_or_sad")
     if want_looking_away:
         interpreted.append("pose:looking_away")
+    if want_group:
+        interpreted.append("visual:group_shot")
+    if want_surprised:
+        interpreted.append("expression:surprised")
     if want_ugly_face:
         interpreted.append("visual:awkward_or_ugly")
     if want_tilted:
@@ -565,6 +577,14 @@ def natural_language_search(
 
         if want_looking_away:
             if "looking_away" not in tags_lower and metrics.get("yaw_deg", 0.0) < 28.0:
+                continue
+
+        if want_group:
+            if "group_shot" not in tags_lower and metrics.get("face_count", float(len(item.persons))) < 2:
+                continue
+
+        if want_surprised:
+            if "surprised" not in tags_lower and metrics.get("expr_surprise", 0.0) < 0.26:
                 continue
 
         if want_blurry:

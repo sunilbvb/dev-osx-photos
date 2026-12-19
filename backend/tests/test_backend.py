@@ -20,10 +20,12 @@ from backend.models import (
     ScanRequest,
     ScanThresholds,
     ScoreBreakdown,
+    SmartRecipeCreateRequest,
     StageAlbumRequest,
     TriageUpdateRequest,
     VideoRescueRequest,
     VisualAskRequest,
+    VisualIndexJobRequest,
     VisualIndexRequest,
 )
 from backend.photos_adapter import open_in_photos_app
@@ -572,6 +574,78 @@ class ApiAndCacheTests(unittest.TestCase):
             self.assertFalse(sim2)
             self.assertIn("Finder", msg2)
             self.assertEqual(fallback_calls[-1], ["open", "-R", str(sample_file)])
+
+    def test_background_indexer_recipes_twins_and_csv_export(self) -> None:
+        import time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "test.db"
+            app = create_app(cache_path=db_path)
+
+            scan_fn = _route_endpoint(app, "/api/scan", "POST")
+            start_fn = _route_endpoint(app, "/api/ai/index-job/start", "POST")
+            status_fn = _route_endpoint(app, "/api/ai/index-job/status", "GET")
+            stats_fn = _route_endpoint(app, "/api/visual-stats", "GET")
+            recipes_list_fn = _route_endpoint(app, "/api/recipes", "GET")
+            recipes_create_fn = _route_endpoint(app, "/api/recipes", "POST")
+            recipes_del_fn = _route_endpoint(app, "/api/recipes/{recipe_id}", "DELETE")
+            twins_fn = _route_endpoint(app, "/api/photos/{uuid}/twins", "GET")
+            export_fn = _route_endpoint(app, "/api/audit-log/export", "GET")
+            list_fn = _route_endpoint(app, "/api/photos", "GET")
+
+            scan_fn(ScanRequest(mode="demo"))
+
+            # Seeded smart cleanup recipes + create/delete lifecycle
+            initial_recipes = recipes_list_fn().recipes
+            self.assertGreaterEqual(len(initial_recipes), 6)
+            created = recipes_create_fn(
+                SmartRecipeCreateRequest(name="My Blink Check", query="one eye closed", description="test")
+            )
+            self.assertEqual(created.name, "My Blink Check")
+            del_res = recipes_del_fn(created.id)
+            self.assertTrue(del_res["deleted"])
+
+            # Background visual indexer job runs cleanly and updates stats
+            st = start_fn(VisualIndexJobRequest(provider="apple_vision", only_unindexed=True, limit=8))
+            for _ in range(40):
+                if not st.running:
+                    break
+                time.sleep(0.05)
+                st = status_fn()
+            self.assertFalse(st.running)
+            self.assertGreater(st.indexed, 0)
+            vstats = stats_fn()
+            self.assertGreater(vstats.indexed_photos, 0)
+            self.assertGreater(vstats.indexed_percent, 0.0)
+
+            # Side-by-side twin finder finds nearby burst shots in Goa Trip
+            all_photos = list_fn(
+                bucket="all",
+                quality_tier="all",
+                media_type="photo",
+                album="Goa Trip",
+                person="all",
+                year="all",
+                live_only=False,
+                non_camera_only=False,
+                start_date=None,
+                end_date=None,
+                place=None,
+                triage_status="all",
+                search=None,
+                sort="newest",
+                offset=0,
+                limit=20,
+            ).items
+            burst_shot = next(p for p in all_photos if p.filename == "IMG_4130.HEIC")
+            twin_res = twins_fn(burst_shot.uuid, window_seconds=300)
+            self.assertGreaterEqual(len(twin_res.twins), 1)
+            self.assertEqual(twin_res.recommended_keep_uuid, next(p.uuid for p in all_photos if p.filename == "IMG_4131.HEIC"))
+
+            # Audit log CSV export returns valid CSV header
+            csv_resp = export_fn()
+            self.assertIn("text/csv", csv_resp.media_type)
+            self.assertIn("id,deleted_at,deleted_count", csv_resp.body.decode("utf-8"))
 
 
 if __name__ == "__main__":
