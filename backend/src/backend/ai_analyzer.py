@@ -4,6 +4,7 @@ import base64
 import importlib.util
 import io
 import json
+import math
 import re
 import tempfile
 import urllib.error
@@ -112,34 +113,77 @@ def _region_points(region: object) -> list[tuple[float, float]]:
         return []
 
 
+def _dist(a: tuple[float, float], b: tuple[float, float]) -> float:
+    return math.hypot(b[0] - a[0], b[1] - a[1])
+
+
+def _farthest_pair(pts: list[tuple[float, float]]) -> tuple[tuple[float, float], tuple[float, float], float]:
+    best_a, best_b, best_d = pts[0], pts[0], 0.0
+    n = len(pts)
+    for i in range(n):
+        for j in range(i + 1, n):
+            d = _dist(pts[i], pts[j])
+            if d > best_d:
+                best_a, best_b, best_d = pts[i], pts[j], d
+    return best_a, best_b, best_d
+
+
 def _eye_aspect_ratio(eye_region: object) -> float | None:
-    """Compute height/width ratio from an Apple Vision VNFaceLandmarkRegion2D eye contour."""
+    """Compute rotation-invariant height/width ratio from eye/lip contour landmarks."""
     pts = _region_points(eye_region)
-    if not pts:
+    if len(pts) < 4:
         return None
-    xs = [p[0] for p in pts]
-    ys = [p[1] for p in pts]
-    width = max(xs) - min(xs)
-    height = max(ys) - min(ys)
+    a, b, width = _farthest_pair(pts)
     if width <= 1e-6:
         return None
-    return round(height / width, 4)
+    ux, uy = (b[0] - a[0]) / width, (b[1] - a[1]) / width
+    nx, ny = -uy, ux
+    projs = [(p[0] - a[0]) * nx + (p[1] - a[1]) * ny for p in pts]
+    height = max(projs) - min(projs)
+    ratio = height / width
+    if ratio < 0.0 or ratio > 1.25:
+        return None
+    return round(ratio, 4)
 
 
 def _lip_geometry(outer_region: object, inner_region: object) -> tuple[float | None, float | None]:
-    """Compute mouth smile curve (corners vs center) and inner opening aspect ratio."""
+    """Compute rotation-invariant mouth smile curve (corners vs center) and opening ratio."""
     outer = _region_points(outer_region)
     curve: float | None = None
     if len(outer) >= 6:
-        left_pt = min(outer, key=lambda p: p[0])
-        right_pt = max(outer, key=lambda p: p[0])
-        width = max(1e-6, right_pt[0] - left_pt[0])
-        mid_y = sum(p[1] for p in outer) / len(outer)
-        corner_y = (left_pt[1] + right_pt[1]) / 2.0
-        curve = round((corner_y - mid_y) / width, 4)
+        a, b, width = _farthest_pair(outer)
+        if width > 1e-6:
+            # Orient axis left-to-right in face coords so +normal points upward toward eyes.
+            if a[0] > b[0]:
+                a, b = b, a
+            ux, uy = (b[0] - a[0]) / width, (b[1] - a[1]) / width
+            nx, ny = -uy, ux
+            # Positive curve means mouth center drops below corners (smile); negative means frown.
+            center_x = sum(p[0] for p in outer) / len(outer)
+            center_y = sum(p[1] for p in outer) / len(outer)
+            mid_offset = (center_x - a[0]) * nx + (center_y - a[1]) * ny
+            curve = round(-mid_offset / width, 4)
+            if abs(curve) > 0.35:
+                curve = None
 
     open_ratio = _eye_aspect_ratio(inner_region)
     return curve, open_ratio
+
+
+def _extract_expressions_map(raw_exprs: object) -> dict[str, float]:
+    if raw_exprs is None:
+        return {}
+    out: dict[str, float] = {}
+    try:
+        if hasattr(raw_exprs, "allKeys"):
+            for k in raw_exprs.allKeys():
+                out[str(k)] = float(raw_exprs[k])
+        elif hasattr(raw_exprs, "items"):
+            for k, v in raw_exprs.items():
+                out[str(k)] = float(v)
+    except Exception:
+        return {}
+    return out
 
 
 def analyze_pil_image_metrics(image_bytes: bytes) -> tuple[list[str], dict[str, float]]:
@@ -207,6 +251,8 @@ def analyze_visual_signals_apple_vision(
         results = landmarks_req.results() if ok else None
         if results:
             metrics["face_count"] = float(len(results))
+            if len(results) >= 2:
+                tags.append("group_shot")
             min_eye = 1.0
             max_asym = 0.0
             for face in results:
@@ -230,25 +276,25 @@ def analyze_visual_signals_apple_vision(
                     max_asym = max(max_asym, asym)
                     if left_ar < 0.16 and right_ar < 0.16:
                         tags.append("eyes_closed")
-                    elif min(left_ar, right_ar) < 0.16 and max(left_ar, right_ar) >= 0.18 and asym >= 0.07:
+                    elif min(left_ar, right_ar) < 0.18 and max(left_ar, right_ar) >= 0.21 and asym >= 0.07:
                         tags.extend(["one_eye_closed", "wink_or_half_blink"])
-                    elif asym >= 0.09 and min(left_ar, right_ar) < 0.20:
+                    elif asym >= 0.10 and min(left_ar, right_ar) < 0.22:
                         tags.append("one_eye_closed")
 
                 mouth_curve, mouth_open = _lip_geometry(lm.outerLips(), lm.innerLips())
                 if mouth_curve is not None:
                     metrics["mouth_curve"] = mouth_curve
-                    if mouth_curve >= 0.025:
+                    if mouth_curve >= 0.032:
                         tags.append("smiling")
-                    elif mouth_curve <= -0.022:
+                    elif mouth_curve <= -0.025:
                         tags.append("frowning")
-                        if min_eye < 0.19:
+                        if min_eye < 0.22:
                             tags.extend(["crying_or_distressed", "sad"])
                 if mouth_open is not None:
                     metrics["mouth_open_ratio"] = mouth_open
-                    if mouth_open >= 0.32:
+                    if mouth_open >= 0.30:
                         tags.append("mouth_open")
-                        if mouth_curve is not None and mouth_curve >= 0.02:
+                        if mouth_curve is not None and mouth_curve >= 0.022:
                             tags.append("laughing")
             if min_eye < 1.0:
                 metrics["min_eye_ratio"] = min_eye
@@ -257,7 +303,7 @@ def analyze_visual_signals_apple_vision(
     except Exception:
         pass
 
-    # 2. Apple Face Expressions (when supported on OS/ANE)
+    # 2. Apple Face Expressions (NSDictionary keys: Smile, Neutral, Disgust, Scream, Surprise, Suspicious)
     try:
         handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(ns_data, None)
         expr_req = Vision.VNDetectFaceExpressionsRequest.alloc().init()
@@ -265,25 +311,40 @@ def analyze_visual_signals_apple_vision(
         results = expr_req.results() if ok else None
         if results:
             for face in results:
-                exprs = getattr(face, "expressionsAndConfidence", lambda: None)()
-                if isinstance(exprs, dict):
-                    for key, conf in exprs.items():
-                        cval = float(conf)
-                        k = str(key).lower()
-                        if cval >= 0.45:
-                            if "smile" in k or "joy" in k or "happy" in k:
-                                tags.append("smiling")
-                                metrics["smile_score"] = round(max(metrics.get("smile_score", 0.0), cval), 3)
-                            elif "sad" in k or "cry" in k or "fear" in k or "distress" in k:
-                                tags.extend(["crying_or_distressed", "sad"])
-                            elif "surpris" in k:
-                                tags.append("surprised")
-                            elif "disgust" in k or "anger" in k:
-                                tags.append("awkward_face")
+                expr_map = _extract_expressions_map(
+                    getattr(face, "expressionsAndConfidence", lambda: None)()
+                )
+                if not expr_map:
+                    continue
+                for key, val in expr_map.items():
+                    metric_key = f"expr_{key.lower()}"
+                    metrics[metric_key] = round(max(metrics.get(metric_key, 0.0), val), 3)
+
+                smile = expr_map.get("Smile", 0.0)
+                disgust = expr_map.get("Disgust", 0.0)
+                scream = expr_map.get("Scream", 0.0)
+                surprise = expr_map.get("Surprise", 0.0)
+                suspicious = expr_map.get("Suspicious", 0.0)
+                top_key = max(expr_map, key=expr_map.get)
+
+                if smile > 0:
+                    metrics["smile_score"] = round(max(metrics.get("smile_score", 0.0), smile), 3)
+                if (top_key == "Smile" and smile >= 0.30) or smile >= 0.38:
+                    tags.append("smiling")
+                    if smile >= 0.48 or metrics.get("mouth_open_ratio", 0.0) >= 0.28:
+                        tags.append("laughing")
+                if scream >= 0.24 or (top_key == "Disgust" and disgust >= 0.30) or (
+                    disgust >= 0.24 and ("frowning" in tags or metrics.get("min_eye_ratio", 1.0) < 0.22)
+                ):
+                    tags.extend(["crying_or_distressed", "sad"])
+                if surprise >= 0.26:
+                    tags.append("surprised")
+                if top_key == "Suspicious" and suspicious >= 0.30:
+                    tags.append("suspicious_squint")
     except Exception:
         pass
 
-    # 3. Apple Face Capture Quality (detects unflattering / awkward facial captures)
+    # 3. Apple Face Capture Quality (calibrated: only < 0.12 flags low quality on thumbnails)
     try:
         handler = Vision.VNImageRequestHandler.alloc().initWithData_options_(ns_data, None)
         fq_req = Vision.VNDetectFaceCaptureQualityRequest.alloc().init()
@@ -298,7 +359,7 @@ def analyze_visual_signals_apple_vision(
             if qualities:
                 worst_fq = round(min(qualities), 4)
                 metrics["face_quality"] = worst_fq
-                if worst_fq < 0.35:
+                if worst_fq < 0.12:
                     tags.extend(["unflattering_face", "awkward_face"])
     except Exception:
         pass
