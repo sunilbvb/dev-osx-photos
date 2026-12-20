@@ -74,14 +74,27 @@
   -->
   <script>
     // Prevent macOS Chrome visual-viewport pinch zoom (which clips Flutter's fixed canvas
-    // and exposes white margins), while still letting ctrl+wheel reach Flutter so
-    // InteractiveViewer zooms photos smoothly and crisply.
-    // Native browser zoom (Cmd + '+' / '-' / '0') remains fully supported.
+    // and exposes blank margins), and forward trackpad pinch (ctrl+wheel) directly to
+    // Flutter's InteractiveViewer via a lightweight listener registry.
+    // Whole-UI native browser zoom (Cmd + '+' / '-' / '0') remains fully supported.
+    window._pinchZoomListeners = [];
+    window._registerPinchZoomListener = function (cb) {
+      window._pinchZoomListeners.push(cb);
+    };
+    window._unregisterPinchZoomListener = function (cb) {
+      window._pinchZoomListeners = window._pinchZoomListeners.filter(function (fn) {
+        return fn !== cb;
+      });
+    };
     window.addEventListener(
       'wheel',
       function (event) {
         if (event.ctrlKey) {
           event.preventDefault();
+          var listeners = window._pinchZoomListeners;
+          for (var i = 0; i < listeners.length; i++) {
+            listeners[i](event.deltaY);
+          }
         }
       },
       { capture: true, passive: false }

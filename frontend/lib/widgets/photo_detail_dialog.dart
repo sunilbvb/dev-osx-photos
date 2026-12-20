@@ -1,8 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/photo_models.dart';
+import '../services/pinch_zoom_bridge.dart';
 import 'twin_compare_dialog.dart';
 import 'video_player_view.dart';
 import 'video_rescue_dialog.dart';
@@ -55,12 +58,14 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
   bool _fetchOriginal = false;
   bool _analyzing = false;
   bool _loadingTwins = false;
+  PinchZoomCancel? _cancelPinchZoom;
 
   @override
   void initState() {
     super.initState();
     _index = widget.initialIndex.clamp(0, widget.items.length - 1);
     _transformController.addListener(_syncZoomScale);
+    _cancelPinchZoom = listenPinchZoom(_handleTrackpadPinch);
   }
 
   @override
@@ -71,10 +76,20 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
 
   @override
   void dispose() {
+    _cancelPinchZoom?.call();
     _transformController.removeListener(_syncZoomScale);
     _transformController.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  void _handleTrackpadPinch(double deltaY) {
+    if (!mounted || _playingVideo) return;
+    final factor = math.exp(-deltaY * 0.01);
+    final nextScale = (_zoomScale * factor).clamp(1.0, 8.0);
+    if ((nextScale - _zoomScale).abs() > 0.005) {
+      _setZoom(nextScale);
+    }
   }
 
   void _preloadNext() {
@@ -626,7 +641,6 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
         maxScale: 8.0,
         panEnabled: true,
         scaleEnabled: true,
-        trackpadScrollCausesScale: true,
         child: Image.network(
           posterUrl,
           key: ValueKey(posterUrl),
