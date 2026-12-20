@@ -8,7 +8,8 @@ class DeletePhotosDialog extends StatefulWidget {
   final int totalBytes;
   final bool isDemo;
   final String? singleFilename;
-  final Future<void> Function() onConfirm;
+  final bool initialSkipFuture;
+  final Future<void> Function(bool skipFuture) onConfirm;
 
   const DeletePhotosDialog({
     required this.count,
@@ -16,6 +17,7 @@ class DeletePhotosDialog extends StatefulWidget {
     required this.isDemo,
     required this.onConfirm,
     this.singleFilename,
+    this.initialSkipFuture = false,
     super.key,
   });
 
@@ -25,12 +27,13 @@ class DeletePhotosDialog extends StatefulWidget {
 
 class _DeletePhotosDialogState extends State<DeletePhotosDialog> {
   bool _submitting = false;
+  late bool _skipFuture = widget.initialSkipFuture;
 
   Future<void> _submit() async {
     if (_submitting) return;
     setState(() => _submitting = true);
     try {
-      await widget.onConfirm();
+      await widget.onConfirm(_skipFuture);
       if (mounted) Navigator.of(context).pop(true);
     } catch (_) {
       if (mounted) Navigator.of(context).pop(false);
@@ -62,9 +65,33 @@ class _DeletePhotosDialogState extends State<DeletePhotosDialog> {
             ),
             Text(
               'This will delete $targetText from your Apple Photos library via PhotoKit. '
-              'Items move to "Recently Deleted" in Photos.app (recoverable for 30 days). '
-              'macOS may ask you to confirm.',
+              'Items move to "Recently Deleted" in Photos.app (recoverable for 30 days).',
               style: typography.body.sm.copyWith(color: colors.mutedForeground),
+            ),
+            FAlert(
+              title: const Text('Tip: Avoid repeated macOS prompts'),
+              subtitle: const Text(
+                'macOS enforces its own PhotoKit sheet once per delete call for privacy. '
+                'To get only 1 prompt total, mark photos with D (Trash) and click "Delete Now (N)" once at the end.',
+              ),
+            ),
+            FTappable(
+              onPress: _submitting ? null : () => setState(() => _skipFuture = !_skipFuture),
+              child: Row(
+                spacing: 10,
+                children: [
+                  FCheckbox(
+                    value: _skipFuture,
+                    onChange: _submitting ? null : (v) => setState(() => _skipFuture = v),
+                  ),
+                  Expanded(
+                    child: Text(
+                      'Skip this app confirmation for future deletes (Yes to all)',
+                      style: typography.body.sm,
+                    ),
+                  ),
+                ],
+              ),
             ),
             if (widget.isDemo)
               FAlert(

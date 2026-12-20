@@ -28,6 +28,8 @@ from backend.models import (
     AiStatusResponse,
     AlbumListResponse,
     AnalyticsResponse,
+    AppSettings,
+    AppSettingsUpdateRequest,
     AuditLogResponse,
     ClusterBuildRequest,
     ClusterListResponse,
@@ -695,6 +697,23 @@ def create_app(
             total_deleted_count=total_deleted,
             total_reclaimed_bytes=total_reclaimed,
             entries=entries,
+        )
+
+    @app.get("/api/settings", response_model=AppSettings)
+    def get_settings() -> AppSettings:
+        return AppSettings(
+            skip_delete_confirm=cache.get_setting("skip_delete_confirm", "false") == "true",
+        )
+
+    @app.post("/api/settings", response_model=AppSettings)
+    def update_settings(request: AppSettingsUpdateRequest) -> AppSettings:
+        if request.skip_delete_confirm is not None:
+            cache.set_setting(
+                "skip_delete_confirm",
+                "true" if request.skip_delete_confirm else "false",
+            )
+        return AppSettings(
+            skip_delete_confirm=cache.get_setting("skip_delete_confirm", "false") == "true",
         )
 
     @app.get("/api/audit-log/export")

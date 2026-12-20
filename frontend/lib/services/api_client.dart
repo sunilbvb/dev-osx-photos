@@ -292,6 +292,20 @@ class PhotosApiClient {
     return AuditLogOutcome.fromJson(json);
   }
 
+  Future<bool> getSkipDeleteConfirm() async {
+    final json = await _requestJson('GET', '/api/settings');
+    return json['skip_delete_confirm'] as bool? ?? false;
+  }
+
+  Future<bool> setSkipDeleteConfirm(bool value) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/settings',
+      body: {'skip_delete_confirm': value},
+    );
+    return json['skip_delete_confirm'] as bool? ?? false;
+  }
+
   String auditLogExportUrl() => '$baseUrl/api/audit-log/export';
 
   Future<VisualStats> getVisualStats() async {

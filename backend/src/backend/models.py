@@ -546,3 +546,15 @@ class TwinCompareResponse(BaseModel):
     target: PhotoItem
     twins: list[PhotoItem] = Field(default_factory=list)
     recommended_keep_uuid: str | None = None
+
+
+class AppSettings(BaseModel):
+    """Persistent user preferences stored in the local SQLite cache."""
+
+    skip_delete_confirm: bool = False
+
+
+class AppSettingsUpdateRequest(BaseModel):
+    """Partial update for persistent user preferences."""
+
+    skip_delete_confirm: bool | None = None

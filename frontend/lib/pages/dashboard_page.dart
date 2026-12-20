@@ -83,6 +83,7 @@ class _DashboardPageState extends State<DashboardPage> {
   bool _scanning = false;
   bool _analyzingBatch = false;
   bool _indexingLibrary = false;
+  bool _skipDeleteConfirm = false;
   String? _connectionError;
   Timer? _searchDebounce;
   Timer? _indexPollTimer;
@@ -110,6 +111,10 @@ class _DashboardPageState extends State<DashboardPage> {
       final summary = await _api.getSummary();
       if (!mounted) return;
       _summary = summary;
+      try {
+        _skipDeleteConfirm = await _api.getSkipDeleteConfirm();
+      } catch (_) {}
+      if (!mounted) return;
       if (summary.sourceMode != 'unscanned') {
         await Future.wait([_fetchAlbums(), _fetchFacets(), _fetchPhotos()]);
       } else {
@@ -746,7 +751,35 @@ class _DashboardPageState extends State<DashboardPage> {
     }
   }
 
+  Future<void> _setSkipDeleteConfirm(bool value) async {
+    setState(() => _skipDeleteConfirm = value);
+    try {
+      await _api.setSkipDeleteConfirm(value);
+    } catch (_) {}
+    if (!mounted) return;
+    showFToast(
+      context: context,
+      icon: Icon(value ? FLucideIcons.zap : FLucideIcons.shieldCheck),
+      title: Text(
+        value
+            ? 'Quick Delete enabled (skipping app confirmation)'
+            : 'App delete confirmation re-enabled',
+      ),
+      description: value
+          ? const Text('Items still move to Photos Recently Deleted. Click the pill to turn prompts back on.')
+          : null,
+    );
+  }
+
   Future<bool> _confirmDeleteSingle(PhotoItem item) async {
+    if (_skipDeleteConfirm) {
+      try {
+        await _executeDelete(uuids: [item.uuid]);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
     final result = await showFDialog<bool>(
       context: context,
       builder: (context, _, _) => DeletePhotosDialog(
@@ -754,13 +787,23 @@ class _DashboardPageState extends State<DashboardPage> {
         totalBytes: item.sizeBytes,
         isDemo: _summary.sourceMode == 'demo',
         singleFilename: item.filename,
-        onConfirm: () => _executeDelete(uuids: [item.uuid]),
+        initialSkipFuture: _skipDeleteConfirm,
+        onConfirm: (skipFuture) async {
+          if (skipFuture != _skipDeleteConfirm) {
+            await _setSkipDeleteConfirm(skipFuture);
+          }
+          await _executeDelete(uuids: [item.uuid]);
+        },
       ),
     );
     return result ?? false;
   }
 
   void _openBatchDeleteDialog({List<String>? explicitUuids}) {
+    if (_skipDeleteConfirm) {
+      _executeDelete(uuids: explicitUuids).catchError((_) {});
+      return;
+    }
     final targetCount = explicitUuids != null ? explicitUuids.length : _summary.stagedTrashCount;
     final targetBytes = explicitUuids != null
         ? _items.where((i) => explicitUuids.contains(i.uuid)).fold(0, (s, i) => s + i.sizeBytes)
@@ -772,7 +815,13 @@ class _DashboardPageState extends State<DashboardPage> {
         count: targetCount,
         totalBytes: targetBytes,
         isDemo: _summary.sourceMode == 'demo',
-        onConfirm: () => _executeDelete(uuids: explicitUuids),
+        initialSkipFuture: _skipDeleteConfirm,
+        onConfirm: (skipFuture) async {
+          if (skipFuture != _skipDeleteConfirm) {
+            await _setSkipDeleteConfirm(skipFuture);
+          }
+          await _executeDelete(uuids: explicitUuids);
+        },
       ),
     );
   }
@@ -1370,6 +1419,15 @@ class _DashboardPageState extends State<DashboardPage> {
           onPress: _summary.stagedTrashCount > 0 ? _openStageDialog : null,
           child: Text('Stage Album (${_summary.stagedTrashCount})'),
         ),
+        if (_skipDeleteConfirm)
+          FButton(
+            variant: .secondary,
+            size: .sm,
+            mainAxisSize: .min,
+            prefix: const Icon(FLucideIcons.zap, size: 14),
+            onPress: () => _setSkipDeleteConfirm(false),
+            child: const Text('Quick Delete: ON'),
+          ),
         FButton(
           variant: _summary.stagedTrashCount > 0 ? .destructive : .outline,
           size: .sm,
