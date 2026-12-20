@@ -626,6 +626,7 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
         maxScale: 8.0,
         panEnabled: true,
         scaleEnabled: true,
+        trackpadScrollCausesScale: true,
         child: Image.network(
           posterUrl,
           key: ValueKey(posterUrl),

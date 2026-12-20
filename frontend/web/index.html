@@ -43,6 +43,25 @@
 
   <title>dev_osx_photos</title>
   <link rel="manifest" href="manifest.json">
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #fafafa;
+    }
+    @media (prefers-color-scheme: dark) {
+      html, body {
+        background-color: #09090b;
+      }
+    }
+    flt-glass-pane, flutter-view {
+      width: 100% !important;
+      height: 100% !important;
+    }
+  </style>
 </head>
 <body>
   <!--
@@ -54,15 +73,18 @@
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
   <script>
-    // Preserve native browser/trackpad pinch-to-zoom (ctrl+wheel on macOS) over Flutter canvas.
+    // Prevent macOS Chrome visual-viewport pinch zoom (which clips Flutter's fixed canvas
+    // and exposes white margins), while still letting ctrl+wheel reach Flutter so
+    // InteractiveViewer zooms photos smoothly and crisply.
+    // Native browser zoom (Cmd + '+' / '-' / '0') remains fully supported.
     window.addEventListener(
       'wheel',
       function (event) {
         if (event.ctrlKey) {
-          event.stopPropagation();
+          event.preventDefault();
         }
       },
-      { capture: true, passive: true }
+      { capture: true, passive: false }
     );
   </script>
   <script src="flutter_bootstrap.js" async></script>
