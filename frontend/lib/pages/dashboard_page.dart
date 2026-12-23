@@ -82,6 +82,7 @@ class _DashboardPageState extends State<DashboardPage> {
 
   BestPhotosOutcome? _bestPhotos;
   String _bestPersonQuery = '';
+  bool _bestIncludeVideos = false;
   bool _bestLoading = false;
 
   bool _loading = true;
@@ -933,13 +934,19 @@ class _DashboardPageState extends State<DashboardPage> {
     }
   }
 
-  Future<void> _fetchBestPhotos(String person) async {
+  Future<void> _fetchBestPhotos(String person, {bool? includeVideos}) async {
+    final useVideos = includeVideos ?? _bestIncludeVideos;
     setState(() {
       _bestPersonQuery = person;
+      _bestIncludeVideos = useVideos;
       _bestLoading = true;
     });
     try {
-      final res = await _api.getBestPhotos(person: person, limit: 36);
+      final res = await _api.getBestPhotos(
+        person: person,
+        limit: 36,
+        includeVideos: useVideos,
+      );
       if (!mounted) return;
       setState(() {
         _bestPhotos = res;
@@ -1511,6 +1518,7 @@ class _DashboardPageState extends State<DashboardPage> {
         persons: _facets.persons,
         outcome: _bestPhotos,
         selectedPerson: _bestPersonQuery,
+        includeVideos: _bestIncludeVideos,
         loading: _bestLoading,
         thumbnailUrlBuilder: _api.thumbnailUrl,
         onSearchPerson: _fetchBestPhotos,

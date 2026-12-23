@@ -273,9 +273,10 @@ void main() {
               ],
             ),
             selectedPerson: 'Anjali Akka',
+            includeVideos: false,
             loading: false,
             thumbnailUrlBuilder: (_) => '',
-            onSearchPerson: (_) {},
+            onSearchPerson: (_, {includeVideos}) {},
             onInspectItem: (_, _) {},
             onOpenInPhotos: (_) {},
             onSetTriage: (_, _) async {},
@@ -285,7 +286,8 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Best Moments & Status Picks'), findsOneWidget);
-    expect(find.text('96/100'), findsOneWidget);
+    expect(find.text('#1 Top Pick'), findsOneWidget);
+    expect(find.text('96/100 • Status Ready'), findsOneWidget);
     expect(find.text('Anjali Akka (42)'), findsOneWidget);
     expect(find.text('IMG_ANJALI.HEIC'), findsOneWidget);
   });
