@@ -464,7 +464,7 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                         borderRadius: BorderRadius.circular(10),
                         child: DecoratedBox(
                           decoration: BoxDecoration(
-                            color: colors.muted,
+                            color: const Color(0xFF09090B),
                             border: Border.all(color: colors.border),
                           ),
                           child: _buildMediaStage(context, item),
@@ -675,7 +675,7 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
     if (item.mediaType == 'video' && _playingVideo) {
       return VideoPlayerView(
         videoUrl: widget.videoUrlBuilder(item.uuid),
-        posterUrl: posterUrl,
+        posterUrl: widget.thumbnailUrlBuilder(item.uuid),
       );
     }
 
@@ -707,7 +707,12 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                     fit: .expand,
                     children: [
                       Image.network(widget.thumbnailUrlBuilder(item.uuid), fit: .contain),
-                      const Center(child: FCircularProgress()),
+                      const Center(
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2.5,
+                        ),
+                      ),
                     ],
                   );
                 },

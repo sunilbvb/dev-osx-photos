@@ -161,6 +161,27 @@ def _stitch_storyboard(
     *,
     note: str | None = None,
 ) -> bytes:
+    # Single-frame iCloud poster fallback: render full-frame centered instead of a tiny 1/6 tile.
+    if len(frames) == 1:
+        _, frame = frames[0]
+        canvas_w, canvas_h = 1280, 720
+        canvas = Image.new("RGB", (canvas_w, canvas_h), (12, 13, 17))
+        fitted = frame.copy()
+        fitted.thumbnail((canvas_w, canvas_h - 44), Image.Resampling.LANCZOS)
+        x0 = (canvas_w - fitted.width) // 2
+        y0 = (canvas_h - 44 - fitted.height) // 2
+        canvas.paste(fitted, (x0, y0))
+
+        draw = ImageDraw.Draw(canvas)
+        size_mb = item.size_bytes / (1024 * 1024)
+        footer = note or f"{item.filename}  •  {size_mb:.1f} MB  •  Preview poster"
+        draw.rectangle((0, canvas_h - 40, canvas_w, canvas_h), fill=(16, 17, 22))
+        draw.text((20, canvas_h - 26), footer, fill=(220, 224, 235))
+
+        buf = io.BytesIO()
+        canvas.save(buf, format="JPEG", quality=86)
+        return buf.getvalue()
+
     cols, rows = 3, 2
     tile_w, tile_h = 320, 200
     canvas = Image.new("RGB", (cols * tile_w, rows * tile_h + 36), (16, 17, 21))
@@ -173,7 +194,9 @@ def _stitch_storyboard(
             sec, frame = frames[idx]
             tile = frame.copy()
             tile.thumbnail((tile_w - 6, tile_h - 6))
-            canvas.paste(tile, (x0 + 3, y0 + 3))
+            tx = x0 + (tile_w - tile.width) // 2
+            ty = y0 + (tile_h - tile.height) // 2
+            canvas.paste(tile, (tx, ty))
             mins, secs = divmod(int(sec), 60)
             draw.rectangle((x0 + 8, y0 + 8, x0 + 62, y0 + 28), fill=(10, 10, 14))
             draw.text((x0 + 14, y0 + 12), f"{mins}:{secs:02d}", fill=(245, 245, 250))
