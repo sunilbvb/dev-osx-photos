@@ -552,8 +552,8 @@ class ApiAndCacheTests(unittest.TestCase):
             )
         self.assertFalse(simulated)
         self.assertIn("Photos.app", msg)
-        self.assertEqual(calls[0], ["open", "photos://asset?identifier=32EEBC0E-12F6-4BAD-AAC9-9A55FC157886"])
-        self.assertEqual(calls[1], ["open", "-a", "Photos"])
+        self.assertEqual(calls[0][0], "osascript")
+        self.assertIn('spotlight media item id "32EEBC0E-12F6-4BAD-AAC9-9A55FC157886/L0/001"', calls[0][2])
 
         with tempfile.TemporaryDirectory() as tmp:
             sample_file = Path(tmp) / "IMG_1.HEIC"

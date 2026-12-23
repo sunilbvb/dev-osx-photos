@@ -52,7 +52,10 @@ class PhotoDetailDialog extends StatefulWidget {
 class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
   late int _index;
   final FocusNode _focusNode = FocusNode();
+  final GlobalKey _stageKey = GlobalKey();
   final TransformationController _transformController = TransformationController();
+  Size? _stageSize;
+  Offset? _lastDoubleTapLocal;
   double _zoomScale = 1.0;
   bool _playingVideo = false;
   bool _fetchOriginal = false;
@@ -83,12 +86,23 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
     super.dispose();
   }
 
-  void _handleTrackpadPinch(double deltaY) {
+  void _handleTrackpadPinch(double deltaY, double clientX, double clientY) {
     if (!mounted || _playingVideo) return;
-    final factor = math.exp(-deltaY * 0.01);
+    final factor = math.exp(-deltaY * 0.012);
     final nextScale = (_zoomScale * factor).clamp(1.0, 8.0);
-    if ((nextScale - _zoomScale).abs() > 0.005) {
-      _setZoom(nextScale);
+    if ((nextScale - _zoomScale).abs() > 0.004) {
+      Offset? focalLocal;
+      final box = _stageKey.currentContext?.findRenderObject() as RenderBox?;
+      if (box != null && box.hasSize) {
+        final local = box.globalToLocal(Offset(clientX, clientY));
+        if (local.dx >= 0 &&
+            local.dy >= 0 &&
+            local.dx <= box.size.width &&
+            local.dy <= box.size.height) {
+          focalLocal = local;
+        }
+      }
+      _setZoom(nextScale, focalLocal: focalLocal);
     }
   }
 
@@ -110,9 +124,41 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
     }
   }
 
-  void _setZoom(double targetScale) {
+  void _setZoom(double targetScale, {Offset? focalLocal}) {
     final clamped = targetScale.clamp(1.0, 8.0);
-    _transformController.value = Matrix4.diagonal3Values(clamped, clamped, 1.0);
+    if (clamped <= 1.01) {
+      _resetZoom();
+      return;
+    }
+
+    final size = _stageSize;
+    if (size == null || size.isEmpty) {
+      _transformController.value = Matrix4.diagonal3Values(clamped, clamped, 1.0);
+      setState(() => _zoomScale = clamped);
+      return;
+    }
+
+    final focal = focalLocal ?? Offset(size.width / 2, size.height / 2);
+    final current = _transformController.value;
+    final oldScale = current.getMaxScaleOnAxis().clamp(1.0, 8.0);
+    final oldTx = current.getTranslation().x;
+    final oldTy = current.getTranslation().y;
+
+    // Keep the exact scene point under `focal` pinned while zooming,
+    // and clamp translation so the image never drifts into empty space.
+    final sceneX = (focal.dx - oldTx) / oldScale;
+    final sceneY = (focal.dy - oldTy) / oldScale;
+    final minTx = size.width * (1.0 - clamped);
+    final minTy = size.height * (1.0 - clamped);
+    final newTx = (focal.dx - sceneX * clamped).clamp(minTx, 0.0);
+    final newTy = (focal.dy - sceneY * clamped).clamp(minTy, 0.0);
+
+    final matrix = Matrix4.identity()
+      ..setEntry(0, 0, clamped)
+      ..setEntry(1, 1, clamped)
+      ..setEntry(0, 3, newTx)
+      ..setEntry(1, 3, newTy);
+    _transformController.value = matrix;
     setState(() => _zoomScale = clamped);
   }
 
@@ -633,34 +679,47 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
       );
     }
 
-    return GestureDetector(
-      onDoubleTap: () => _zoomScale > 1.2 ? _resetZoom() : _setZoom(2.5),
-      child: InteractiveViewer(
-        transformationController: _transformController,
-        minScale: 1.0,
-        maxScale: 8.0,
-        panEnabled: true,
-        scaleEnabled: true,
-        child: Image.network(
-          posterUrl,
-          key: ValueKey(posterUrl),
-          fit: .contain,
-          loadingBuilder: (context, child, progress) {
-            if (progress == null) return child;
-            return Stack(
-              fit: .expand,
-              children: [
-                Image.network(widget.thumbnailUrlBuilder(item.uuid), fit: .contain),
-                const Center(child: FCircularProgress()),
-              ],
-            );
-          },
-          errorBuilder: (_, _, _) => Image.network(
-            widget.thumbnailUrlBuilder(item.uuid),
-            fit: .contain,
+    return LayoutBuilder(
+      key: _stageKey,
+      builder: (context, constraints) {
+        _stageSize = constraints.biggest;
+        return GestureDetector(
+          onDoubleTapDown: (details) => _lastDoubleTapLocal = details.localPosition,
+          onDoubleTap: () => _zoomScale > 1.2
+              ? _resetZoom()
+              : _setZoom(2.5, focalLocal: _lastDoubleTapLocal),
+          child: InteractiveViewer(
+            transformationController: _transformController,
+            minScale: 1.0,
+            maxScale: 8.0,
+            panEnabled: true,
+            scaleEnabled: true,
+            child: SizedBox(
+              width: constraints.maxWidth,
+              height: constraints.maxHeight,
+              child: Image.network(
+                posterUrl,
+                key: ValueKey(posterUrl),
+                fit: .contain,
+                loadingBuilder: (context, child, progress) {
+                  if (progress == null) return child;
+                  return Stack(
+                    fit: .expand,
+                    children: [
+                      Image.network(widget.thumbnailUrlBuilder(item.uuid), fit: .contain),
+                      const Center(child: FCircularProgress()),
+                    ],
+                  );
+                },
+                errorBuilder: (_, _, _) => Image.network(
+                  widget.thumbnailUrlBuilder(item.uuid),
+                  fit: .contain,
+                ),
+              ),
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 

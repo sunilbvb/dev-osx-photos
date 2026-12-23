@@ -427,30 +427,39 @@ def open_in_photos_app(
     source_mode: str,
     original_path: str | None = None,
 ) -> tuple[bool, str]:
-    """Activate Apple Photos.app and open the asset via macOS photos:// URL without AppleScript hangs."""
+    """Open and highlight the exact asset in Apple Photos.app with strict timeout fallbacks."""
     if source_mode == "demo" or uuid.startswith("DEMO-"):
         return True, "Simulated opening demo item in Apple Photos.app."
 
     base_uuid = uuid.split("/")[0].strip()
-    deep_link = f"photos://asset?identifier={base_uuid}"
+    photokit_id = f"{base_uuid}/L0/001"
+    safe_id = photokit_id.replace('"', "")
 
-    # 1. Fast native CoreServices launch: open Photos.app and jump directly to the asset URL.
-    res_url = subprocess.run(
-        ["open", deep_link],
-        capture_output=True,
-        text=True,
-        timeout=4,
+    # 1. Direct AppleScript spotlight (fast when Photos is warm, strictly capped at 5s).
+    #    Unlike photos://asset?identifier= (iOS-only), `spotlight` actually selects the photo on macOS.
+    script = (
+        'tell application "Photos"\n'
+        "    activate\n"
+        f'    spotlight media item id "{safe_id}"\n'
+        "end tell"
     )
-    res_app = subprocess.run(
-        ["open", "-a", "Photos"],
-        capture_output=True,
-        text=True,
-        timeout=4,
-    )
-    if res_url.returncode == 0 or res_app.returncode == 0:
-        return False, "Opened in Apple Photos.app."
+    osascript_error = ""
+    try:
+        res_script = subprocess.run(
+            ["osascript", "-e", script],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if res_script.returncode == 0:
+            return False, "Opened and highlighted in Apple Photos.app."
+        osascript_error = res_script.stderr.strip()
+    except subprocess.TimeoutExpired:
+        osascript_error = "Photos.app AppleScript timed out after 5s"
+    except Exception as exc:
+        osascript_error = str(exc)
 
-    # 2. Fallback: reveal local original in Finder if available on disk.
+    # 2. Fallback: reveal local original in Finder if available on disk so the user sees the exact file.
     if original_path and Path(original_path).is_file():
         res_finder = subprocess.run(
             ["open", "-R", original_path],
@@ -459,9 +468,20 @@ def open_in_photos_app(
             timeout=4,
         )
         if res_finder.returncode == 0:
-            return False, "Revealed local media file in Finder."
+            return False, "Could not spotlight in Photos.app; revealed local file in Finder."
 
-    detail = res_url.stderr.strip() or res_app.stderr.strip() or "LaunchServices returned non-zero status"
+    # 3. Last resort: bring Photos.app to the front.
+    res_app = subprocess.run(
+        ["open", "-a", "Photos"],
+        capture_output=True,
+        text=True,
+        timeout=4,
+    )
+    if res_app.returncode == 0:
+        reason = f" ({osascript_error})" if osascript_error else ""
+        return False, f"Activated Apple Photos.app, but could not highlight asset automatically{reason}."
+
+    detail = osascript_error or res_app.stderr.strip() or "LaunchServices returned non-zero status"
     raise RuntimeError(f"Could not open Photos.app: {detail}")
 
 

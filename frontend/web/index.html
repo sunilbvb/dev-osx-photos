@@ -93,7 +93,7 @@
           event.preventDefault();
           var listeners = window._pinchZoomListeners;
           for (var i = 0; i < listeners.length; i++) {
-            listeners[i](event.deltaY);
+            listeners[i](event.deltaY, event.clientX, event.clientY);
           }
         }
       },
