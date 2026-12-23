@@ -12,6 +12,57 @@ from backend.models import PhotoItem
 from backend.photos_adapter import CACHE_ROOT, get_thumbnail_jpeg
 
 STORYBOARD_CACHE_DIR = CACHE_ROOT / "storyboards"
+VIDEO_PROXY_CACHE_DIR = CACHE_ROOT / "videos"
+
+
+def get_video_proxy_path(item: PhotoItem, source_mode: str) -> tuple[Path, str, bool]:
+    """Return a fast browser-playable 720p H.264 MP4 proxy cached in .cache/videos/.
+
+    Returns (path, media_type, is_proxy).
+    """
+    if item.media_type != "video":
+        raise ValueError("Only video items support proxy playback.")
+
+    VIDEO_PROXY_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cached_proxy = VIDEO_PROXY_CACHE_DIR / f"{item.uuid}_720p.mp4"
+    if cached_proxy.is_file() and cached_proxy.stat().st_size > 0:
+        return cached_proxy, "video/mp4", True
+
+    if source_mode == "demo" or item.uuid.startswith("DEMO-"):
+        raise FileNotFoundError("Demo videos do not have real media streams on disk.")
+
+    if not item.original_path or not Path(item.original_path).is_file():
+        raise FileNotFoundError(
+            "Video is offloaded to iCloud. Open it in Photos.app to stream instantly."
+        )
+
+    src = Path(item.original_path)
+    avconvert = shutil.which("avconvert")
+    if avconvert:
+        try:
+            subprocess.run(
+                [
+                    avconvert,
+                    "--source",
+                    str(src),
+                    "--preset",
+                    "Preset1280x720",
+                    "--output",
+                    str(cached_proxy),
+                ],
+                check=True,
+                capture_output=True,
+                timeout=90,
+            )
+            if cached_proxy.is_file() and cached_proxy.stat().st_size > 0:
+                return cached_proxy, "video/mp4", True
+        except Exception:
+            if cached_proxy.is_file():
+                cached_proxy.unlink(missing_ok=True)
+
+    ext = src.suffix.lower()
+    mime = "video/mp4" if ext == ".mp4" else "video/quicktime"
+    return src, mime, False
 
 
 def is_avconvert_available() -> bool:

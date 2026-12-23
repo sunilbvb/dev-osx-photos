@@ -130,3 +130,21 @@ def _is_blurry_or_failed(
         matched = True
 
     return matched
+
+
+def classify_screenshot_category(ocr_text: str | None, filename: str = "") -> str:
+    """Categorize screenshots into temporary junk vs important records using OCR keywords."""
+    text = f"{filename} {ocr_text or ''}".lower()
+    if any(k in text for k in ("otp", "verification code", "one-time password", "passcode", "2fa")):
+        return "otp_temp"
+    if any(k in text for k in ("passport", "aadhaar", "pan card", "license", "id card", "national id")):
+        return "id_keep"
+    if any(k in text for k in ("receipt", "invoice", "total", "subtotal", "tax", "paid", "upi", "payment")):
+        return "receipt_keep"
+    if any(k in text for k in ("boarding pass", "pnr", "flight", "ticket", "booking", "reservation")):
+        return "ticket_keep"
+    if any(k in text for k in ("directions", "google maps", "eta ", "km away", "route")):
+        return "map_nav"
+    if any(k in text for k in ("whatsapp", "telegram", "instagram", "reddit", "twitter", "meme")):
+        return "meme_chat"
+    return "general_screenshot"

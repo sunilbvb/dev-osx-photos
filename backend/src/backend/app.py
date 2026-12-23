@@ -20,7 +20,13 @@ from backend.ai_analyzer import (
     probe_ollama,
 )
 from backend.cache import LibraryCache
-from backend.clustering import build_similarity_clusters
+from backend.clustering import build_duplicate_video_clusters, build_similarity_clusters
+from backend.memories import (
+    build_collage_jpeg,
+    export_event_pack,
+    find_then_vs_now_pair,
+    render_status_crop_jpeg,
+)
 from backend.models import (
     AiAnalyzeRequest,
     AiAnalyzeResponse,
@@ -32,23 +38,33 @@ from backend.models import (
     AppSettingsUpdateRequest,
     AuditLogResponse,
     BestPhotosResponse,
+    CleanupRulesDryRunResponse,
     ClusterBuildRequest,
     ClusterListResponse,
+    CollageRequest,
     DeletePhotosRequest,
     DeletePhotosResponse,
+    EventPackRequest,
+    EventPackResponse,
     FacetsResponse,
     GoalPlanRequest,
     GoalPlanResponse,
     LibrarySummary,
+    LiveStillExportRequest,
+    LiveStillExportResponse,
     NaturalSearchRequest,
     NaturalSearchResponse,
     PhotoCluster,
     PhotoListResponse,
     ScanRequest,
     ScanResponse,
+    ScreenshotCategoryStats,
     SortOption,
     StageAlbumRequest,
     StageAlbumResponse,
+    StorageBreakdownResponse,
+    ThenNowPair,
+    TriageUndoResponse,
     TriageUpdateRequest,
     TriageUpdateResponse,
     TripListResponse,
@@ -71,12 +87,14 @@ from backend.indexer import VisualIndexer
 from backend.nl_search import natural_language_search
 from backend.trips import build_trips
 from backend.video_rescue import (
+    get_video_proxy_path,
     get_video_storyboard_jpeg,
     is_avconvert_available,
     rescue_video_to_folder,
 )
 from backend.photos_adapter import (
     delete_uuids_from_photos,
+    export_live_photo_still,
     get_full_image_jpeg,
     get_thumbnail_jpeg,
     get_video_file_path,
@@ -261,6 +279,138 @@ def create_app(
             media_type="image/jpeg",
             headers={"Cache-Control": "public, max-age=3600"},
         )
+
+    @app.get("/api/photos/{uuid}/video-proxy")
+    def stream_video_proxy(uuid: str) -> FileResponse:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        try:
+            proxy_path, media_type, is_proxy = get_video_proxy_path(item, cache.get_source_mode())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return FileResponse(
+            path=proxy_path,
+            media_type=media_type,
+            filename=item.filename,
+            headers={"X-Video-Proxy": "1" if is_proxy else "0"},
+        )
+
+    @app.post("/api/photos/{uuid}/export-still", response_model=LiveStillExportResponse)
+    def export_still(uuid: str, request: LiveStillExportRequest) -> LiveStillExportResponse:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        try:
+            out_path, saved_est, simulated, message = export_live_photo_still(
+                item,
+                source_mode=cache.get_source_mode(),
+                dest_dir=Path(request.dest_dir),
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return LiveStillExportResponse(
+            output_path=str(out_path),
+            saved_bytes_estimate=saved_est,
+            simulated=simulated,
+            message=message,
+        )
+
+    @app.get("/api/videos/duplicates", response_model=ClusterListResponse)
+    def duplicate_videos() -> ClusterListResponse:
+        items, _ = cache.list_photos(bucket="all", media_type="video", sort="largest", limit=500)
+        clusters = build_duplicate_video_clusters(items)
+        return ClusterListResponse(
+            clusters=clusters,
+            total_recoverable_bytes=sum(c.recoverable_bytes for c in clusters),
+        )
+
+    @app.get("/api/photos/{uuid}/status-crop")
+    def status_crop(
+        uuid: str,
+        ratio: str = Query(default="9:16"),
+        download: bool = Query(default=False),
+    ) -> Response:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        jpeg_bytes, face_centered = render_status_crop_jpeg(
+            item,
+            source_mode=cache.get_source_mode(),
+            ratio=ratio,
+            download=download,
+        )
+        return Response(
+            content=jpeg_bytes,
+            media_type="image/jpeg",
+            headers={
+                "X-Face-Centered": "1" if face_centered else "0",
+                "Cache-Control": "public, max-age=1800",
+            },
+        )
+
+    @app.post("/api/memories/collage")
+    def create_collage(request: CollageRequest) -> Response:
+        _, picks = cache.find_best_photos(person=request.person, limit=request.limit)
+        try:
+            jpeg_bytes = build_collage_jpeg(
+                picks,
+                source_mode=cache.get_source_mode(),
+                title=request.title,
+                ratio=request.ratio,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return Response(content=jpeg_bytes, media_type="image/jpeg")
+
+    @app.post("/api/memories/event-pack", response_model=EventPackResponse)
+    def create_event_pack(request: EventPackRequest) -> EventPackResponse:
+        _, picks = cache.find_best_photos(person=request.person, limit=request.limit)
+        if not picks:
+            raise HTTPException(status_code=404, detail="No matching photos found for this event pack.")
+        out_dir, count, simulated = export_event_pack(
+            picks,
+            source_mode=cache.get_source_mode(),
+            person=request.person,
+            theme=request.theme,
+            dest_dir=Path(request.dest_dir),
+            crop_ratio=request.crop_ratio,
+        )
+        return EventPackResponse(
+            output_dir=str(out_dir),
+            exported_count=count,
+            simulated=simulated,
+            message=f"Exported {count} curated photo(s) + collage to {out_dir}.",
+        )
+
+    @app.get("/api/people/then-now")
+    def then_vs_now(person: str = Query(default="")) -> dict[str, object]:
+        _, picks = cache.find_best_photos(person=person, limit=120)
+        pair: ThenNowPair | None = find_then_vs_now_pair(picks)
+        return {"pair": pair.model_dump() if pair is not None else None}
+
+    @app.post("/api/triage/undo", response_model=TriageUndoResponse)
+    def undo_triage() -> TriageUndoResponse:
+        undone, prev_status = cache.undo_last_triage()
+        return TriageUndoResponse(
+            undone_count=undone,
+            previous_status=prev_status,
+            summary=cache.get_summary(),
+        )
+
+    @app.get("/api/cleanup/rules/dry-run", response_model=CleanupRulesDryRunResponse)
+    def cleanup_rules_dry_run() -> CleanupRulesDryRunResponse:
+        return CleanupRulesDryRunResponse(rules=cache.evaluate_cleanup_rules())
+
+    @app.get("/api/screenshots/categories", response_model=list[ScreenshotCategoryStats])
+    def screenshot_categories() -> list[ScreenshotCategoryStats]:
+        return cache.get_screenshot_categories()
+
+    @app.get("/api/analytics/storage-breakdown", response_model=StorageBreakdownResponse)
+    def storage_breakdown() -> StorageBreakdownResponse:
+        return cache.get_storage_breakdown()
 
     @app.post("/api/photos/{uuid}/rescue", response_model=VideoRescueResponse)
     def rescue_video(uuid: str, request: VideoRescueRequest) -> VideoRescueResponse:

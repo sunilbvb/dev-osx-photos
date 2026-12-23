@@ -520,3 +520,30 @@ def delete_uuids_from_photos(
         f"Moved {len(assets)} item(s) to Apple Photos 'Recently Deleted' "
         "(recoverable for 30 days, or empty Recently Deleted in Photos.app to free iCloud space now).",
     )
+
+
+def export_live_photo_still(
+    item: PhotoItem,
+    *,
+    source_mode: str,
+    dest_dir: Path,
+) -> tuple[Path, int, bool, str]:
+    """Safely export only the still image of a Live Photo without deleting the original."""
+    if not item.is_live_photo:
+        raise ValueError("Selected item is not a Live Photo.")
+
+    resolved_dir = dest_dir.expanduser().resolve()
+    resolved_dir.mkdir(parents=True, exist_ok=True)
+    stem = Path(item.filename).stem
+    out_path = resolved_dir / f"{stem}_still.jpg"
+    jpeg_bytes = get_full_image_jpeg(item, source_mode, download=False)
+    out_path.write_bytes(jpeg_bytes)
+
+    simulated = source_mode == "demo" or item.uuid.startswith("DEMO-")
+    saved_estimate = max(0, item.live_video_bytes or int(item.size_bytes * 0.45))
+    return (
+        out_path,
+        saved_estimate,
+        simulated,
+        f"Exported sharp still frame to {out_path}. Original Live Photo was left untouched.",
+    )

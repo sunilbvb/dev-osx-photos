@@ -94,6 +94,62 @@ def build_similarity_clusters(
     return clusters
 
 
+def build_duplicate_video_clusters(
+    items: list[PhotoItem],
+    *,
+    size_tolerance_ratio: float = 0.06,
+) -> list[PhotoCluster]:
+    """Detect probable duplicate videos (e.g. forwarded WhatsApp clips / screen recordings).
+
+    Groups videos with matching duration/size similarity and picks the highest-quality copy.
+    """
+    videos = [i for i in items if i.media_type == "video" and i.size_bytes > 0]
+    if len(videos) < 2:
+        return []
+
+    videos.sort(key=lambda v: v.size_bytes, reverse=True)
+    visited: set[str] = set()
+    clusters: list[PhotoCluster] = []
+
+    for anchor in videos:
+        if anchor.uuid in visited:
+            continue
+        group = [anchor]
+        visited.add(anchor.uuid)
+        for cand in videos:
+            if cand.uuid in visited:
+                continue
+            ratio = abs(cand.size_bytes - anchor.size_bytes) / max(1, anchor.size_bytes)
+            same_stem = _stem_similarity(anchor.filename, cand.filename)
+            if ratio <= size_tolerance_ratio and (same_stem or ratio <= 0.015):
+                group.append(cand)
+                visited.add(cand.uuid)
+        if len(group) >= 2:
+            winner = _pick_winner(group)
+            extras = [m for m in group if m.uuid != winner.uuid]
+            cid = hashlib.sha1(",".join(sorted(m.uuid for m in group)).encode()).hexdigest()[:12]
+            clusters.append(
+                PhotoCluster(
+                    cluster_id=f"VID-{cid}",
+                    title=f"Duplicate Video ({len(group)} copies)",
+                    captured_at=winner.date_iso,
+                    winner_uuid=winner.uuid,
+                    extra_uuids=[e.uuid for e in extras],
+                    recoverable_bytes=sum(e.size_bytes for e in extras),
+                    items=sorted(group, key=lambda m: (m.uuid != winner.uuid, -(m.scores.overall or 0.0))),
+                )
+            )
+
+    clusters.sort(key=lambda c: c.recoverable_bytes, reverse=True)
+    return clusters
+
+
+def _stem_similarity(a: str, b: str) -> bool:
+    sa = a.lower().rsplit(".", 1)[0].replace("_copy", "").replace(" copy", "").strip()
+    sb = b.lower().rsplit(".", 1)[0].replace("_copy", "").replace(" copy", "").strip()
+    return sa == sb or sa[:8] == sb[:8]
+
+
 def _parse_timestamp(date_iso: str) -> float | None:
     try:
         return datetime.fromisoformat(date_iso.replace("Z", "+00:00")).timestamp()

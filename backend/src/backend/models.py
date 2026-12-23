@@ -574,3 +574,107 @@ class BestPhotosResponse(BaseModel):
     person: str
     total_candidates: int
     picks: list[BestPhotoPick] = Field(default_factory=list)
+
+
+class ThenNowPair(BaseModel):
+    """Pair of top-ranked photos of the same person taken years apart."""
+
+    earlier: BestPhotoPick
+    recent: BestPhotoPick
+    years_apart: int
+
+
+class CollageRequest(BaseModel):
+    """Request to build a shareable grid collage JPEG from top-ranked photos."""
+
+    person: str = ""
+    title: str = "Best Moments"
+    ratio: str = "1:1"
+    limit: int = Field(default=9, ge=1, le=9)
+
+
+class EventPackRequest(BaseModel):
+    """Export top non-duplicate photos of a person into a shareable local folder."""
+
+    person: str = ""
+    theme: str = "Birthday"
+    dest_dir: str = "~/Desktop/dev-osx-photos-packs"
+    limit: int = Field(default=12, ge=1, le=30)
+    crop_ratio: str | None = None
+
+
+class EventPackResponse(BaseModel):
+    """Result of exporting a birthday/event highlight pack."""
+
+    output_dir: str
+    exported_count: int
+    simulated: bool
+    message: str
+
+
+class LiveStillExportRequest(BaseModel):
+    """Export only the still frame of a Live Photo to reclaim paired MOV space safely."""
+
+    dest_dir: str = "~/Desktop/dev-osx-photos-stills"
+
+
+class LiveStillExportResponse(BaseModel):
+    """Result of exporting a Live Photo still image."""
+
+    output_path: str
+    saved_bytes_estimate: int
+    simulated: bool
+    message: str
+
+
+class TriageUndoResponse(BaseModel):
+    """Result of undoing the most recent triage status update."""
+
+    undone_count: int
+    previous_status: str | None = None
+    summary: LibrarySummary
+
+
+class CleanupRuleSuggestion(BaseModel):
+    """Dry-run summary of a built-in automated cleanup rule."""
+
+    rule_id: str
+    title: str
+    description: str
+    count: int
+    total_bytes: int
+    uuids: list[str] = Field(default_factory=list)
+
+
+class CleanupRulesDryRunResponse(BaseModel):
+    """Dry-run preview of all suggested automated cleanup rules."""
+
+    rules: list[CleanupRuleSuggestion] = Field(default_factory=list)
+
+
+class ScreenshotCategoryStats(BaseModel):
+    """Count and bytes for an auto-classified screenshot category."""
+
+    category: str
+    label: str
+    count: int
+    total_bytes: int
+    safe_to_clean: bool
+
+
+class StorageBreakdownEntry(BaseModel):
+    """Single slice in the disk usage treemap / visual breakdown."""
+
+    key: str
+    label: str
+    count: int
+    total_bytes: int
+
+
+class StorageBreakdownResponse(BaseModel):
+    """Visual disk usage breakdown by media type and cleanup bucket."""
+
+    total_bytes: int
+    by_media_type: list[StorageBreakdownEntry] = Field(default_factory=list)
+    by_bucket: list[StorageBreakdownEntry] = Field(default_factory=list)
+    top_albums: list[StorageBreakdownEntry] = Field(default_factory=list)

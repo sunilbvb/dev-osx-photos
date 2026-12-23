@@ -670,6 +670,108 @@ class ApiAndCacheTests(unittest.TestCase):
             all_res = best_fn(person="", limit=10, include_videos=False)
             self.assertGreaterEqual(all_res.total_candidates, res.total_candidates)
 
+    def test_memories_undo_rules_categories_and_storage_breakdown(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = create_app(cache_path=tmp_path / "suite.db")
+            scan_fn = _route_endpoint(app, "/api/scan", "POST")
+            triage_fn = _route_endpoint(app, "/api/triage", "POST")
+            undo_fn = _route_endpoint(app, "/api/triage/undo", "POST")
+            rules_fn = _route_endpoint(app, "/api/cleanup/rules/dry-run", "GET")
+            ss_fn = _route_endpoint(app, "/api/screenshots/categories", "GET")
+            breakdown_fn = _route_endpoint(app, "/api/analytics/storage-breakdown", "GET")
+            dup_vid_fn = _route_endpoint(app, "/api/videos/duplicates", "GET")
+            crop_fn = _route_endpoint(app, "/api/photos/{uuid}/status-crop", "GET")
+            collage_fn = _route_endpoint(app, "/api/memories/collage", "POST")
+            pack_fn = _route_endpoint(app, "/api/memories/event-pack", "POST")
+            then_now_fn = _route_endpoint(app, "/api/people/then-now", "GET")
+            export_still_fn = _route_endpoint(app, "/api/photos/{uuid}/export-still", "POST")
+            list_fn = _route_endpoint(app, "/api/photos", "GET")
+
+            scan_fn(ScanRequest(mode="demo"))
+            all_items = list_fn(
+                bucket="all",
+                quality_tier="all",
+                media_type="all",
+                album="all",
+                person="all",
+                year="all",
+                live_only=False,
+                non_camera_only=False,
+                start_date=None,
+                end_date=None,
+                place=None,
+                triage_status="all",
+                search=None,
+                sort="roi",
+                offset=0,
+                limit=50,
+            ).items
+            first = all_items[0]
+
+            # Undo restores previous triage state
+            prev_status = first.triage_status
+            triage_fn(TriageUpdateRequest(uuids=[first.uuid], status="trash"))
+            undone = undo_fn()
+            self.assertEqual(undone.undone_count, 1)
+            self.assertEqual(
+                next(i for i in list_fn(
+                    bucket="all",
+                    quality_tier="all",
+                    media_type="all",
+                    album="all",
+                    person="all",
+                    year="all",
+                    live_only=False,
+                    non_camera_only=False,
+                    start_date=None,
+                    end_date=None,
+                    place=None,
+                    triage_status="all",
+                    search=None,
+                    sort="roi",
+                    offset=0,
+                    limit=50,
+                ).items if i.uuid == first.uuid).triage_status,
+                prev_status,
+            )
+
+            # Cleanup rules dry run, screenshot categories, storage breakdown, duplicate videos
+            rules = rules_fn()
+            self.assertGreaterEqual(len(rules.rules), 3)
+            ss_cats = ss_fn()
+            self.assertGreaterEqual(len(ss_cats), 1)
+            bd = breakdown_fn()
+            self.assertGreater(bd.total_bytes, 0)
+            self.assertGreaterEqual(len(bd.by_media_type), 1)
+            dup_vids = dup_vid_fn()
+            self.assertIsNotNone(dup_vids.clusters)
+
+            # Status crop (9:16), collage, event pack, then-vs-now
+            photo = next(i for i in all_items if i.media_type == "photo")
+            crop_resp = crop_fn(photo.uuid, ratio="9:16", download=False)
+            self.assertEqual(crop_resp.media_type, "image/jpeg")
+            self.assertGreater(len(crop_resp.body), 500)
+
+            from backend.models import CollageRequest, EventPackRequest, LiveStillExportRequest
+            col_resp = collage_fn(CollageRequest(person="", title="Demo Best", ratio="1:1", limit=4))
+            self.assertEqual(col_resp.media_type, "image/jpeg")
+            self.assertGreater(len(col_resp.body), 1000)
+
+            pack_res = pack_fn(
+                EventPackRequest(person="maya", theme="Birthday", dest_dir=str(tmp_path / "packs"), limit=3)
+            )
+            self.assertGreaterEqual(pack_res.exported_count, 1)
+            self.assertTrue((Path(pack_res.output_dir) / "00_collage.jpg").is_file())
+
+            tn = then_now_fn(person="maya")
+            self.assertIn("pair", tn)
+
+            # Live photo still export
+            live = next(i for i in all_items if i.is_live_photo)
+            still_res = export_still_fn(live.uuid, LiveStillExportRequest(dest_dir=str(tmp_path / "stills")))
+            self.assertTrue(Path(still_res.output_path).is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,6 +10,7 @@ from backend.models import (
     AuditLogEntry,
     BestPhotoPick,
     BucketStats,
+    CleanupRuleSuggestion,
     FacetsResponse,
     LibrarySummary,
     PersonSummary,
@@ -18,14 +19,17 @@ from backend.models import (
     QualityBucket,
     QualityTier,
     ScoreBreakdown,
+    ScreenshotCategoryStats,
     SmartRecipe,
     SortOption,
+    StorageBreakdownEntry,
+    StorageBreakdownResponse,
     TierStats,
     TriageStatus,
     VisualStatsResponse,
     YearStats,
 )
-from backend.scoring import compute_quality_tier
+from backend.scoring import classify_screenshot_category, compute_quality_tier
 
 BUCKET_LABELS: dict[QualityBucket, str] = {
     "blurry": "Blurry & Low Quality",
@@ -153,6 +157,13 @@ class LibraryCache:
                 CREATE TABLE IF NOT EXISTS app_settings (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS triage_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    created_at TEXT NOT NULL,
+                    new_status TEXT NOT NULL,
+                    prev_json TEXT NOT NULL
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_photos_bucket ON photos(quality_bucket);
@@ -616,12 +627,202 @@ class LibraryCache:
         if not uuids:
             return 0
         placeholders = ",".join("?" for _ in uuids)
+        now = datetime.now(timezone.utc).isoformat()
         with self._connect() as conn:
+            prev_rows = conn.execute(
+                f"SELECT uuid, triage_status FROM photos WHERE uuid IN ({placeholders})",
+                uuids,
+            ).fetchall()
+            prev_map = {row["uuid"]: row["triage_status"] for row in prev_rows}
             cursor = conn.execute(
                 f"UPDATE photos SET triage_status = ? WHERE uuid IN ({placeholders})",
                 [status, *uuids],
             )
+            if prev_map:
+                conn.execute(
+                    "INSERT INTO triage_history (created_at, new_status, prev_json) VALUES (?, ?, ?)",
+                    (now, status, json.dumps(prev_map)),
+                )
             return cursor.rowcount
+
+    def undo_last_triage(self) -> tuple[int, str | None]:
+        """Restore triage_status values from the most recent update_triage batch."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, new_status, prev_json FROM triage_history ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            if row is None:
+                return 0, None
+            prev_map: dict[str, str] = json.loads(row["prev_json"] or "{}")
+            restored = 0
+            for uuid, prev_status in prev_map.items():
+                cur = conn.execute(
+                    "UPDATE photos SET triage_status = ? WHERE uuid = ?",
+                    (prev_status, uuid),
+                )
+                restored += cur.rowcount
+            conn.execute("DELETE FROM triage_history WHERE id = ?", (row["id"],))
+            return restored, str(row["new_status"])
+
+    def evaluate_cleanup_rules(self) -> list[CleanupRuleSuggestion]:
+        """Dry-run built-in automated cleanup rules without modifying any media."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM photos WHERE triage_status = 'pending'"
+            ).fetchall()
+
+        now = datetime.now(timezone.utc)
+        old_ss: list[PhotoItem] = []
+        chat_large: list[PhotoItem] = []
+        low_score_unprotected: list[PhotoItem] = []
+        temp_otps: list[PhotoItem] = []
+
+        for row in rows:
+            item = self._row_to_item(row)
+            age_days = 0
+            if item.date_iso:
+                try:
+                    dt = datetime.fromisoformat(item.date_iso.replace("Z", "+00:00"))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    age_days = (now - dt).days
+                except ValueError:
+                    age_days = 0
+
+            cat = classify_screenshot_category(item.ocr_text, item.filename) if item.is_screenshot else ""
+            if item.is_screenshot and cat == "otp_temp":
+                temp_otps.append(item)
+            if item.is_screenshot and age_days >= 90 and cat not in ("receipt_keep", "id_keep", "ticket_keep"):
+                old_ss.append(item)
+            if item.quality_bucket == "downloaded_junk" and item.size_bytes >= 5 * 1024 * 1024:
+                chat_large.append(item)
+            if item.quality_bucket == "blurry" and (item.scores.overall is not None and item.scores.overall < 0.2):
+                low_score_unprotected.append(item)
+
+        def _make(rule_id: str, title: str, desc: str, items: list[PhotoItem]) -> CleanupRuleSuggestion:
+            return CleanupRuleSuggestion(
+                rule_id=rule_id,
+                title=title,
+                description=desc,
+                count=len(items),
+                total_bytes=sum(i.size_bytes for i in items),
+                uuids=[i.uuid for i in items[:100]],
+            )
+
+        return [
+            _make(
+                "old_screenshots",
+                "Screenshots older than 90 days",
+                "Non-receipt, non-ID screenshots aged 90+ days ready for review.",
+                old_ss,
+            ),
+            _make(
+                "chat_junk_large",
+                "Downloaded / chat junk ≥ 5 MB",
+                "No-EXIF forwarded images and clips consuming noticeable space.",
+                chat_large,
+            ),
+            _make(
+                "temp_otps",
+                "Temporary OTP / passcode screenshots",
+                "Detected via OCR keywords like OTP, 2FA, or verification code.",
+                temp_otps,
+            ),
+            _make(
+                "blurry_worst",
+                "Very low quality unprotected shots (< 0.20)",
+                "Unprotected blurry/failed shots safe to inspect for quick deletion.",
+                low_score_unprotected,
+            ),
+        ]
+
+    def get_screenshot_categories(self) -> list[ScreenshotCategoryStats]:
+        """Auto-categorize all screenshots into temporary junk vs important records."""
+        with self._connect() as conn:
+            rows = conn.execute("SELECT filename, ocr_text, size_bytes FROM photos WHERE is_screenshot = 1").fetchall()
+
+        labels = {
+            "otp_temp": ("OTP / Passcodes", True),
+            "meme_chat": ("Memes & Chat", True),
+            "map_nav": ("Maps & Directions", True),
+            "general_screenshot": ("General Screenshots", True),
+            "receipt_keep": ("Receipts & Invoices", False),
+            "id_keep": ("IDs & Passports", False),
+            "ticket_keep": ("Tickets & Bookings", False),
+        }
+        buckets: dict[str, list[int]] = {}
+        for row in rows:
+            cat = classify_screenshot_category(row["ocr_text"], row["filename"])
+            buckets.setdefault(cat, []).append(int(row["size_bytes"] or 0))
+
+        out: list[ScreenshotCategoryStats] = []
+        for key, sizes in buckets.items():
+            label, safe = labels.get(key, (key, True))
+            out.append(
+                ScreenshotCategoryStats(
+                    category=key,
+                    label=label,
+                    count=len(sizes),
+                    total_bytes=sum(sizes),
+                    safe_to_clean=safe,
+                )
+            )
+        out.sort(key=lambda s: s.total_bytes, reverse=True)
+        return out
+
+    def get_storage_breakdown(self) -> StorageBreakdownResponse:
+        """Compute disk usage breakdown by media type, cleanup bucket, and top albums."""
+        with self._connect() as conn:
+            media_rows = conn.execute(
+                "SELECT media_type, COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS bytes FROM photos GROUP BY media_type"
+            ).fetchall()
+            bucket_rows = conn.execute(
+                "SELECT quality_bucket, COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS bytes FROM photos GROUP BY quality_bucket"
+            ).fetchall()
+            album_rows = conn.execute("SELECT albums_json, size_bytes FROM photos").fetchall()
+
+        by_media = [
+            StorageBreakdownEntry(
+                key=str(r["media_type"]),
+                label="Videos" if r["media_type"] == "video" else "Photos",
+                count=int(r["cnt"]),
+                total_bytes=int(r["bytes"]),
+            )
+            for r in media_rows
+        ]
+        by_media.sort(key=lambda e: e.total_bytes, reverse=True)
+
+        by_bucket = [
+            StorageBreakdownEntry(
+                key=str(r["quality_bucket"]),
+                label=BUCKET_LABELS.get(r["quality_bucket"], str(r["quality_bucket"])),
+                count=int(r["cnt"]),
+                total_bytes=int(r["bytes"]),
+            )
+            for r in bucket_rows
+        ]
+        by_bucket.sort(key=lambda e: e.total_bytes, reverse=True)
+
+        album_totals: dict[str, list[int]] = {}
+        for r in album_rows:
+            sz = int(r["size_bytes"] or 0)
+            for alb in json.loads(r["albums_json"] or "[]"):
+                if alb:
+                    entry = album_totals.setdefault(str(alb), [0, 0])
+                    entry[0] += 1
+                    entry[1] += sz
+        top_albums = [
+            StorageBreakdownEntry(key=name, label=name, count=vals[0], total_bytes=vals[1])
+            for name, vals in album_totals.items()
+        ]
+        top_albums.sort(key=lambda e: e.total_bytes, reverse=True)
+        total_bytes = sum(e.total_bytes for e in by_media)
+        return StorageBreakdownResponse(
+            total_bytes=total_bytes,
+            by_media_type=by_media,
+            by_bucket=by_bucket,
+            top_albums=top_albums[:10],
+        )
 
     def delete_photos(self, uuids: list[str]) -> int:
         if not uuids:
