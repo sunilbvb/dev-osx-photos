@@ -31,6 +31,7 @@ from backend.models import (
     AppSettings,
     AppSettingsUpdateRequest,
     AuditLogResponse,
+    BestPhotosResponse,
     ClusterBuildRequest,
     ClusterListResponse,
     DeletePhotosRequest,
@@ -764,6 +765,23 @@ def create_app(
     @app.post("/api/ai/index-job/stop", response_model=VisualIndexJobStatus)
     def stop_index_job() -> VisualIndexJobStatus:
         return indexer.stop()
+
+    @app.get("/api/people/best", response_model=BestPhotosResponse)
+    def best_photos_for_person(
+        person: str = Query(default=""),
+        limit: int = Query(default=36, ge=1, le=120),
+        include_videos: bool = Query(default=False),
+    ) -> BestPhotosResponse:
+        total, picks = cache.find_best_photos(
+            person=person,
+            limit=limit,
+            include_videos=include_videos,
+        )
+        return BestPhotosResponse(
+            person=person.strip() or "All People",
+            total_candidates=total,
+            picks=picks,
+        )
 
     @app.get("/api/recipes", response_model=SmartRecipeListResponse)
     def list_recipes() -> SmartRecipeListResponse:

@@ -7,6 +7,7 @@ import 'package:dev_osx_photos/models/photo_models.dart';
 import 'package:dev_osx_photos/pages/dashboard_page.dart';
 import 'package:dev_osx_photos/services/api_client.dart';
 import 'package:dev_osx_photos/widgets/analytics_goal_view.dart';
+import 'package:dev_osx_photos/widgets/best_moments_view.dart';
 import 'package:dev_osx_photos/widgets/clusters_view.dart';
 import 'package:dev_osx_photos/widgets/photo_card.dart';
 
@@ -224,5 +225,68 @@ void main() {
     await tester.pumpWidget(DevOsxPhotosApp(apiClient: _FakeApiClient()));
     await tester.pumpAndSettle();
     expect(find.byType(DashboardPage), findsOneWidget);
+  });
+
+  testWidgets('BestMomentsView renders ranked person picks cleanly', (tester) async {
+    const sample = PhotoItem(
+      uuid: 'BEST-1',
+      filename: 'IMG_ANJALI.HEIC',
+      mediaType: 'photo',
+      dateIso: '2026-10-12T10:00:00Z',
+      sizeBytes: 2400000,
+      isFavorite: true,
+      isScreenshot: false,
+      isBurst: false,
+      albums: ['Family'],
+      persons: ['Anjali Akka'],
+      labels: ['Smiling'],
+      scores: ScoreBreakdown(overall: 0.85, curation: 0.9),
+      qualityBucket: 'keeper',
+      qualityTier: 'best',
+      cleanupReasons: [],
+      protectedReasons: ['Favorite'],
+      roiScore: 0,
+      triageStatus: 'keep',
+      hasLocalPreview: true,
+      visualTags: ['smiling'],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: FScaffold(
+          child: BestMomentsView(
+            persons: const [
+              PersonSummary(name: 'Anjali Akka', totalCount: 42, totalBytes: 90000000),
+            ],
+            outcome: const BestPhotosOutcome(
+              person: 'Anjali Akka',
+              totalCandidates: 42,
+              picks: [
+                BestPhotoPick(
+                  item: sample,
+                  beautyScore: 96,
+                  highlights: ['Favorite', 'Smiling', 'Sharp Quality'],
+                ),
+              ],
+            ),
+            selectedPerson: 'Anjali Akka',
+            loading: false,
+            thumbnailUrlBuilder: (_) => '',
+            onSearchPerson: (_) {},
+            onInspectItem: (_, _) {},
+            onOpenInPhotos: (_) {},
+            onSetTriage: (_, _) async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Best Moments & Status Picks'), findsOneWidget);
+    expect(find.text('96/100'), findsOneWidget);
+    expect(find.text('Anjali Akka (42)'), findsOneWidget);
+    expect(find.text('IMG_ANJALI.HEIC'), findsOneWidget);
   });
 }

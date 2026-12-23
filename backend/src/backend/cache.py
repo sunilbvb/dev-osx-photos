@@ -8,6 +8,7 @@ from pathlib import Path
 from backend.models import (
     AlbumSummary,
     AuditLogEntry,
+    BestPhotoPick,
     BucketStats,
     FacetsResponse,
     LibrarySummary,
@@ -1107,6 +1108,128 @@ class LibraryCache:
                 (key, value),
             )
             conn.commit()
+
+    def find_best_photos(
+        self,
+        *,
+        person: str = "",
+        limit: int = 36,
+        include_videos: bool = False,
+    ) -> tuple[int, list[BestPhotoPick]]:
+        """Rank status-ready, flattering photos for a person (or across all people)."""
+        clauses = ["triage_status != 'trash'"]
+        params: list[object] = []
+        if not include_videos:
+            clauses.append("media_type = 'photo'")
+        needle = person.strip().lower()
+        if needle and needle != "all":
+            clauses.append("LOWER(persons_json) LIKE ?")
+            params.append(f"%{needle}%")
+        else:
+            clauses.append("persons_json != '[]'")
+
+        where_sql = " AND ".join(clauses)
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM photos WHERE {where_sql}",
+                params,
+            ).fetchall()
+
+        current_year = datetime.now(timezone.utc).year
+        scored: list[tuple[int, str, BestPhotoPick]] = []
+        for row in rows:
+            item = self._row_to_item(row)
+            if needle and needle != "all":
+                if not any(needle in p.lower() for p in item.persons):
+                    continue
+
+            score = 45.0
+            highlights: list[str] = []
+            tags = {t.lower() for t in item.visual_tags}
+
+            if item.is_favorite:
+                score += 12.0
+                highlights.append("Favorite")
+
+            if item.scores.overall is not None:
+                score += max(-15.0, min(28.0, item.scores.overall * 30.0))
+                if item.scores.overall >= 0.55:
+                    highlights.append("Sharp Quality")
+            if item.scores.curation is not None:
+                score += max(0.0, min(14.0, item.scores.curation * 16.0))
+                if item.scores.curation >= 0.65:
+                    highlights.append("Top Curation")
+            if item.scores.behavioral is not None and item.scores.behavioral > 0:
+                score += min(8.0, item.scores.behavioral * 8.0)
+
+            if item.quality_tier == "best":
+                score += 8.0
+                if "Sharp Quality" not in highlights:
+                    highlights.append("Best Tier")
+            elif item.quality_tier == "bad":
+                score -= 10.0
+            elif item.quality_tier == "worst":
+                score -= 22.0
+
+            if "smiling" in tags:
+                score += 14.0
+                highlights.append("Smiling")
+            if "laughing" in tags:
+                score += 9.0
+                highlights.append("Joyful")
+            if "well_exposed" in tags or "golden_hour" in tags:
+                score += 6.0
+                highlights.append("Great Lighting")
+
+            for bad_tag, penalty in (
+                ("eyes_closed", 38.0),
+                ("one_eye_closed", 34.0),
+                ("crying_or_distressed", 34.0),
+                ("awkward_face", 22.0),
+                ("unflattering_face", 20.0),
+                ("soft_blur", 20.0),
+                ("very_dark", 18.0),
+                ("underexposed", 12.0),
+                ("overexposed", 14.0),
+                ("frowning", 18.0),
+                ("looking_away", 10.0),
+            ):
+                if bad_tag in tags:
+                    score -= penalty
+
+            if item.quality_bucket == "blurry":
+                score -= 18.0
+            elif item.quality_bucket in ("screenshot", "downloaded_junk"):
+                score -= 15.0
+
+            if len(item.date_iso) >= 4:
+                try:
+                    yr = int(item.date_iso[:4])
+                    age = max(0, current_year - yr)
+                    score += max(0.0, 5.0 - age * 0.8)
+                except ValueError:
+                    pass
+
+            if not highlights and item.quality_bucket == "keeper":
+                highlights.append("Clean Shot")
+            if not highlights:
+                highlights.append("Candidate")
+
+            final_score = int(round(max(0.0, min(100.0, score))))
+            scored.append(
+                (
+                    final_score,
+                    item.date_iso,
+                    BestPhotoPick(
+                        item=item,
+                        beauty_score=final_score,
+                        highlights=highlights[:4],
+                    ),
+                )
+            )
+
+        scored.sort(key=lambda triple: (triple[0], triple[1]), reverse=True)
+        return len(scored), [entry[2] for entry in scored[:limit]]
 
     @staticmethod
     def _row_to_item(row: sqlite3.Row) -> PhotoItem:

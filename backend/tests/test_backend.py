@@ -647,6 +647,29 @@ class ApiAndCacheTests(unittest.TestCase):
             self.assertIn("text/csv", csv_resp.media_type)
             self.assertIn("id,deleted_at,deleted_count", csv_resp.body.decode("utf-8"))
 
+    def test_best_photos_for_person_ranking(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = create_app(cache_path=Path(tmp) / "best.db")
+            scan_fn = _route_endpoint(app, "/api/scan", "POST")
+            best_fn = _route_endpoint(app, "/api/people/best", "GET")
+
+            scan_fn(ScanRequest(mode="demo"))
+            # Partial, case-insensitive match for "Maya"
+            res = best_fn(person="maya", limit=20, include_videos=False)
+            self.assertGreater(res.total_candidates, 0)
+            self.assertGreaterEqual(len(res.picks), 1)
+            scores = [pick.beauty_score for pick in res.picks]
+            self.assertEqual(scores, sorted(scores, reverse=True))
+            # Best pick should not be crying/blinking
+            top = res.picks[0]
+            self.assertTrue(all(t not in top.item.visual_tags for t in ("crying_or_distressed", "one_eye_closed")))
+            self.assertGreaterEqual(top.beauty_score, 50)
+            self.assertGreater(len(top.highlights), 0)
+
+            # Empty person returns best picks across all recognized people
+            all_res = best_fn(person="", limit=10, include_videos=False)
+            self.assertGreaterEqual(all_res.total_candidates, res.total_candidates)
+
 
 if __name__ == "__main__":
     unittest.main()

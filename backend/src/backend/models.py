@@ -558,3 +558,19 @@ class AppSettingsUpdateRequest(BaseModel):
     """Partial update for persistent user preferences."""
 
     skip_delete_confirm: bool | None = None
+
+
+class BestPhotoPick(BaseModel):
+    """A high-aesthetic, status-ready photo pick with its score and reasons."""
+
+    item: PhotoItem
+    beauty_score: int
+    highlights: list[str] = Field(default_factory=list)
+
+
+class BestPhotosResponse(BaseModel):
+    """Ranked best/status-ready photos for a person or the whole library."""
+
+    person: str
+    total_candidates: int
+    picks: list[BestPhotoPick] = Field(default_factory=list)

@@ -382,6 +382,23 @@ class PhotosApiClient {
     return TwinCompareOutcome.fromJson(json);
   }
 
+  Future<BestPhotosOutcome> getBestPhotos({
+    String person = '',
+    int limit = 36,
+    bool includeVideos = false,
+  }) async {
+    final uri = Uri(
+      path: '/api/people/best',
+      queryParameters: {
+        if (person.trim().isNotEmpty) 'person': person.trim(),
+        'limit': '$limit',
+        if (includeVideos) 'include_videos': 'true',
+      },
+    );
+    final json = await _requestJson('GET', uri.toString());
+    return BestPhotosOutcome.fromJson(json);
+  }
+
   Future<VisualAskOutcome> askPhotosVisually({
     required String question,
     required AiConfig config,

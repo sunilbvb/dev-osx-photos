@@ -984,6 +984,44 @@ class TwinCompareOutcome {
   );
 }
 
+class BestPhotoPick {
+  final PhotoItem item;
+  final int beautyScore;
+  final List<String> highlights;
+
+  const BestPhotoPick({
+    required this.item,
+    required this.beautyScore,
+    this.highlights = const [],
+  });
+
+  factory BestPhotoPick.fromJson(Map<String, dynamic> json) => BestPhotoPick(
+    item: PhotoItem.fromJson(json['item'] as Map<String, dynamic>),
+    beautyScore: (json['beauty_score'] as num?)?.toInt() ?? 0,
+    highlights: (json['highlights'] as List? ?? const []).map((e) => e.toString()).toList(),
+  );
+}
+
+class BestPhotosOutcome {
+  final String person;
+  final int totalCandidates;
+  final List<BestPhotoPick> picks;
+
+  const BestPhotosOutcome({
+    required this.person,
+    this.totalCandidates = 0,
+    this.picks = const [],
+  });
+
+  factory BestPhotosOutcome.fromJson(Map<String, dynamic> json) => BestPhotosOutcome(
+    person: json['person'] as String? ?? 'All People',
+    totalCandidates: (json['total_candidates'] as num?)?.toInt() ?? 0,
+    picks: (json['picks'] as List? ?? const [])
+        .map((e) => BestPhotoPick.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
 String formatBytes(int bytes) {
   if (bytes <= 0) return '0 MB';
   const kb = 1024;

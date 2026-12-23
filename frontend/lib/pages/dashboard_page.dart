@@ -8,6 +8,7 @@ import '../models/photo_models.dart';
 import '../services/api_client.dart';
 import '../widgets/ai_settings_dialog.dart';
 import '../widgets/analytics_goal_view.dart';
+import '../widgets/best_moments_view.dart';
 import '../widgets/clusters_view.dart';
 import '../widgets/delete_photos_dialog.dart';
 import '../widgets/photo_card.dart';
@@ -78,6 +79,10 @@ class _DashboardPageState extends State<DashboardPage> {
   VisualIndexJobStatus? _indexJob;
   List<SmartRecipe> _recipes = const [];
   bool _analyticsLoading = false;
+
+  BestPhotosOutcome? _bestPhotos;
+  String _bestPersonQuery = '';
+  bool _bestLoading = false;
 
   bool _loading = true;
   bool _scanning = false;
@@ -923,6 +928,32 @@ class _DashboardPageState extends State<DashboardPage> {
       _fetchClusters();
     } else if (section == 'analytics' && _summary.sourceMode != 'unscanned') {
       _fetchAnalytics();
+    } else if (section == 'best' && _summary.sourceMode != 'unscanned') {
+      _fetchBestPhotos(_bestPersonQuery);
+    }
+  }
+
+  Future<void> _fetchBestPhotos(String person) async {
+    setState(() {
+      _bestPersonQuery = person;
+      _bestLoading = true;
+    });
+    try {
+      final res = await _api.getBestPhotos(person: person, limit: 36);
+      if (!mounted) return;
+      setState(() {
+        _bestPhotos = res;
+        _bestLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _bestLoading = false);
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Could not load Best Moments'),
+        description: Text(e.toString()),
+      );
     }
   }
 
@@ -1238,6 +1269,12 @@ class _DashboardPageState extends State<DashboardPage> {
               selected: _activeSection == 'analytics',
               onPress: () => _switchSection('analytics'),
             ),
+            FSidebarItem(
+              icon: const Icon(FLucideIcons.sparkles),
+              label: const Text('Best Moments'),
+              selected: _activeSection == 'best',
+              onPress: () => _switchSection('best'),
+            ),
           ],
         ),
         FSidebarGroup(
@@ -1379,6 +1416,9 @@ class _DashboardPageState extends State<DashboardPage> {
     final baseTitle = switch (_activeSection) {
       'clusters' => 'Duplicates & Bursts (${_clusters.length})',
       'analytics' => 'Timeline & Storage Rescue Goal',
+      'best' => _bestPersonQuery.isEmpty
+          ? 'Best Moments & Status Picks'
+          : 'Best Photos of $_bestPersonQuery',
       _ => _selectedAlbum == 'all'
           ? '${bucketTitle(_bucket)} ($_totalFiltered)'
           : '$_selectedAlbum — ${bucketTitle(_bucket)} ($_totalFiltered)',
@@ -1463,6 +1503,20 @@ class _DashboardPageState extends State<DashboardPage> {
         onTrashExtras: _trashClusterExtras,
         onAiPick: _aiPickCluster,
         onInspectItem: _openDetailForList,
+      );
+    }
+
+    if (_activeSection == 'best') {
+      return BestMomentsView(
+        persons: _facets.persons,
+        outcome: _bestPhotos,
+        selectedPerson: _bestPersonQuery,
+        loading: _bestLoading,
+        thumbnailUrlBuilder: _api.thumbnailUrl,
+        onSearchPerson: _fetchBestPhotos,
+        onInspectItem: _openDetailForList,
+        onOpenInPhotos: _openInPhotos,
+        onSetTriage: _setTriage,
       );
     }
 
