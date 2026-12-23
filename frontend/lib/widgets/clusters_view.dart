@@ -11,6 +11,7 @@ class ClustersView extends StatelessWidget {
   final AiConfig aiConfig;
   final String Function(String uuid) thumbnailUrlBuilder;
   final VoidCallback onBuildClusters;
+  final VoidCallback? onFindDuplicateVideos;
   final ValueChanged<String> onTrashExtras;
   final ValueChanged<String> onAiPick;
   final void Function(List<PhotoItem> items, int index) onInspectItem;
@@ -23,6 +24,7 @@ class ClustersView extends StatelessWidget {
     required this.aiConfig,
     required this.thumbnailUrlBuilder,
     required this.onBuildClusters,
+    this.onFindDuplicateVideos,
     required this.onTrashExtras,
     required this.onAiPick,
     required this.onInspectItem,
@@ -62,13 +64,28 @@ class ClustersView extends StatelessWidget {
                     ),
                   ],
                 ),
-                FButton(
-                  variant: .primary,
-                  size: .sm,
-                  mainAxisSize: .min,
-                  prefix: const Icon(FLucideIcons.sparkles, size: 15),
-                  onPress: building ? null : onBuildClusters,
-                  child: Text(building ? 'Clustering...' : 'Find Duplicate Clusters'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    if (onFindDuplicateVideos != null)
+                      FButton(
+                        variant: .outline,
+                        size: .sm,
+                        mainAxisSize: .min,
+                        prefix: const Icon(FLucideIcons.video, size: 15),
+                        onPress: building ? null : onFindDuplicateVideos,
+                        child: const Text('Find Duplicate Videos'),
+                      ),
+                    FButton(
+                      variant: .primary,
+                      size: .sm,
+                      mainAxisSize: .min,
+                      prefix: const Icon(FLucideIcons.sparkles, size: 15),
+                      onPress: building ? null : onBuildClusters,
+                      child: Text(building ? 'Clustering...' : 'Find Duplicate Clusters'),
+                    ),
+                  ],
                 ),
               ],
             ),

@@ -10,10 +10,13 @@ import '../widgets/ai_settings_dialog.dart';
 import '../widgets/analytics_goal_view.dart';
 import '../widgets/best_moments_view.dart';
 import '../widgets/clusters_view.dart';
+import '../widgets/command_palette_dialog.dart';
 import '../widgets/delete_photos_dialog.dart';
 import '../widgets/photo_card.dart';
 import '../widgets/photo_detail_dialog.dart';
+import '../widgets/shortcuts_dialog.dart';
 import '../widgets/stage_album_dialog.dart';
+import '../widgets/status_crop_dialog.dart';
 import '../widgets/thresholds_dialog.dart';
 
 class DashboardPage extends StatefulWidget {
@@ -78,9 +81,13 @@ class _DashboardPageState extends State<DashboardPage> {
   VisualStats? _visualStats;
   VisualIndexJobStatus? _indexJob;
   List<SmartRecipe> _recipes = const [];
+  StorageBreakdown? _storageBreakdown;
+  List<CleanupRuleSuggestion> _cleanupRules = const [];
+  List<ScreenshotCategoryStats> _screenshotCategories = const [];
   bool _analyticsLoading = false;
 
   BestPhotosOutcome? _bestPhotos;
+  ThenNowPair? _thenNowPair;
   String _bestPersonQuery = '';
   bool _bestIncludeVideos = false;
   bool _bestLoading = false;
@@ -306,6 +313,9 @@ class _DashboardPageState extends State<DashboardPage> {
         _api.getVisualStats(),
         _api.getIndexJobStatus(),
         _api.listRecipes(),
+        _api.getStorageBreakdown(),
+        _api.getCleanupRulesDryRun(),
+        _api.getScreenshotCategories(),
       ]);
       if (!mounted) return;
       final job = results[4]! as VisualIndexJobStatus;
@@ -316,6 +326,9 @@ class _DashboardPageState extends State<DashboardPage> {
         _visualStats = results[3]! as VisualStats;
         _indexJob = job;
         _recipes = results[5]! as List<SmartRecipe>;
+        _storageBreakdown = results[6]! as StorageBreakdown;
+        _cleanupRules = results[7]! as List<CleanupRuleSuggestion>;
+        _screenshotCategories = results[8]! as List<ScreenshotCategoryStats>;
         _analyticsLoading = false;
       });
       if (job.running) _ensureIndexPolling();
@@ -711,6 +724,160 @@ class _DashboardPageState extends State<DashboardPage> {
     }
   }
 
+  Future<void> _undoLastTriage() async {
+    try {
+      final res = await _api.undoLastTriage();
+      if (!mounted) return;
+      setState(() => _summary = res.summary);
+      await _fetchPhotos();
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.rotateCcw),
+        title: Text(
+          res.undoneCount > 0
+              ? 'Undid last triage (${res.undoneCount} item(s))'
+              : 'Nothing to undo yet',
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Undo failed'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  Future<void> _findDuplicateVideos() async {
+    setState(() => _clustersBuilding = true);
+    try {
+      final res = await _api.getDuplicateVideos();
+      if (!mounted) return;
+      setState(() {
+        _clusters = res.clusters;
+        _clustersRecoverableBytes = res.totalRecoverableBytes;
+        _clustersBuilding = false;
+      });
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.video),
+        title: Text('Found ${res.clusters.length} duplicate video cluster(s)'),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _clustersBuilding = false);
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Duplicate video scan failed'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  Future<void> _exportEventPack() async {
+    final person = _bestPersonQuery.trim();
+    try {
+      final res = await _api.createEventPack(
+        person: person,
+        theme: person.isEmpty ? 'Highlights' : 'Birthday',
+        limit: 12,
+      );
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.check),
+        title: Text('Exported ${res.exportedCount} photo(s) + collage'),
+        description: Text(res.outputDir),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Event pack export failed'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  void _openStatusCrop(PhotoItem item) {
+    showFDialog<void>(
+      context: context,
+      builder: (ctx, _, _) => StatusCropDialog(
+        item: item,
+        statusCropUrlBuilder: _api.statusCropUrl,
+      ),
+    );
+  }
+
+  void _openCommandPalette() {
+    final actions = <CommandAction>[
+      CommandAction(
+        label: 'Best Moments & Status Picks',
+        subtitle: 'Find sharpest smiling photos for any person',
+        icon: FLucideIcons.sparkles,
+        onRun: () => _switchSection('best'),
+      ),
+      CommandAction(
+        label: 'Duplicates & Bursts',
+        subtitle: 'Cluster similar photos and duplicate videos',
+        icon: FLucideIcons.layers,
+        onRun: () => _switchSection('clusters'),
+      ),
+      CommandAction(
+        label: 'Timeline & Storage Rescue Goal',
+        subtitle: 'Disk usage breakdown, rules, indexer & recipes',
+        icon: FLucideIcons.hardDrive,
+        onRun: () => _switchSection('analytics'),
+      ),
+      CommandAction(
+        label: 'Undo Last Triage',
+        subtitle: 'Restore previous status of last triaged item(s)',
+        icon: FLucideIcons.rotateCcw,
+        onRun: _undoLastTriage,
+      ),
+      for (final p in _facets.persons.take(15))
+        CommandAction(
+          label: 'Best Photos of ${p.name}',
+          subtitle: '${p.totalCount} photo(s) recognized',
+          icon: FLucideIcons.user,
+          onRun: () {
+            _switchSection('best');
+            _fetchBestPhotos(p.name);
+          },
+        ),
+      for (final a in _albums.take(12))
+        CommandAction(
+          label: 'Album: ${a.name}',
+          subtitle: '${a.totalCount} item(s) • ${formatBytes(a.totalBytes)}',
+          icon: FLucideIcons.folder,
+          onRun: () => _selectFilter(album: a.name, bucket: 'all'),
+        ),
+      for (final r in _recipes)
+        CommandAction(
+          label: 'Recipe: ${r.name}',
+          subtitle: r.query,
+          icon: FLucideIcons.search,
+          onRun: () => _runRecipeQuery(r.query),
+        ),
+    ];
+    showFDialog<void>(
+      context: context,
+      builder: (ctx, _, _) => CommandPaletteDialog(actions: actions),
+    );
+  }
+
+  void _openShortcutsDialog() {
+    showFDialog<void>(
+      context: context,
+      builder: (ctx, _, _) => const ShortcutsDialog(),
+    );
+  }
+
   void _openDetailForList(List<PhotoItem> items, int index) {
     if (items.isEmpty) return;
     final mutableItems = List<PhotoItem>.from(items);
@@ -724,7 +891,9 @@ class _DashboardPageState extends State<DashboardPage> {
         thumbnailUrlBuilder: _api.thumbnailUrl,
         fullImageUrlBuilder: _api.fullImageUrl,
         videoUrlBuilder: _api.videoUrl,
+        videoProxyUrlBuilder: _api.videoProxyUrl,
         storyboardUrlBuilder: _api.storyboardUrl,
+        statusCropUrlBuilder: _api.statusCropUrl,
         onSetTriage: _setTriage,
         onDeleteItem: _confirmDeleteSingle,
         onOpenInPhotos: _openInPhotos,
@@ -732,6 +901,7 @@ class _DashboardPageState extends State<DashboardPage> {
         onRescueVideo: (item, destDir, compress) =>
             _api.rescueVideo(uuid: item.uuid, destDir: destDir, compress1080p: compress),
         onLoadTwins: (uuid) => _api.getPhotoTwins(uuid),
+        onExportLiveStill: _api.exportLiveStill,
       ),
     );
   }
@@ -947,9 +1117,14 @@ class _DashboardPageState extends State<DashboardPage> {
         limit: 36,
         includeVideos: useVideos,
       );
+      ThenNowPair? pair;
+      try {
+        pair = await _api.getThenVsNow(person);
+      } catch (_) {}
       if (!mounted) return;
       setState(() {
         _bestPhotos = res;
+        _thenNowPair = pair;
         _bestLoading = false;
       });
     } catch (e) {
@@ -1435,6 +1610,28 @@ class _DashboardPageState extends State<DashboardPage> {
       style: .delta(padding: .value(const EdgeInsets.fromLTRB(16, 14, 16, 10))),
       title: Text(baseTitle),
       suffixes: [
+        FButton(
+          variant: .outline,
+          size: .sm,
+          mainAxisSize: .min,
+          prefix: const Icon(FLucideIcons.search, size: 14),
+          onPress: _openCommandPalette,
+          child: const Text('⌘K'),
+        ),
+        FButton.icon(
+          variant: .outline,
+          size: .sm,
+          semanticsLabel: 'Undo last triage',
+          onPress: _undoLastTriage,
+          child: const Icon(FLucideIcons.rotateCcw, size: 15),
+        ),
+        FButton.icon(
+          variant: .ghost,
+          size: .sm,
+          semanticsLabel: 'Keyboard shortcuts',
+          onPress: _openShortcutsDialog,
+          child: const Text('?', style: TextStyle(fontWeight: FontWeight.w700)),
+        ),
         if (_activeSection == 'triage' && _items.isNotEmpty)
           FButton(
             variant: .outline,
@@ -1507,6 +1704,7 @@ class _DashboardPageState extends State<DashboardPage> {
         aiConfig: _aiConfig,
         thumbnailUrlBuilder: _api.thumbnailUrl,
         onBuildClusters: _buildClusters,
+        onFindDuplicateVideos: _findDuplicateVideos,
         onTrashExtras: _trashClusterExtras,
         onAiPick: _aiPickCluster,
         onInspectItem: _openDetailForList,
@@ -1517,6 +1715,7 @@ class _DashboardPageState extends State<DashboardPage> {
       return BestMomentsView(
         persons: _facets.persons,
         outcome: _bestPhotos,
+        thenNowPair: _thenNowPair,
         selectedPerson: _bestPersonQuery,
         includeVideos: _bestIncludeVideos,
         loading: _bestLoading,
@@ -1525,6 +1724,8 @@ class _DashboardPageState extends State<DashboardPage> {
         onInspectItem: _openDetailForList,
         onOpenInPhotos: _openInPhotos,
         onSetTriage: _setTriage,
+        onExportEventPack: _exportEventPack,
+        onOpenStatusCrop: _openStatusCrop,
       );
     }
 
@@ -1538,6 +1739,9 @@ class _DashboardPageState extends State<DashboardPage> {
         visualStats: _visualStats,
         indexJob: _indexJob,
         recipes: _recipes,
+        storageBreakdown: _storageBreakdown,
+        cleanupRules: _cleanupRules,
+        screenshotCategories: _screenshotCategories,
         loading: _analyticsLoading,
         onSelectYear: (year) => _selectFilter(year: year, bucket: 'all'),
         onSelectTrip: (trip) => _selectFilter(trip: trip, bucket: 'all'),
@@ -1547,6 +1751,10 @@ class _DashboardPageState extends State<DashboardPage> {
         onRunRecipeQuery: _runRecipeQuery,
         onDeleteRecipe: _deleteRecipe,
         onExportAuditCsv: _exportAuditCsv,
+        onApplyRuleTrash: (uuids) async {
+          await _setBatchTriage(uuids, 'trash');
+          await _fetchAnalytics();
+        },
         onGeneratePlan: _generateGoalPlan,
         onMarkPlanTrash: (uuids) async {
           await _setBatchTriage(uuids, 'trash');

@@ -6,6 +6,7 @@ import '../models/photo_models.dart';
 class BestMomentsView extends StatefulWidget {
   final List<PersonSummary> persons;
   final BestPhotosOutcome? outcome;
+  final ThenNowPair? thenNowPair;
   final String selectedPerson;
   final bool includeVideos;
   final bool loading;
@@ -14,10 +15,13 @@ class BestMomentsView extends StatefulWidget {
   final void Function(List<PhotoItem> items, int index) onInspectItem;
   final ValueChanged<String> onOpenInPhotos;
   final Future<void> Function(String uuid, String status) onSetTriage;
+  final VoidCallback? onExportEventPack;
+  final ValueChanged<PhotoItem>? onOpenStatusCrop;
 
   const BestMomentsView({
     required this.persons,
     required this.outcome,
+    this.thenNowPair,
     required this.selectedPerson,
     this.includeVideos = false,
     required this.loading,
@@ -26,6 +30,8 @@ class BestMomentsView extends StatefulWidget {
     required this.onInspectItem,
     required this.onOpenInPhotos,
     required this.onSetTriage,
+    this.onExportEventPack,
+    this.onOpenStatusCrop,
     super.key,
   });
 
@@ -126,6 +132,7 @@ class _BestMomentsViewState extends State<BestMomentsView> {
                     ],
                   ),
                   _buildTopPickSpotlight(context, picks.first, pickItems),
+                  if (widget.thenNowPair != null) _buildThenNowCard(context, widget.thenNowPair!),
                 ],
               ),
             ),
@@ -254,6 +261,15 @@ class _BestMomentsViewState extends State<BestMomentsView> {
                   ),
                   child: Text(widget.includeVideos ? 'Photos + Videos' : 'Photos Only'),
                 ),
+                if (widget.onExportEventPack != null && (widget.outcome?.picks.isNotEmpty ?? false))
+                  FButton(
+                    variant: .outline,
+                    size: .sm,
+                    mainAxisSize: .min,
+                    prefix: const Icon(FLucideIcons.download, size: 14),
+                    onPress: widget.onExportEventPack,
+                    child: const Text('Export Event Pack'),
+                  ),
                 if (widget.selectedPerson.isNotEmpty)
                   FButton(
                     variant: .ghost,
@@ -462,6 +478,15 @@ class _BestMomentsViewState extends State<BestMomentsView> {
                       onPress: () => widget.onInspectItem(pickItems, 0),
                       child: const Text('Preview & Zoom'),
                     ),
+                    if (widget.onOpenStatusCrop != null)
+                      FButton(
+                        variant: .outline,
+                        size: .sm,
+                        mainAxisSize: .min,
+                        prefix: const Icon(FLucideIcons.camera, size: 14),
+                        onPress: () => widget.onOpenStatusCrop!(item),
+                        child: const Text('9:16 / 1:1 Crop'),
+                      ),
                     FButton(
                       variant: item.triageStatus == 'keep' ? .secondary : .outline,
                       size: .sm,
@@ -491,6 +516,56 @@ class _BestMomentsViewState extends State<BestMomentsView> {
             ],
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildThenNowCard(BuildContext context, ThenNowPair pair) {
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+
+    return FCard(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: .start,
+          spacing: 10,
+          children: [
+            Text(
+              'Then vs Now • ${pair.yearsApart} year(s) apart',
+              style: typography.body.sm.copyWith(fontWeight: .w700),
+            ),
+            Row(
+              spacing: 12,
+              children: [
+                for (final (label, pick) in [
+                  ('Then (${formatShortDate(pair.earlier.item.dateIso)})', pair.earlier),
+                  ('Now (${formatShortDate(pair.recent.item.dateIso)})', pair.recent),
+                ])
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: .start,
+                      spacing: 6,
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: AspectRatio(
+                            aspectRatio: 16 / 9,
+                            child: Image.network(
+                              widget.thumbnailUrlBuilder(pick.item.uuid),
+                              fit: .cover,
+                              errorBuilder: (_, _, _) => ColoredBox(color: colors.muted),
+                            ),
+                          ),
+                        ),
+                        Text(label, style: typography.body.xs.copyWith(color: colors.mutedForeground)),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

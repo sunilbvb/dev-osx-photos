@@ -38,6 +38,11 @@ class PhotosApiClient {
   String videoUrl(String uuid, {bool download = true}) =>
       '$baseUrl/api/photos/$uuid/video?download=${download ? 1 : 0}';
 
+  String videoProxyUrl(String uuid) => '$baseUrl/api/photos/$uuid/video-proxy';
+
+  String statusCropUrl(String uuid, {String ratio = '9:16'}) =>
+      '$baseUrl/api/photos/$uuid/status-crop?ratio=${Uri.encodeQueryComponent(ratio)}';
+
   String storyboardUrl(String uuid) => '$baseUrl/api/photos/$uuid/storyboard';
 
   Future<LibrarySummary> getSummary() async {
@@ -397,6 +402,88 @@ class PhotosApiClient {
     );
     final json = await _requestJson('GET', uri.toString());
     return BestPhotosOutcome.fromJson(json);
+  }
+
+  Future<ThenNowPair?> getThenVsNow(String person) async {
+    final uri = Uri(
+      path: '/api/people/then-now',
+      queryParameters: {if (person.trim().isNotEmpty) 'person': person.trim()},
+    );
+    final json = await _requestJson('GET', uri.toString());
+    final raw = json['pair'];
+    if (raw is Map<String, dynamic>) {
+      return ThenNowPair.fromJson(raw);
+    }
+    return null;
+  }
+
+  Future<EventPackOutcome> createEventPack({
+    required String person,
+    required String theme,
+    String? cropRatio,
+    int limit = 12,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/memories/event-pack',
+      body: {
+        'person': person,
+        'theme': theme,
+        'limit': limit,
+        if (cropRatio != null && cropRatio.isNotEmpty) 'crop_ratio': cropRatio,
+      },
+    );
+    return EventPackOutcome.fromJson(json);
+  }
+
+  Future<String> exportLiveStill(String uuid) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/photos/$uuid/export-still',
+      body: const {},
+    );
+    return json['message']?.toString() ?? 'Exported still image.';
+  }
+
+  Future<ClusterListOutcome> getDuplicateVideos() async {
+    final json = await _requestJson('GET', '/api/videos/duplicates');
+    return ClusterListOutcome.fromJson(json);
+  }
+
+  Future<({int undoneCount, String? previousStatus, LibrarySummary summary})> undoLastTriage() async {
+    final json = await _requestJson('POST', '/api/triage/undo');
+    return (
+      undoneCount: (json['undone_count'] as num?)?.toInt() ?? 0,
+      previousStatus: json['previous_status'] as String?,
+      summary: LibrarySummary.fromJson(json['summary'] as Map<String, dynamic>),
+    );
+  }
+
+  Future<List<CleanupRuleSuggestion>> getCleanupRulesDryRun() async {
+    final json = await _requestJson('GET', '/api/cleanup/rules/dry-run');
+    final raw = (json['rules'] as List? ?? const []);
+    return raw.map((e) => CleanupRuleSuggestion.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<List<ScreenshotCategoryStats>> getScreenshotCategories() async {
+    final res = await sendHttpRequest(
+      method: 'GET',
+      url: '$baseUrl/api/screenshots/categories',
+    );
+    if (res.statusCode < 200 || res.statusCode >= 300 || res.body.isEmpty) {
+      return const [];
+    }
+    final decoded = jsonDecode(res.body);
+    if (decoded is! List) return const [];
+    return decoded
+        .whereType<Map<String, dynamic>>()
+        .map(ScreenshotCategoryStats.fromJson)
+        .toList();
+  }
+
+  Future<StorageBreakdown> getStorageBreakdown() async {
+    final json = await _requestJson('GET', '/api/analytics/storage-breakdown');
+    return StorageBreakdown.fromJson(json);
   }
 
   Future<VisualAskOutcome> askPhotosVisually({

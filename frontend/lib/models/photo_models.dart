@@ -1022,6 +1022,144 @@ class BestPhotosOutcome {
   );
 }
 
+class ThenNowPair {
+  final BestPhotoPick earlier;
+  final BestPhotoPick recent;
+  final int yearsApart;
+
+  const ThenNowPair({
+    required this.earlier,
+    required this.recent,
+    required this.yearsApart,
+  });
+
+  factory ThenNowPair.fromJson(Map<String, dynamic> json) => ThenNowPair(
+    earlier: BestPhotoPick.fromJson(json['earlier'] as Map<String, dynamic>),
+    recent: BestPhotoPick.fromJson(json['recent'] as Map<String, dynamic>),
+    yearsApart: (json['years_apart'] as num?)?.toInt() ?? 0,
+  );
+}
+
+class EventPackOutcome {
+  final String outputDir;
+  final int exportedCount;
+  final bool simulated;
+  final String message;
+
+  const EventPackOutcome({
+    required this.outputDir,
+    required this.exportedCount,
+    required this.simulated,
+    required this.message,
+  });
+
+  factory EventPackOutcome.fromJson(Map<String, dynamic> json) => EventPackOutcome(
+    outputDir: json['output_dir'] as String? ?? '',
+    exportedCount: (json['exported_count'] as num?)?.toInt() ?? 0,
+    simulated: json['simulated'] as bool? ?? false,
+    message: json['message'] as String? ?? '',
+  );
+}
+
+class CleanupRuleSuggestion {
+  final String ruleId;
+  final String title;
+  final String description;
+  final int count;
+  final int totalBytes;
+  final List<String> uuids;
+
+  const CleanupRuleSuggestion({
+    required this.ruleId,
+    required this.title,
+    required this.description,
+    required this.count,
+    required this.totalBytes,
+    this.uuids = const [],
+  });
+
+  factory CleanupRuleSuggestion.fromJson(Map<String, dynamic> json) => CleanupRuleSuggestion(
+    ruleId: json['rule_id'] as String? ?? '',
+    title: json['title'] as String? ?? '',
+    description: json['description'] as String? ?? '',
+    count: (json['count'] as num?)?.toInt() ?? 0,
+    totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+    uuids: (json['uuids'] as List? ?? const []).map((e) => e.toString()).toList(),
+  );
+}
+
+class ScreenshotCategoryStats {
+  final String category;
+  final String label;
+  final int count;
+  final int totalBytes;
+  final bool safeToClean;
+
+  const ScreenshotCategoryStats({
+    required this.category,
+    required this.label,
+    required this.count,
+    required this.totalBytes,
+    required this.safeToClean,
+  });
+
+  factory ScreenshotCategoryStats.fromJson(Map<String, dynamic> json) => ScreenshotCategoryStats(
+    category: json['category'] as String? ?? '',
+    label: json['label'] as String? ?? '',
+    count: (json['count'] as num?)?.toInt() ?? 0,
+    totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+    safeToClean: json['safe_to_clean'] as bool? ?? true,
+  );
+}
+
+class StorageBreakdownEntry {
+  final String key;
+  final String label;
+  final int count;
+  final int totalBytes;
+
+  const StorageBreakdownEntry({
+    required this.key,
+    required this.label,
+    required this.count,
+    required this.totalBytes,
+  });
+
+  factory StorageBreakdownEntry.fromJson(Map<String, dynamic> json) => StorageBreakdownEntry(
+    key: json['key'] as String? ?? '',
+    label: json['label'] as String? ?? '',
+    count: (json['count'] as num?)?.toInt() ?? 0,
+    totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+  );
+}
+
+class StorageBreakdown {
+  final int totalBytes;
+  final List<StorageBreakdownEntry> byMediaType;
+  final List<StorageBreakdownEntry> byBucket;
+  final List<StorageBreakdownEntry> topAlbums;
+
+  const StorageBreakdown({
+    this.totalBytes = 0,
+    this.byMediaType = const [],
+    this.byBucket = const [],
+    this.topAlbums = const [],
+  });
+
+  factory StorageBreakdown.fromJson(Map<String, dynamic> json) => StorageBreakdown(
+    totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+    byMediaType: (json['by_media_type'] as List? ?? const [])
+        .map((e) => StorageBreakdownEntry.fromJson(e as Map<String, dynamic>))
+        .toList(),
+    byBucket: (json['by_bucket'] as List? ?? const [])
+        .map((e) => StorageBreakdownEntry.fromJson(e as Map<String, dynamic>))
+        .toList(),
+    topAlbums: (json['top_albums'] as List? ?? const [])
+        .map((e) => StorageBreakdownEntry.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
 String formatBytes(int bytes) {
   if (bytes <= 0) return '0 MB';
   const kb = 1024;

@@ -12,6 +12,9 @@ class AnalyticsGoalView extends StatefulWidget {
   final VisualStats? visualStats;
   final VisualIndexJobStatus? indexJob;
   final List<SmartRecipe> recipes;
+  final StorageBreakdown? storageBreakdown;
+  final List<CleanupRuleSuggestion> cleanupRules;
+  final List<ScreenshotCategoryStats> screenshotCategories;
   final bool loading;
   final ValueChanged<String> onSelectYear;
   final ValueChanged<TripSummary> onSelectTrip;
@@ -21,6 +24,7 @@ class AnalyticsGoalView extends StatefulWidget {
   final ValueChanged<String>? onRunRecipeQuery;
   final Future<void> Function(int recipeId)? onDeleteRecipe;
   final VoidCallback? onExportAuditCsv;
+  final Future<void> Function(List<String> uuids)? onApplyRuleTrash;
   final Future<void> Function(
     double targetGb,
     bool videos,
@@ -40,6 +44,9 @@ class AnalyticsGoalView extends StatefulWidget {
     this.visualStats,
     this.indexJob,
     this.recipes = const [],
+    this.storageBreakdown,
+    this.cleanupRules = const [],
+    this.screenshotCategories = const [],
     required this.loading,
     required this.onSelectYear,
     required this.onSelectTrip,
@@ -49,6 +56,7 @@ class AnalyticsGoalView extends StatefulWidget {
     this.onRunRecipeQuery,
     this.onDeleteRecipe,
     this.onExportAuditCsv,
+    this.onApplyRuleTrash,
     required this.onGeneratePlan,
     required this.onMarkPlanTrash,
     super.key,
@@ -99,6 +107,9 @@ class _AnalyticsGoalViewState extends State<AnalyticsGoalView> {
         spacing: 16,
         children: [
           _buildIndexerCard(context),
+          if (widget.storageBreakdown != null) _buildStorageBreakdownCard(context, widget.storageBreakdown!),
+          if (widget.cleanupRules.isNotEmpty) _buildCleanupRulesCard(context),
+          if (widget.screenshotCategories.isNotEmpty) _buildScreenshotCategoriesCard(context),
           if (widget.recipes.isNotEmpty) _buildRecipesCard(context),
           FCard(
             child: Padding(
@@ -529,6 +540,130 @@ class _AnalyticsGoalViewState extends State<AnalyticsGoalView> {
                     ),
                 ],
               ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStorageBreakdownCard(BuildContext context, StorageBreakdown bd) {
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+    final total = bd.totalBytes > 0 ? bd.totalBytes : 1;
+
+    return FCard(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: .start,
+          spacing: 10,
+          children: [
+            Text(
+              'Disk Usage Breakdown (${formatBytes(bd.totalBytes)})',
+              style: typography.display.sm.copyWith(fontWeight: .w700),
+            ),
+            for (final entry in bd.byBucket.take(6))
+              Column(
+                crossAxisAlignment: .start,
+                spacing: 4,
+                children: [
+                  Row(
+                    mainAxisAlignment: .spaceBetween,
+                    children: [
+                      Text('${entry.label} (${entry.count})', style: typography.body.xs),
+                      Text(
+                        '${formatBytes(entry.totalBytes)} (${(entry.totalBytes * 100 / total).toStringAsFixed(1)}%)',
+                        style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                      ),
+                    ],
+                  ),
+                  FDeterminateProgress(value: (entry.totalBytes / total).clamp(0.0, 1.0)),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCleanupRulesCard(BuildContext context) {
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+
+    return FCard(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: .start,
+          spacing: 10,
+          children: [
+            Text('Automated Cleanup Rules (Dry-Run)', style: typography.display.sm.copyWith(fontWeight: .w700)),
+            for (final rule in widget.cleanupRules)
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: colors.border),
+                  color: colors.background,
+                ),
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 6,
+                  alignment: .spaceBetween,
+                  crossAxisAlignment: .center,
+                  children: [
+                    Column(
+                      crossAxisAlignment: .start,
+                      spacing: 2,
+                      children: [
+                        Text(rule.title, style: typography.body.sm.copyWith(fontWeight: .w600)),
+                        Text(
+                          '${rule.count} item(s) • ${formatBytes(rule.totalBytes)} — ${rule.description}',
+                          style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                        ),
+                      ],
+                    ),
+                    if (rule.uuids.isNotEmpty && widget.onApplyRuleTrash != null)
+                      FButton(
+                        variant: .outline,
+                        size: .xs,
+                        mainAxisSize: .min,
+                        onPress: () => widget.onApplyRuleTrash!(rule.uuids),
+                        child: Text('Mark ${rule.uuids.length} Trash'),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildScreenshotCategoriesCard(BuildContext context) {
+    final typography = context.theme.typography;
+    return FCard(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: .start,
+          spacing: 10,
+          children: [
+            Text('Screenshot Auto-Categories', style: typography.display.sm.copyWith(fontWeight: .w700)),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final cat in widget.screenshotCategories)
+                  FBadge(
+                    variant: cat.safeToClean ? .outline : .secondary,
+                    child: Text(
+                      '${cat.label}: ${cat.count} (${formatBytes(cat.totalBytes)})'
+                      '${cat.safeToClean ? '' : ' • Protected'}',
+                    ),
+                  ),
+              ],
+            ),
           ],
         ),
       ),

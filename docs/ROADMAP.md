@@ -35,3 +35,10 @@
 - [x] **Background Visual Indexer & Live Coverage UI:** Daemon-threaded indexer (`indexer.py`) with `Index 100` / `Index 500` / `Index All Cached` / `Stop`, live ETA, and clickable tag pills
 - [x] **Smart Cleanup Recipes:** Seeded and user-saved 1-click NL cleanup queries (`/api/recipes` + `Save Recipe` in Smart Search)
 - [x] **Side-by-Side Twin Compare:** Compare same-window shots directly from the detail modal with `Recommended Keep` scoring and instant Keep/Trash/Delete actions
+
+## Phase 7 — Best Moments, Instant Proxy, Smart Automation & Shortcuts (Implemented)
+- [x] **Best Moments & Status Picks:** Rank flattering, sharp, smiling photos per person (`GET /api/people/best`) with `#1 Top Pick` spotlight card, live name filtering, and `Photos + Videos` toggle
+- [x] **Memories & Sharing Suite:** Face-centered `9:16` / `1:1` / `4:5` smart status crops (`/api/photos/{uuid}/status-crop`), grid collage generator (`/api/memories/collage`), Birthday/Event Pack folder export (`/api/memories/event-pack`), and `Then vs Now` pairings (`/api/people/then-now`)
+- [x] **Video Proxy, Still Export & Duplicate Videos:** On-demand 720p H.264 MP4 proxy cache (`/api/photos/{uuid}/video-proxy`), safe Live Photo still export (`/api/photos/{uuid}/export-still`), and duplicate video detection (`/api/videos/duplicates`)
+- [x] **Triage Undo, Cleanup Rules & Screenshot Auto-Categories:** Persistent `triage_history` undo stack (`POST /api/triage/undo`), dry-run automated cleanup rules (`/api/cleanup/rules/dry-run`), OCR screenshot categorization (`/api/screenshots/categories`), and visual disk usage breakdown (`/api/analytics/storage-breakdown`)
+- [x] **Power-User UX:** `⌘K` Command Palette, `?` Keyboard Shortcuts cheat sheet, centered/cursor-anchored trackpad pinch zoom, and Quick Delete preference

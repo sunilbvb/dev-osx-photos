@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/photo_models.dart';
 import '../services/pinch_zoom_bridge.dart';
+import 'status_crop_dialog.dart';
 import 'twin_compare_dialog.dart';
 import 'video_player_view.dart';
 import 'video_rescue_dialog.dart';
@@ -18,7 +19,9 @@ class PhotoDetailDialog extends StatefulWidget {
   final String Function(String uuid) thumbnailUrlBuilder;
   final String Function(String uuid, {bool download}) fullImageUrlBuilder;
   final String Function(String uuid) videoUrlBuilder;
+  final String Function(String uuid)? videoProxyUrlBuilder;
   final String Function(String uuid) storyboardUrlBuilder;
+  final String Function(String uuid, {String ratio})? statusCropUrlBuilder;
   final Future<void> Function(String uuid, String status) onSetTriage;
   final Future<bool> Function(PhotoItem item) onDeleteItem;
   final Future<void> Function(String uuid) onOpenInPhotos;
@@ -26,6 +29,7 @@ class PhotoDetailDialog extends StatefulWidget {
   final Future<VideoRescueOutcome> Function(PhotoItem item, String destDir, bool compress1080p)
       onRescueVideo;
   final Future<TwinCompareOutcome> Function(String uuid)? onLoadTwins;
+  final Future<String> Function(String uuid)? onExportLiveStill;
 
   const PhotoDetailDialog({
     required this.items,
@@ -35,13 +39,16 @@ class PhotoDetailDialog extends StatefulWidget {
     required this.thumbnailUrlBuilder,
     required this.fullImageUrlBuilder,
     required this.videoUrlBuilder,
+    this.videoProxyUrlBuilder,
     required this.storyboardUrlBuilder,
+    this.statusCropUrlBuilder,
     required this.onSetTriage,
     required this.onDeleteItem,
     required this.onOpenInPhotos,
     required this.onAnalyzeItem,
     required this.onRescueVideo,
     this.onLoadTwins,
+    this.onExportLiveStill,
     super.key,
   });
 
@@ -367,6 +374,41 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                     const SizedBox(width: 6),
                   ],
                   if (item.mediaType == 'photo') ...[
+                    if (widget.statusCropUrlBuilder != null) ...[
+                      FButton(
+                        variant: .outline,
+                        size: .xs,
+                        mainAxisSize: .min,
+                        prefix: const Icon(FLucideIcons.camera, size: 13),
+                        onPress: () => showFDialog<void>(
+                          context: context,
+                          builder: (ctx, _, _) => StatusCropDialog(
+                            item: item,
+                            statusCropUrlBuilder: widget.statusCropUrlBuilder!,
+                          ),
+                        ),
+                        child: const Text('Crop'),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    if (item.isLivePhoto && widget.onExportLiveStill != null) ...[
+                      FButton(
+                        variant: .outline,
+                        size: .xs,
+                        mainAxisSize: .min,
+                        onPress: () async {
+                          final msg = await widget.onExportLiveStill!(item.uuid);
+                          if (!context.mounted) return;
+                          showFToast(
+                            context: context,
+                            icon: const Icon(FLucideIcons.check),
+                            title: Text(msg),
+                          );
+                        },
+                        child: const Text('Save Still'),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
                     FButton(
                       variant: .outline,
                       size: .xs,
@@ -674,7 +716,9 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
 
     if (item.mediaType == 'video' && _playingVideo) {
       return VideoPlayerView(
-        videoUrl: widget.videoUrlBuilder(item.uuid),
+        videoUrl: widget.videoProxyUrlBuilder != null
+            ? widget.videoProxyUrlBuilder!(item.uuid)
+            : widget.videoUrlBuilder(item.uuid),
         posterUrl: widget.thumbnailUrlBuilder(item.uuid),
       );
     }
