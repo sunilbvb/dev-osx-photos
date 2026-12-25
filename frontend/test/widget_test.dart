@@ -11,6 +11,7 @@ import 'package:dev_osx_photos/widgets/best_moments_view.dart';
 import 'package:dev_osx_photos/widgets/clusters_view.dart';
 import 'package:dev_osx_photos/widgets/discover_backup_view.dart';
 import 'package:dev_osx_photos/widgets/photo_card.dart';
+import 'package:dev_osx_photos/widgets/studio_view.dart';
 import 'package:dev_osx_photos/widgets/upload_photos_view.dart';
 
 class _FakeApiClient extends PhotosApiClient {
@@ -389,5 +390,56 @@ void main() {
     expect(find.text('Places & Locations (1)'), findsOneWidget);
     expect(find.text('Incremental SSD / Folder Backup (YYYY/MM)'), findsOneWidget);
     expect(find.text('Protected Vault — Sensitive Docs & Receipts'), findsOneWidget);
+  });
+
+  testWidgets('StudioView renders together, storyteller, auto-organize, and cache cards', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: FScaffold(
+          child: StudioView(
+            persons: const [PersonSummary(name: 'Maya', totalCount: 10, totalBytes: 50000000)],
+            albumSuggestions: const AlbumSuggestionsOutcome(
+              totalUnAlbumed: 5,
+              suggestions: [
+                SuggestedAlbum(
+                  suggestionId: 's1',
+                  title: 'Receipts & Important Docs',
+                  reason: 'OCR',
+                  count: 2,
+                  totalBytes: 4000000,
+                ),
+              ],
+            ),
+            cacheStats: const CacheStats(
+              totalBytes: 2048000,
+              buckets: [
+                CacheBucketStats(
+                  bucket: 'videos',
+                  label: 'Video Proxies',
+                  fileCount: 1,
+                  totalBytes: 2048000,
+                ),
+              ],
+            ),
+            deleteReadiness: const DeleteReadiness(totalCount: 3, safeScore: 95, flaggedCount: 0),
+            loading: false,
+            thumbnailUrlBuilder: (_) => '',
+            onLoadTogether: (_) async {},
+            onGenerateStory: (_, _) async {},
+            onClearCache: (_) async {},
+            onInspectItem: (_, _) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Together With (Shared Memories & Timeline)'), findsOneWidget);
+    expect(find.text('Memory Storyteller (Auto Recap)'), findsOneWidget);
+    expect(find.text('Auto-Organize Inbox (Suggested Albums)'), findsOneWidget);
+    expect(find.text('Safe Delete Readiness & Local Cache Manager'), findsOneWidget);
   });
 }

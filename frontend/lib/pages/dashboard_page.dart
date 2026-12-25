@@ -18,6 +18,7 @@ import '../widgets/photo_detail_dialog.dart';
 import '../widgets/shortcuts_dialog.dart';
 import '../widgets/stage_album_dialog.dart';
 import '../widgets/status_crop_dialog.dart';
+import '../widgets/studio_view.dart';
 import '../widgets/thresholds_dialog.dart';
 import '../widgets/upload_photos_view.dart';
 
@@ -100,6 +101,13 @@ class _DashboardPageState extends State<DashboardPage> {
   VaultDocsOutcome? _vaultDocs;
   BackupPlanOutcome? _backupPlan;
   bool _discoverLoading = false;
+
+  TogetherWithOutcome? _together;
+  AlbumSuggestionsOutcome? _albumSuggestions;
+  MemoryStoryOutcome? _memoryStory;
+  CacheStats? _cacheStats;
+  DeleteReadiness? _deleteReadiness;
+  bool _studioLoading = false;
 
   bool _loading = true;
   bool _scanning = false;
@@ -1118,6 +1126,81 @@ class _DashboardPageState extends State<DashboardPage> {
       _fetchBestPhotos(_bestPersonQuery);
     } else if (section == 'discover' && _summary.sourceMode != 'unscanned') {
       _fetchDiscoverData();
+    } else if (section == 'studio' && _summary.sourceMode != 'unscanned') {
+      _fetchStudioData();
+    }
+  }
+
+  Future<void> _fetchStudioData() async {
+    setState(() => _studioLoading = true);
+    try {
+      final results = await Future.wait<Object?>([
+        _api.getAlbumSuggestions(),
+        _api.getCacheStats(),
+        _api.getDeleteReadiness(),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _albumSuggestions = results[0]! as AlbumSuggestionsOutcome;
+        _cacheStats = results[1]! as CacheStats;
+        _deleteReadiness = results[2]! as DeleteReadiness;
+        _studioLoading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _studioLoading = false);
+    }
+  }
+
+  Future<void> _loadTogether(List<String> persons) async {
+    try {
+      final res = await _api.getTogetherPhotos(persons);
+      if (!mounted) return;
+      setState(() => _together = res);
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Could not load shared memories'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  Future<void> _generateStory(String person, String title) async {
+    try {
+      final res = await _api.createMemoryStory(person: person, title: title);
+      if (!mounted) return;
+      setState(() => _memoryStory = res);
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Story generation failed'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  Future<void> _clearCacheBuckets(List<String> buckets) async {
+    try {
+      final res = await _api.clearCache(buckets);
+      if (!mounted) return;
+      setState(() => _cacheStats = res.stats);
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.check),
+        title: Text('Cleared ${res.clearedFiles} cache file(s) (${formatBytes(res.reclaimedBytes)})'),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Cache clear failed'),
+        description: Text(e.toString()),
+      );
     }
   }
 
@@ -1567,6 +1650,12 @@ class _DashboardPageState extends State<DashboardPage> {
               selected: _activeSection == 'discover',
               onPress: () => _switchSection('discover'),
             ),
+            FSidebarItem(
+              icon: const Icon(FLucideIcons.wandSparkles),
+              label: const Text('Studio & Tools'),
+              selected: _activeSection == 'studio',
+              onPress: () => _switchSection('studio'),
+            ),
           ],
         ),
         FSidebarGroup(
@@ -1713,6 +1802,7 @@ class _DashboardPageState extends State<DashboardPage> {
           : 'Best Photos of $_bestPersonQuery',
       'upload' => 'Upload to iCloud Photos',
       'discover' => 'Discover, Vault & Backup',
+      'studio' => 'Studio, Stories & Smart Tools',
       _ => _selectedAlbum == 'all'
           ? '${bucketTitle(_bucket)} ($_totalFiltered)'
           : '$_selectedAlbum — ${bucketTitle(_bucket)} ($_totalFiltered)',
@@ -1834,6 +1924,23 @@ class _DashboardPageState extends State<DashboardPage> {
           deleteLocalAfterImport: deleteLocalAfterImport,
         ),
         thumbnailUrlBuilder: _api.thumbnailUrl,
+      );
+    }
+
+    if (_activeSection == 'studio') {
+      return StudioView(
+        persons: _facets.persons,
+        together: _together,
+        albumSuggestions: _albumSuggestions,
+        story: _memoryStory,
+        cacheStats: _cacheStats,
+        deleteReadiness: _deleteReadiness,
+        loading: _studioLoading,
+        thumbnailUrlBuilder: _api.thumbnailUrl,
+        onLoadTogether: _loadTogether,
+        onGenerateStory: _generateStory,
+        onClearCache: _clearCacheBuckets,
+        onInspectItem: _openDetailForList,
       );
     }
 

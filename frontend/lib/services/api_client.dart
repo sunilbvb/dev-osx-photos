@@ -561,6 +561,65 @@ class PhotosApiClient {
     return BackupRunOutcome.fromJson(json);
   }
 
+  Future<TogetherWithOutcome> getTogetherPhotos(List<String> persons, {int limit = 36}) async {
+    final uri = Uri(
+      path: '/api/people/together',
+      queryParameters: {
+        'persons': persons.join(','),
+        'limit': '$limit',
+      },
+    );
+    final json = await _requestJson('GET', uri.toString());
+    return TogetherWithOutcome.fromJson(json);
+  }
+
+  Future<AlbumSuggestionsOutcome> getAlbumSuggestions() async {
+    final json = await _requestJson('GET', '/api/albums/suggestions');
+    return AlbumSuggestionsOutcome.fromJson(json);
+  }
+
+  Future<MemoryStoryOutcome> createMemoryStory({
+    String person = '',
+    String title = 'Memory Highlights',
+    int limit = 8,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/memories/story',
+      body: {'person': person, 'title': title, 'limit': limit},
+    );
+    return MemoryStoryOutcome.fromJson(json);
+  }
+
+  Future<CacheStats> getCacheStats() async {
+    final json = await _requestJson('GET', '/api/cache/stats');
+    return CacheStats.fromJson(json);
+  }
+
+  Future<({int clearedFiles, int reclaimedBytes, CacheStats stats})> clearCache(
+    List<String> buckets,
+  ) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/cache/clear',
+      body: {'buckets': buckets},
+    );
+    return (
+      clearedFiles: (json['cleared_files'] as num?)?.toInt() ?? 0,
+      reclaimedBytes: (json['reclaimed_bytes'] as num?)?.toInt() ?? 0,
+      stats: CacheStats.fromJson(json['stats'] as Map<String, dynamic>),
+    );
+  }
+
+  Future<DeleteReadiness> getDeleteReadiness({List<String> uuids = const []}) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/delete/readiness',
+      body: {'uuids': uuids},
+    );
+    return DeleteReadiness.fromJson(json);
+  }
+
   Future<VisualAskOutcome> askPhotosVisually({
     required String question,
     required AiConfig config,

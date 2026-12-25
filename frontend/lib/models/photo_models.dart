@@ -1444,6 +1444,176 @@ class VaultDocsOutcome {
   );
 }
 
+class TogetherWithOutcome {
+  final List<String> persons;
+  final int totalShared;
+  final Map<String, int> yearCounts;
+  final List<BestPhotoPick> picks;
+
+  const TogetherWithOutcome({
+    this.persons = const [],
+    this.totalShared = 0,
+    this.yearCounts = const {},
+    this.picks = const [],
+  });
+
+  factory TogetherWithOutcome.fromJson(Map<String, dynamic> json) {
+    final rawYears = json['year_counts'];
+    final years = <String, int>{};
+    if (rawYears is Map) {
+      for (final e in rawYears.entries) {
+        if (e.value is num) years[e.key.toString()] = (e.value as num).toInt();
+      }
+    }
+    return TogetherWithOutcome(
+      persons: (json['persons'] as List? ?? const []).map((e) => e.toString()).toList(),
+      totalShared: (json['total_shared'] as num?)?.toInt() ?? 0,
+      yearCounts: years,
+      picks: (json['picks'] as List? ?? const [])
+          .map((e) => BestPhotoPick.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
+class SuggestedAlbum {
+  final String suggestionId;
+  final String title;
+  final String reason;
+  final int count;
+  final int totalBytes;
+  final List<String> uuids;
+
+  const SuggestedAlbum({
+    required this.suggestionId,
+    required this.title,
+    required this.reason,
+    required this.count,
+    required this.totalBytes,
+    this.uuids = const [],
+  });
+
+  factory SuggestedAlbum.fromJson(Map<String, dynamic> json) => SuggestedAlbum(
+    suggestionId: json['suggestion_id'] as String? ?? '',
+    title: json['title'] as String? ?? '',
+    reason: json['reason'] as String? ?? '',
+    count: (json['count'] as num?)?.toInt() ?? 0,
+    totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+    uuids: (json['uuids'] as List? ?? const []).map((e) => e.toString()).toList(),
+  );
+}
+
+class AlbumSuggestionsOutcome {
+  final int totalUnAlbumed;
+  final List<SuggestedAlbum> suggestions;
+
+  const AlbumSuggestionsOutcome({
+    this.totalUnAlbumed = 0,
+    this.suggestions = const [],
+  });
+
+  factory AlbumSuggestionsOutcome.fromJson(Map<String, dynamic> json) => AlbumSuggestionsOutcome(
+    totalUnAlbumed: (json['total_un_albumed'] as num?)?.toInt() ?? 0,
+    suggestions: (json['suggestions'] as List? ?? const [])
+        .map((e) => SuggestedAlbum.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
+class MemoryStoryChapter {
+  final String caption;
+  final PhotoItem item;
+  final int beautyScore;
+
+  const MemoryStoryChapter({
+    required this.caption,
+    required this.item,
+    required this.beautyScore,
+  });
+
+  factory MemoryStoryChapter.fromJson(Map<String, dynamic> json) => MemoryStoryChapter(
+    caption: json['caption'] as String? ?? '',
+    item: PhotoItem.fromJson(json['item'] as Map<String, dynamic>),
+    beautyScore: (json['beauty_score'] as num?)?.toInt() ?? 0,
+  );
+}
+
+class MemoryStoryOutcome {
+  final String title;
+  final String summary;
+  final List<MemoryStoryChapter> chapters;
+
+  const MemoryStoryOutcome({
+    required this.title,
+    required this.summary,
+    this.chapters = const [],
+  });
+
+  factory MemoryStoryOutcome.fromJson(Map<String, dynamic> json) => MemoryStoryOutcome(
+    title: json['title'] as String? ?? '',
+    summary: json['summary'] as String? ?? '',
+    chapters: (json['chapters'] as List? ?? const [])
+        .map((e) => MemoryStoryChapter.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
+class CacheBucketStats {
+  final String bucket;
+  final String label;
+  final int fileCount;
+  final int totalBytes;
+
+  const CacheBucketStats({
+    required this.bucket,
+    required this.label,
+    required this.fileCount,
+    required this.totalBytes,
+  });
+
+  factory CacheBucketStats.fromJson(Map<String, dynamic> json) => CacheBucketStats(
+    bucket: json['bucket'] as String? ?? '',
+    label: json['label'] as String? ?? '',
+    fileCount: (json['file_count'] as num?)?.toInt() ?? 0,
+    totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+  );
+}
+
+class CacheStats {
+  final int totalBytes;
+  final List<CacheBucketStats> buckets;
+
+  const CacheStats({this.totalBytes = 0, this.buckets = const []});
+
+  factory CacheStats.fromJson(Map<String, dynamic> json) => CacheStats(
+    totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+    buckets: (json['buckets'] as List? ?? const [])
+        .map((e) => CacheBucketStats.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
+class DeleteReadiness {
+  final int totalCount;
+  final int safeScore;
+  final int flaggedCount;
+  final List<String> warnings;
+
+  const DeleteReadiness({
+    this.totalCount = 0,
+    this.safeScore = 100,
+    this.flaggedCount = 0,
+    this.warnings = const [],
+  });
+
+  factory DeleteReadiness.fromJson(Map<String, dynamic> json) => DeleteReadiness(
+    totalCount: (json['total_count'] as num?)?.toInt() ?? 0,
+    safeScore: (json['safe_score'] as num?)?.toInt() ?? 100,
+    flaggedCount: (json['flagged_count'] as num?)?.toInt() ?? 0,
+    warnings: (json['warnings'] as List? ?? const []).map((e) => e.toString()).toList(),
+  );
+}
+
 String formatBytes(int bytes) {
   if (bytes <= 0) return '0 MB';
   const kb = 1024;
