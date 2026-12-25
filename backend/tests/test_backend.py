@@ -840,6 +840,51 @@ class ApiAndCacheTests(unittest.TestCase):
             self.assertEqual(committed.replaced_count, 1)
             self.assertIn("Uploaded Test", committed.message)
 
+    def test_phase8_discover_backup_vault_forecast_and_zip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = create_app(cache_path=tmp_path / "phase8.db")
+            scan_fn = _route_endpoint(app, "/api/scan", "POST")
+            otd_fn = _route_endpoint(app, "/api/memories/on-this-day", "GET")
+            places_fn = _route_endpoint(app, "/api/places/summary", "GET")
+            forecast_fn = _route_endpoint(app, "/api/analytics/forecast", "GET")
+            vault_fn = _route_endpoint(app, "/api/vault/docs", "GET")
+            vault_bak_fn = _route_endpoint(app, "/api/vault/backup", "POST")
+            bak_plan_fn = _route_endpoint(app, "/api/backup/plan", "POST")
+            bak_run_fn = _route_endpoint(app, "/api/backup/run", "POST")
+            zip_fn = _route_endpoint(app, "/api/export/zip", "POST")
+
+            from backend.models import BackupPlanRequest, ExportZipRequest
+
+            scan_fn(ScanRequest(mode="demo"))
+            otd = otd_fn(month_day="01-12")
+            self.assertEqual(otd.month_day, "01-12")
+
+            places = places_fn(limit=20)
+            self.assertGreaterEqual(len(places.places), 1)
+
+            fc = forecast_fn()
+            self.assertGreater(fc.current_bytes, 0)
+            self.assertTrue(bool(fc.next_tier_label))
+            self.assertGreaterEqual(len(fc.monthly_trend), 1)
+
+            vault = vault_fn(limit=20)
+            self.assertGreaterEqual(vault.total_count, 0)
+            vb = vault_bak_fn(BackupPlanRequest(dest_dir=str(tmp_path / "vault_bak")))
+            self.assertTrue(vb.simulated)
+
+            plan1 = bak_plan_fn(BackupPlanRequest(dest_dir=str(tmp_path / "ssd_bak")))
+            self.assertGreater(plan1.unbacked_count, 0)
+            run1 = bak_run_fn(BackupPlanRequest(dest_dir=str(tmp_path / "ssd_bak"), limit=5))
+            self.assertEqual(run1.backed_up_count, 5)
+            plan2 = bak_plan_fn(BackupPlanRequest(dest_dir=str(tmp_path / "ssd_bak")))
+            self.assertEqual(plan2.already_backed_count, 5)
+            self.assertEqual(plan2.unbacked_count, plan1.unbacked_count - 5)
+
+            zresp = zip_fn(ExportZipRequest(person="maya", limit=4))
+            self.assertEqual(zresp.media_type, "application/zip")
+            self.assertGreater(len(zresp.body), 200)
+
 
 if __name__ == "__main__":
     unittest.main()

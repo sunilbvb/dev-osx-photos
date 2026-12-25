@@ -13,9 +13,13 @@ from backend.models import (
     CleanupRuleSuggestion,
     FacetsResponse,
     LibrarySummary,
+    MonthlyGrowthPoint,
+    OnThisDayResponse,
+    OnThisDayYearGroup,
     PersonSummary,
     PhotoCluster,
     PhotoItem,
+    PlaceSummary,
     QualityBucket,
     QualityTier,
     ScoreBreakdown,
@@ -24,6 +28,7 @@ from backend.models import (
     SortOption,
     StorageBreakdownEntry,
     StorageBreakdownResponse,
+    StorageForecastResponse,
     TierStats,
     TriageStatus,
     UploadDuplicateMatch,
@@ -165,6 +170,13 @@ class LibraryCache:
                     created_at TEXT NOT NULL,
                     new_status TEXT NOT NULL,
                     prev_json TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS backup_log (
+                    uuid TEXT PRIMARY KEY,
+                    dest_dir TEXT NOT NULL,
+                    backed_up_at TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_photos_bucket ON photos(quality_bucket);
@@ -865,6 +877,174 @@ class LibraryCache:
                     match_reason="Same filename (different file size)",
                 )
         return None
+
+    def get_on_this_day(self, *, month_day: str | None = None) -> OnThisDayResponse:
+        """Return photos taken on today's MM-DD across previous years."""
+        today = datetime.now(timezone.utc)
+        target_md = month_day or today.strftime("%m-%d")
+        current_year = str(today.year)
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM photos
+                WHERE media_type = 'photo' AND substr(date_iso, 6, 5) = ?
+                ORDER BY date_iso DESC
+                """,
+                (target_md,),
+            ).fetchall()
+
+        by_year: dict[str, list[PhotoItem]] = {}
+        for row in rows:
+            item = self._row_to_item(row)
+            yr = item.date_iso[:4] if len(item.date_iso) >= 4 else ""
+            if not yr or (month_day is None and yr == current_year):
+                continue
+            by_year.setdefault(yr, []).append(item)
+
+        groups = [
+            OnThisDayYearGroup(year=yr, items=items[:12])
+            for yr, items in sorted(by_year.items(), reverse=True)
+        ]
+        total = sum(len(g.items) for g in groups)
+        return OnThisDayResponse(month_day=target_md, total_items=total, groups=groups)
+
+    def get_places_summary(self, *, limit: int = 30) -> list[PlaceSummary]:
+        """Aggregate photo/video counts, bytes, and coordinates by recognized place."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT place_name,
+                       COUNT(*) AS cnt,
+                       COALESCE(SUM(size_bytes), 0) AS total_bytes,
+                       COALESCE(SUM(CASE WHEN quality_bucket != 'keeper' THEN size_bytes ELSE 0 END), 0) AS rec_bytes,
+                       AVG(latitude) AS avg_lat,
+                       AVG(longitude) AS avg_lon
+                FROM photos
+                WHERE place_name IS NOT NULL AND place_name != ''
+                GROUP BY place_name
+                ORDER BY total_bytes DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+
+        return [
+            PlaceSummary(
+                place_name=str(r["place_name"]),
+                count=int(r["cnt"]),
+                total_bytes=int(r["total_bytes"]),
+                recoverable_bytes=int(r["rec_bytes"]),
+                latitude=float(r["avg_lat"]) if r["avg_lat"] is not None else None,
+                longitude=float(r["avg_lon"]) if r["avg_lon"] is not None else None,
+            )
+            for r in rows
+        ]
+
+    def get_storage_forecast(self) -> StorageForecastResponse:
+        """Compute monthly growth trend and projected months until next iCloud tier."""
+        with self._connect() as conn:
+            total_row = conn.execute(
+                "SELECT COALESCE(SUM(size_bytes), 0) AS total FROM photos"
+            ).fetchone()
+            month_rows = conn.execute(
+                """
+                SELECT substr(date_iso, 1, 7) AS ym,
+                       COUNT(*) AS cnt,
+                       COALESCE(SUM(size_bytes), 0) AS added
+                FROM photos
+                WHERE length(date_iso) >= 7
+                GROUP BY ym
+                ORDER BY ym DESC
+                LIMIT 12
+                """
+            ).fetchall()
+
+        current_bytes = int(total_row["total"] or 0) if total_row else 0
+        trend = [
+            MonthlyGrowthPoint(month=str(r["ym"]), count=int(r["cnt"]), added_bytes=int(r["added"]))
+            for r in reversed(month_rows)
+        ]
+        recent = trend[-6:] if trend else []
+        avg_monthly = int(sum(p.added_bytes for p in recent) / len(recent)) if recent else 0
+
+        gb = 1024 ** 3
+        tiers = [
+            ("50 GB", 50 * gb),
+            ("200 GB", 200 * gb),
+            ("2 TB", 2048 * gb),
+            ("6 TB", 6144 * gb),
+            ("12 TB", 12288 * gb),
+        ]
+        next_label, next_bytes = tiers[-1]
+        for label, limit_b in tiers:
+            if current_bytes < limit_b:
+                next_label, next_bytes = label, limit_b
+                break
+
+        months_until = None
+        if avg_monthly > 0 and current_bytes < next_bytes:
+            months_until = round((next_bytes - current_bytes) / avg_monthly, 1)
+
+        return StorageForecastResponse(
+            current_bytes=current_bytes,
+            avg_monthly_bytes=avg_monthly,
+            next_tier_label=next_label,
+            next_tier_bytes=next_bytes,
+            months_until_full=months_until,
+            monthly_trend=trend,
+        )
+
+    def get_vault_docs(self, *, limit: int = 80) -> list[PhotoItem]:
+        """Return OCR-detected sensitive documents (IDs, passports, receipts, tickets)."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM photos
+                WHERE (doc_category IS NOT NULL AND doc_category != '')
+                   OR LOWER(COALESCE(ocr_text, '')) LIKE '%passport%'
+                   OR LOWER(COALESCE(ocr_text, '')) LIKE '%receipt%'
+                   OR LOWER(COALESCE(ocr_text, '')) LIKE '%invoice%'
+                   OR LOWER(COALESCE(ocr_text, '')) LIKE '%ticket%'
+                   OR LOWER(COALESCE(ocr_text, '')) LIKE '%aadhaar%'
+                   OR LOWER(COALESCE(ocr_text, '')) LIKE '%license%'
+                ORDER BY date_iso DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        return [self._row_to_item(r) for r in rows]
+
+    def get_backup_plan(self, *, dest_dir: str) -> tuple[int, int, int, list[PhotoItem]]:
+        """Return (unbacked_count, unbacked_bytes, already_backed_count, unbacked_items)."""
+        with self._connect() as conn:
+            backed_rows = conn.execute(
+                "SELECT uuid FROM backup_log WHERE dest_dir = ?",
+                (dest_dir,),
+            ).fetchall()
+            backed = {str(r["uuid"]) for r in backed_rows}
+            photo_rows = conn.execute("SELECT * FROM photos ORDER BY date_iso DESC").fetchall()
+
+        unbacked: list[PhotoItem] = []
+        for row in photo_rows:
+            item = self._row_to_item(row)
+            if item.uuid not in backed:
+                unbacked.append(item)
+        return len(unbacked), sum(i.size_bytes for i in unbacked), len(backed), unbacked
+
+    def record_backup_items(self, *, dest_dir: str, items: list[PhotoItem]) -> None:
+        if not items:
+            return
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO backup_log (uuid, dest_dir, backed_up_at, size_bytes)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(uuid) DO UPDATE SET dest_dir = excluded.dest_dir, backed_up_at = excluded.backed_up_at
+                """,
+                [(i.uuid, dest_dir, now, i.size_bytes) for i in items],
+            )
+            conn.commit()
 
     def delete_photos(self, uuids: list[str]) -> int:
         if not uuids:

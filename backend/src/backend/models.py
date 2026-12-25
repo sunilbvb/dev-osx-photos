@@ -734,6 +734,7 @@ class UploadCommitRequest(BaseModel):
 
     actions: list[UploadFileAction] = Field(default_factory=list)
     target_album: str | None = None
+    delete_local_after_import: bool = False
 
 
 class UploadCommitResponse(BaseModel):
@@ -743,6 +744,100 @@ class UploadCommitResponse(BaseModel):
     skipped_count: int = 0
     replaced_count: int = 0
     failed_count: int = 0
+    deleted_local_count: int = 0
     simulated: bool = False
     message: str
     errors: list[str] = Field(default_factory=list)
+
+
+class OnThisDayYearGroup(BaseModel):
+    """Photos taken on today's month-day in a previous year."""
+
+    year: str
+    items: list[PhotoItem] = Field(default_factory=list)
+
+
+class OnThisDayResponse(BaseModel):
+    """On This Day throwback feed grouped by past year."""
+
+    month_day: str
+    total_items: int = 0
+    groups: list[OnThisDayYearGroup] = Field(default_factory=list)
+
+
+class PlaceSummary(BaseModel):
+    """Aggregated location summary for trip/map exploration."""
+
+    place_name: str
+    count: int
+    total_bytes: int
+    recoverable_bytes: int
+    latitude: float | None = None
+    longitude: float | None = None
+
+
+class PlacesSummaryResponse(BaseModel):
+    """All recognized places sorted by photo count and size."""
+
+    places: list[PlaceSummary] = Field(default_factory=list)
+
+
+class MonthlyGrowthPoint(BaseModel):
+    """Single month storage addition point."""
+
+    month: str
+    count: int
+    added_bytes: int
+
+
+class StorageForecastResponse(BaseModel):
+    """Monthly growth trend and projected months until next iCloud storage tier."""
+
+    current_bytes: int
+    avg_monthly_bytes: int
+    next_tier_label: str
+    next_tier_bytes: int
+    months_until_full: float | None = None
+    monthly_trend: list[MonthlyGrowthPoint] = Field(default_factory=list)
+
+
+class BackupPlanRequest(BaseModel):
+    """Dry-run plan for incremental SSD/folder backup."""
+
+    dest_dir: str = "~/Desktop/dev-osx-photos-backup"
+    limit: int = Field(default=500, ge=1, le=50000)
+
+
+class BackupPlanResponse(BaseModel):
+    """Summary of items not yet backed up to the target destination."""
+
+    dest_dir: str
+    unbacked_count: int
+    unbacked_bytes: int
+    already_backed_count: int
+
+
+class BackupRunResponse(BaseModel):
+    """Result of executing an incremental backup batch."""
+
+    dest_dir: str
+    backed_up_count: int
+    backed_up_bytes: int
+    simulated: bool
+    message: str
+
+
+class VaultDocsResponse(BaseModel):
+    """Protected OCR-detected sensitive documents (IDs, passports, receipts, tickets)."""
+
+    total_count: int
+    total_bytes: int
+    items: list[PhotoItem] = Field(default_factory=list)
+
+
+class ExportZipRequest(BaseModel):
+    """Create a downloadable ZIP bundle for an album or Best Moments person."""
+
+    album: str | None = None
+    person: str | None = None
+    limit: int = Field(default=24, ge=1, le=100)

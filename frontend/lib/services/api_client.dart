@@ -498,6 +498,7 @@ class PhotosApiClient {
   Future<UploadCommitOutcome> commitUpload({
     required List<Map<String, dynamic>> actions,
     String? targetAlbum,
+    bool deleteLocalAfterImport = false,
   }) async {
     final json = await _requestJson(
       'POST',
@@ -506,9 +507,58 @@ class PhotosApiClient {
         'actions': actions,
         if (targetAlbum != null && targetAlbum.trim().isNotEmpty)
           'target_album': targetAlbum.trim(),
+        if (deleteLocalAfterImport) 'delete_local_after_import': true,
       },
     );
     return UploadCommitOutcome.fromJson(json);
+  }
+
+  Future<OnThisDayOutcome> getOnThisDay() async {
+    final json = await _requestJson('GET', '/api/memories/on-this-day');
+    return OnThisDayOutcome.fromJson(json);
+  }
+
+  Future<List<PlaceSummary>> getPlacesSummary({int limit = 30}) async {
+    final json = await _requestJson('GET', '/api/places/summary?limit=$limit');
+    final raw = (json['places'] as List? ?? const []);
+    return raw.map((e) => PlaceSummary.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<StorageForecast> getStorageForecast() async {
+    final json = await _requestJson('GET', '/api/analytics/forecast');
+    return StorageForecast.fromJson(json);
+  }
+
+  Future<VaultDocsOutcome> getVaultDocs({int limit = 80}) async {
+    final json = await _requestJson('GET', '/api/vault/docs?limit=$limit');
+    return VaultDocsOutcome.fromJson(json);
+  }
+
+  Future<BackupRunOutcome> backupVaultDocs(String destDir) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/vault/backup',
+      body: {'dest_dir': destDir},
+    );
+    return BackupRunOutcome.fromJson(json);
+  }
+
+  Future<BackupPlanOutcome> getBackupPlan(String destDir) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/backup/plan',
+      body: {'dest_dir': destDir},
+    );
+    return BackupPlanOutcome.fromJson(json);
+  }
+
+  Future<BackupRunOutcome> runIncrementalBackup(String destDir, {int limit = 200}) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/backup/run',
+      body: {'dest_dir': destDir, 'limit': limit},
+    );
+    return BackupRunOutcome.fromJson(json);
   }
 
   Future<VisualAskOutcome> askPhotosVisually({

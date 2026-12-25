@@ -604,7 +604,8 @@ def import_files_to_photos(
     actions: list[dict[str, object]],
     source_mode: str,
     target_album: str | None = None,
-) -> tuple[int, int, int, int, bool, list[str], str]:
+    delete_local_after_import: bool = False,
+) -> tuple[int, int, int, int, int, bool, list[str], str]:
     """Import approved local files into Apple Photos (syncs automatically to iCloud Photos).
 
     Supports:
@@ -616,6 +617,7 @@ def import_files_to_photos(
     skipped = 0
     replaced = 0
     failed = 0
+    deleted_local = 0
     errors: list[str] = []
 
     if source_mode == "demo":
@@ -628,16 +630,20 @@ def import_files_to_photos(
                 replaced += 1
             else:
                 imported += 1
+        if delete_local_after_import:
+            deleted_local = imported
         return (
             imported,
             skipped,
             replaced,
             0,
+            deleted_local,
             True,
             [],
             f"Simulated uploading {imported} item(s) to iCloud Photos"
             f"{f' (album: {target_album})' if target_album else ''} • "
-            f"{skipped} skipped • {replaced} replaced.",
+            f"{skipped} skipped • {replaced} replaced"
+            f"{f' • {deleted_local} local trashed' if deleted_local else ''}.",
         )
 
     import Foundation
@@ -667,7 +673,7 @@ def import_files_to_photos(
         to_import.append((fp, media_kind, rep_uuid))
 
     if not to_import:
-        return 0, skipped, 0, failed, False, errors, f"No files uploaded ({skipped} skipped)."
+        return 0, skipped, 0, failed, 0, False, errors, f"No files uploaded ({skipped} skipped)."
 
     replace_uuids = [u for _, _, u in to_import if u]
     replace_assets = _fetch_photokit_assets(replace_uuids) if replace_uuids else []
@@ -720,9 +726,23 @@ def import_files_to_photos(
         raise RuntimeError(f"Apple Photos import failed or was declined: {error}")
 
     replaced = len(replace_assets)
+    if delete_local_after_import:
+        for fp, _, _ in to_import:
+            try:
+                safe_fp = str(fp).replace('"', '\\"')
+                subprocess.run(
+                    ["osascript", "-e", f'tell application "Finder" to delete POSIX file "{safe_fp}"'],
+                    capture_output=True,
+                    timeout=5,
+                )
+                deleted_local += 1
+            except Exception as exc:
+                errors.append(f"Could not move local file to Trash ({fp.name}): {exc}")
+
     album_note = f' into album "{target_album.strip()}"' if target_album and target_album.strip() else ""
     msg = (
         f"Imported {imported} item(s){album_note} — macOS will sync them to iCloud Photos automatically."
-        f" ({skipped} skipped, {replaced} old copy/copies moved to Recently Deleted.)"
+        f" ({skipped} skipped, {replaced} old copy/copies moved to Recently Deleted"
+        f"{f', {deleted_local} local file(s) moved to Trash' if deleted_local else ''}.)"
     )
-    return imported, skipped, replaced, failed, False, errors, msg
+    return imported, skipped, replaced, failed, deleted_local, False, errors, msg

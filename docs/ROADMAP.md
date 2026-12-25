@@ -42,3 +42,9 @@
 - [x] **Video Proxy, Still Export & Duplicate Videos:** On-demand 720p H.264 MP4 proxy cache (`/api/photos/{uuid}/video-proxy`), safe Live Photo still export (`/api/photos/{uuid}/export-still`), and duplicate video detection (`/api/videos/duplicates`)
 - [x] **Triage Undo, Cleanup Rules & Screenshot Auto-Categories:** Persistent `triage_history` undo stack (`POST /api/triage/undo`), dry-run automated cleanup rules (`/api/cleanup/rules/dry-run`), OCR screenshot categorization (`/api/screenshots/categories`), and visual disk usage breakdown (`/api/analytics/storage-breakdown`)
 - [x] **Power-User UX:** `⌘K` Command Palette, `?` Keyboard Shortcuts cheat sheet, centered/cursor-anchored trackpad pinch zoom, and Quick Delete preference
+
+## Phase 8 — Upload to iCloud Photos, Discover, Vault & Incremental Backup (Implemented)
+- [x] **Upload to iCloud Photos with Duplicate Check:** Native PhotoKit import (`/api/upload/check`, `/api/upload/commit`) with `Skip`, `Import as Copy`, `Replace (Safe)` bulk/per-file controls, optional target album, and optional move-local-to-Trash after verified upload
+- [x] **On This Day Throwbacks & Places Explorer:** `/api/memories/on-this-day` and `/api/places/summary` inside the new **Discover & Backup** view
+- [x] **Storage Forecast & Monthly Trend:** `/api/analytics/forecast` projecting months until the next iCloud tier (`50 GB` / `200 GB` / `2 TB` / `6 TB`)
+- [x] **Protected Vault & Incremental SSD Backup:** OCR sensitive docs review + backup (`/api/vault/docs`, `/api/vault/backup`), incremental `YYYY/MM/` backup tracking (`/api/backup/plan`, `/api/backup/run`), and album/person ZIP export (`/api/export/zip`)

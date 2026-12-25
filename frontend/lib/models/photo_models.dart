@@ -1271,6 +1271,179 @@ class UploadCommitOutcome {
   );
 }
 
+class OnThisDayGroup {
+  final String year;
+  final List<PhotoItem> items;
+
+  const OnThisDayGroup({required this.year, this.items = const []});
+
+  factory OnThisDayGroup.fromJson(Map<String, dynamic> json) => OnThisDayGroup(
+    year: json['year'] as String? ?? '',
+    items: (json['items'] as List? ?? const [])
+        .map((e) => PhotoItem.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
+class OnThisDayOutcome {
+  final String monthDay;
+  final int totalItems;
+  final List<OnThisDayGroup> groups;
+
+  const OnThisDayOutcome({
+    this.monthDay = '',
+    this.totalItems = 0,
+    this.groups = const [],
+  });
+
+  factory OnThisDayOutcome.fromJson(Map<String, dynamic> json) => OnThisDayOutcome(
+    monthDay: json['month_day'] as String? ?? '',
+    totalItems: (json['total_items'] as num?)?.toInt() ?? 0,
+    groups: (json['groups'] as List? ?? const [])
+        .map((e) => OnThisDayGroup.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
+class PlaceSummary {
+  final String placeName;
+  final int count;
+  final int totalBytes;
+  final int recoverableBytes;
+  final double? latitude;
+  final double? longitude;
+
+  const PlaceSummary({
+    required this.placeName,
+    required this.count,
+    required this.totalBytes,
+    this.recoverableBytes = 0,
+    this.latitude,
+    this.longitude,
+  });
+
+  factory PlaceSummary.fromJson(Map<String, dynamic> json) => PlaceSummary(
+    placeName: json['place_name'] as String? ?? '',
+    count: (json['count'] as num?)?.toInt() ?? 0,
+    totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+    recoverableBytes: (json['recoverable_bytes'] as num?)?.toInt() ?? 0,
+    latitude: (json['latitude'] as num?)?.toDouble(),
+    longitude: (json['longitude'] as num?)?.toDouble(),
+  );
+}
+
+class MonthlyGrowthPoint {
+  final String month;
+  final int count;
+  final int addedBytes;
+
+  const MonthlyGrowthPoint({
+    required this.month,
+    required this.count,
+    required this.addedBytes,
+  });
+
+  factory MonthlyGrowthPoint.fromJson(Map<String, dynamic> json) => MonthlyGrowthPoint(
+    month: json['month'] as String? ?? '',
+    count: (json['count'] as num?)?.toInt() ?? 0,
+    addedBytes: (json['added_bytes'] as num?)?.toInt() ?? 0,
+  );
+}
+
+class StorageForecast {
+  final int currentBytes;
+  final int avgMonthlyBytes;
+  final String nextTierLabel;
+  final int nextTierBytes;
+  final double? monthsUntilFull;
+  final List<MonthlyGrowthPoint> monthlyTrend;
+
+  const StorageForecast({
+    this.currentBytes = 0,
+    this.avgMonthlyBytes = 0,
+    this.nextTierLabel = '200 GB',
+    this.nextTierBytes = 0,
+    this.monthsUntilFull,
+    this.monthlyTrend = const [],
+  });
+
+  factory StorageForecast.fromJson(Map<String, dynamic> json) => StorageForecast(
+    currentBytes: (json['current_bytes'] as num?)?.toInt() ?? 0,
+    avgMonthlyBytes: (json['avg_monthly_bytes'] as num?)?.toInt() ?? 0,
+    nextTierLabel: json['next_tier_label'] as String? ?? '200 GB',
+    nextTierBytes: (json['next_tier_bytes'] as num?)?.toInt() ?? 0,
+    monthsUntilFull: (json['months_until_full'] as num?)?.toDouble(),
+    monthlyTrend: (json['monthly_trend'] as List? ?? const [])
+        .map((e) => MonthlyGrowthPoint.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
+class BackupPlanOutcome {
+  final String destDir;
+  final int unbackedCount;
+  final int unbackedBytes;
+  final int alreadyBackedCount;
+
+  const BackupPlanOutcome({
+    required this.destDir,
+    this.unbackedCount = 0,
+    this.unbackedBytes = 0,
+    this.alreadyBackedCount = 0,
+  });
+
+  factory BackupPlanOutcome.fromJson(Map<String, dynamic> json) => BackupPlanOutcome(
+    destDir: json['dest_dir'] as String? ?? '',
+    unbackedCount: (json['unbacked_count'] as num?)?.toInt() ?? 0,
+    unbackedBytes: (json['unbacked_bytes'] as num?)?.toInt() ?? 0,
+    alreadyBackedCount: (json['already_backed_count'] as num?)?.toInt() ?? 0,
+  );
+}
+
+class BackupRunOutcome {
+  final String destDir;
+  final int backedUpCount;
+  final int backedUpBytes;
+  final bool simulated;
+  final String message;
+
+  const BackupRunOutcome({
+    required this.destDir,
+    this.backedUpCount = 0,
+    this.backedUpBytes = 0,
+    this.simulated = false,
+    this.message = '',
+  });
+
+  factory BackupRunOutcome.fromJson(Map<String, dynamic> json) => BackupRunOutcome(
+    destDir: json['dest_dir'] as String? ?? '',
+    backedUpCount: (json['backed_up_count'] as num?)?.toInt() ?? 0,
+    backedUpBytes: (json['backed_up_bytes'] as num?)?.toInt() ?? 0,
+    simulated: json['simulated'] as bool? ?? false,
+    message: json['message'] as String? ?? '',
+  );
+}
+
+class VaultDocsOutcome {
+  final int totalCount;
+  final int totalBytes;
+  final List<PhotoItem> items;
+
+  const VaultDocsOutcome({
+    this.totalCount = 0,
+    this.totalBytes = 0,
+    this.items = const [],
+  });
+
+  factory VaultDocsOutcome.fromJson(Map<String, dynamic> json) => VaultDocsOutcome(
+    totalCount: (json['total_count'] as num?)?.toInt() ?? 0,
+    totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+    items: (json['items'] as List? ?? const [])
+        .map((e) => PhotoItem.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
 String formatBytes(int bytes) {
   if (bytes <= 0) return '0 MB';
   const kb = 1024;

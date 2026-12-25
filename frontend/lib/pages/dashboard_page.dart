@@ -12,6 +12,7 @@ import '../widgets/best_moments_view.dart';
 import '../widgets/clusters_view.dart';
 import '../widgets/command_palette_dialog.dart';
 import '../widgets/delete_photos_dialog.dart';
+import '../widgets/discover_backup_view.dart';
 import '../widgets/photo_card.dart';
 import '../widgets/photo_detail_dialog.dart';
 import '../widgets/shortcuts_dialog.dart';
@@ -92,6 +93,13 @@ class _DashboardPageState extends State<DashboardPage> {
   String _bestPersonQuery = '';
   bool _bestIncludeVideos = false;
   bool _bestLoading = false;
+
+  OnThisDayOutcome? _onThisDay;
+  List<PlaceSummary> _places = const [];
+  StorageForecast? _forecast;
+  VaultDocsOutcome? _vaultDocs;
+  BackupPlanOutcome? _backupPlan;
+  bool _discoverLoading = false;
 
   bool _loading = true;
   bool _scanning = false;
@@ -1108,6 +1116,89 @@ class _DashboardPageState extends State<DashboardPage> {
       _fetchAnalytics();
     } else if (section == 'best' && _summary.sourceMode != 'unscanned') {
       _fetchBestPhotos(_bestPersonQuery);
+    } else if (section == 'discover' && _summary.sourceMode != 'unscanned') {
+      _fetchDiscoverData();
+    }
+  }
+
+  Future<void> _fetchDiscoverData() async {
+    setState(() => _discoverLoading = true);
+    try {
+      final results = await Future.wait<Object?>([
+        _api.getOnThisDay(),
+        _api.getPlacesSummary(),
+        _api.getStorageForecast(),
+        _api.getVaultDocs(),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _onThisDay = results[0]! as OnThisDayOutcome;
+        _places = results[1]! as List<PlaceSummary>;
+        _forecast = results[2]! as StorageForecast;
+        _vaultDocs = results[3]! as VaultDocsOutcome;
+        _discoverLoading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _discoverLoading = false);
+    }
+  }
+
+  Future<void> _checkBackupPlan(String destDir) async {
+    try {
+      final plan = await _api.getBackupPlan(destDir);
+      if (!mounted) return;
+      setState(() => _backupPlan = plan);
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Backup plan failed'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  Future<void> _runIncrementalBackup(String destDir) async {
+    try {
+      final res = await _api.runIncrementalBackup(destDir);
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.hardDrive),
+        title: Text('Backed up ${res.backedUpCount} item(s)'),
+        description: Text(res.message),
+      );
+      await _checkBackupPlan(destDir);
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Backup failed'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  Future<void> _backupVaultDocs(String destDir) async {
+    try {
+      final res = await _api.backupVaultDocs(destDir);
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.shieldCheck),
+        title: Text('Vault backup complete (${res.backedUpCount} doc(s))'),
+        description: Text(res.message),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Vault backup failed'),
+        description: Text(e.toString()),
+      );
     }
   }
 
@@ -1470,6 +1561,12 @@ class _DashboardPageState extends State<DashboardPage> {
               selected: _activeSection == 'upload',
               onPress: () => _switchSection('upload'),
             ),
+            FSidebarItem(
+              icon: const Icon(FLucideIcons.shieldCheck),
+              label: const Text('Discover & Backup'),
+              selected: _activeSection == 'discover',
+              onPress: () => _switchSection('discover'),
+            ),
           ],
         ),
         FSidebarGroup(
@@ -1615,6 +1712,7 @@ class _DashboardPageState extends State<DashboardPage> {
           ? 'Best Moments & Status Picks'
           : 'Best Photos of $_bestPersonQuery',
       'upload' => 'Upload to iCloud Photos',
+      'discover' => 'Discover, Vault & Backup',
       _ => _selectedAlbum == 'all'
           ? '${bucketTitle(_bucket)} ($_totalFiltered)'
           : '$_selectedAlbum — ${bucketTitle(_bucket)} ($_totalFiltered)',
@@ -1729,11 +1827,38 @@ class _DashboardPageState extends State<DashboardPage> {
       return UploadPhotosView(
         isDemo: _summary.sourceMode == 'demo',
         onCheckFolder: _api.checkUploadFolder,
-        onCommitUpload: ({required actions, targetAlbum}) => _api.commitUpload(
+        onCommitUpload: ({required actions, targetAlbum, deleteLocalAfterImport = false}) =>
+            _api.commitUpload(
           actions: actions,
           targetAlbum: targetAlbum,
+          deleteLocalAfterImport: deleteLocalAfterImport,
         ),
         thumbnailUrlBuilder: _api.thumbnailUrl,
+      );
+    }
+
+    if (_activeSection == 'discover') {
+      return DiscoverBackupView(
+        onThisDay: _onThisDay,
+        places: _places,
+        forecast: _forecast,
+        vaultDocs: _vaultDocs,
+        backupPlan: _backupPlan,
+        loading: _discoverLoading,
+        thumbnailUrlBuilder: _api.thumbnailUrl,
+        onSelectPlace: (place) {
+          setState(() {
+            _activeSection = 'triage';
+            _nlSearchActive = true;
+            _searchQuery = place;
+            _searchController.text = place;
+          });
+          _fetchPhotos();
+        },
+        onInspectItem: _openDetailForList,
+        onCheckBackupPlan: _checkBackupPlan,
+        onRunBackup: _runIncrementalBackup,
+        onBackupVault: _backupVaultDocs,
       );
     }
 

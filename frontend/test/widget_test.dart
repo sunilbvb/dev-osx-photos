@@ -9,6 +9,7 @@ import 'package:dev_osx_photos/services/api_client.dart';
 import 'package:dev_osx_photos/widgets/analytics_goal_view.dart';
 import 'package:dev_osx_photos/widgets/best_moments_view.dart';
 import 'package:dev_osx_photos/widgets/clusters_view.dart';
+import 'package:dev_osx_photos/widgets/discover_backup_view.dart';
 import 'package:dev_osx_photos/widgets/photo_card.dart';
 import 'package:dev_osx_photos/widgets/upload_photos_view.dart';
 
@@ -331,7 +332,7 @@ void main() {
                 ),
               ],
             ),
-            onCommitUpload: ({required actions, targetAlbum}) async =>
+            onCommitUpload: ({required actions, targetAlbum, deleteLocalAfterImport = false}) async =>
                 const UploadCommitOutcome(importedCount: 1, skippedCount: 1, simulated: true, message: 'OK'),
             thumbnailUrlBuilder: (_) => '',
           ),
@@ -350,5 +351,43 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Already Exists'), findsOneWidget);
     expect(find.text('Replace (Safe)'), findsOneWidget);
+  });
+
+  testWidgets('DiscoverBackupView renders forecast, places, backup and vault cards', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: FScaffold(
+          child: DiscoverBackupView(
+            forecast: const StorageForecast(
+              currentBytes: 100000000000,
+              avgMonthlyBytes: 5000000000,
+              nextTierLabel: '200 GB',
+              nextTierBytes: 214748364800,
+              monthsUntilFull: 20.0,
+              monthlyTrend: [MonthlyGrowthPoint(month: '2026-11', count: 50, addedBytes: 5000000000)],
+            ),
+            places: const [PlaceSummary(placeName: 'Goa, India', count: 25, totalBytes: 800000000)],
+            vaultDocs: const VaultDocsOutcome(totalCount: 3, totalBytes: 12000000),
+            loading: false,
+            thumbnailUrlBuilder: (_) => '',
+            onSelectPlace: (_) {},
+            onInspectItem: (_, _) {},
+            onCheckBackupPlan: (_) async {},
+            onRunBackup: (_) async {},
+            onBackupVault: (_) async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Storage Forecast & Monthly Trend'), findsOneWidget);
+    expect(find.text('On This Day Throwbacks'), findsOneWidget);
+    expect(find.text('Places & Locations (1)'), findsOneWidget);
+    expect(find.text('Incremental SSD / Folder Backup (YYYY/MM)'), findsOneWidget);
+    expect(find.text('Protected Vault — Sensitive Docs & Receipts'), findsOneWidget);
   });
 }

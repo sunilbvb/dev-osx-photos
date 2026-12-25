@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import os
+import shutil
+import zipfile
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Response
@@ -37,6 +40,9 @@ from backend.models import (
     AppSettings,
     AppSettingsUpdateRequest,
     AuditLogResponse,
+    BackupPlanRequest,
+    BackupPlanResponse,
+    BackupRunResponse,
     BestPhotosResponse,
     CleanupRulesDryRunResponse,
     ClusterBuildRequest,
@@ -46,6 +52,7 @@ from backend.models import (
     DeletePhotosResponse,
     EventPackRequest,
     EventPackResponse,
+    ExportZipRequest,
     FacetsResponse,
     GoalPlanRequest,
     GoalPlanResponse,
@@ -54,8 +61,10 @@ from backend.models import (
     LiveStillExportResponse,
     NaturalSearchRequest,
     NaturalSearchResponse,
+    OnThisDayResponse,
     PhotoCluster,
     PhotoListResponse,
+    PlacesSummaryResponse,
     ScanRequest,
     ScanResponse,
     ScreenshotCategoryStats,
@@ -63,6 +72,7 @@ from backend.models import (
     StageAlbumRequest,
     StageAlbumResponse,
     StorageBreakdownResponse,
+    StorageForecastResponse,
     ThenNowPair,
     TriageUndoResponse,
     TriageUpdateRequest,
@@ -77,6 +87,7 @@ from backend.models import (
     UploadCheckResponse,
     UploadCommitRequest,
     UploadCommitResponse,
+    VaultDocsResponse,
     VideoRescueRequest,
     VideoRescueResponse,
     VisualAskMatch,
@@ -462,10 +473,11 @@ def create_app(
     @app.post("/api/upload/commit", response_model=UploadCommitResponse)
     def upload_commit(request: UploadCommitRequest) -> UploadCommitResponse:
         try:
-            imported, skipped, replaced, failed, simulated, errors, msg = import_files_to_photos(
+            imported, skipped, replaced, failed, deleted_local, simulated, errors, msg = import_files_to_photos(
                 actions=[a.model_dump() for a in request.actions],
                 source_mode=cache.get_source_mode(),
                 target_album=request.target_album,
+                delete_local_after_import=request.delete_local_after_import,
             )
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -476,9 +488,137 @@ def create_app(
             skipped_count=skipped,
             replaced_count=replaced,
             failed_count=failed,
+            deleted_local_count=deleted_local,
             simulated=simulated,
             message=msg,
             errors=errors,
+        )
+
+    @app.get("/api/memories/on-this-day", response_model=OnThisDayResponse)
+    def on_this_day(month_day: str | None = Query(default=None)) -> OnThisDayResponse:
+        return cache.get_on_this_day(month_day=month_day)
+
+    @app.get("/api/places/summary", response_model=PlacesSummaryResponse)
+    def places_summary(limit: int = Query(default=30, ge=1, le=100)) -> PlacesSummaryResponse:
+        return PlacesSummaryResponse(places=cache.get_places_summary(limit=limit))
+
+    @app.get("/api/analytics/forecast", response_model=StorageForecastResponse)
+    def storage_forecast() -> StorageForecastResponse:
+        return cache.get_storage_forecast()
+
+    @app.get("/api/vault/docs", response_model=VaultDocsResponse)
+    def vault_docs(limit: int = Query(default=80, ge=1, le=200)) -> VaultDocsResponse:
+        items = cache.get_vault_docs(limit=limit)
+        return VaultDocsResponse(
+            total_count=len(items),
+            total_bytes=sum(i.size_bytes for i in items),
+            items=items,
+        )
+
+    @app.post("/api/vault/backup", response_model=BackupRunResponse)
+    def backup_vault_docs(request: BackupPlanRequest) -> BackupRunResponse:
+        items = cache.get_vault_docs(limit=request.limit)
+        dest = Path(request.dest_dir).expanduser().resolve()
+        dest.mkdir(parents=True, exist_ok=True)
+        simulated = cache.get_source_mode() == "demo"
+        copied = 0
+        copied_bytes = 0
+        for item in items:
+            out_file = dest / f"{item.uuid[:8]}_{item.filename}"
+            if simulated or not item.original_path or not Path(item.original_path).is_file():
+                out_file.write_bytes(get_thumbnail_jpeg(item, cache.get_source_mode()))
+            else:
+                shutil.copy2(item.original_path, out_file)
+            copied += 1
+            copied_bytes += item.size_bytes
+        return BackupRunResponse(
+            dest_dir=str(dest),
+            backed_up_count=copied,
+            backed_up_bytes=copied_bytes,
+            simulated=simulated,
+            message=f"Backed up {copied} protected document(s) to {dest}.",
+        )
+
+    @app.post("/api/backup/plan", response_model=BackupPlanResponse)
+    def backup_plan(request: BackupPlanRequest) -> BackupPlanResponse:
+        dest = str(Path(request.dest_dir).expanduser().resolve())
+        unbacked_cnt, unbacked_bytes, already_cnt, _ = cache.get_backup_plan(dest_dir=dest)
+        return BackupPlanResponse(
+            dest_dir=dest,
+            unbacked_count=unbacked_cnt,
+            unbacked_bytes=unbacked_bytes,
+            already_backed_count=already_cnt,
+        )
+
+    @app.post("/api/backup/run", response_model=BackupRunResponse)
+    def backup_run(request: BackupPlanRequest) -> BackupRunResponse:
+        dest = Path(request.dest_dir).expanduser().resolve()
+        dest_str = str(dest)
+        _, _, _, unbacked = cache.get_backup_plan(dest_dir=dest_str)
+        batch = unbacked[: request.limit]
+        simulated = cache.get_source_mode() == "demo"
+        dest.mkdir(parents=True, exist_ok=True)
+
+        copied_items = []
+        for item in batch:
+            ym = item.date_iso[:7] if len(item.date_iso) >= 7 else "unknown"
+            year, month = (ym.split("-", 1) if "-" in ym else (ym, "00"))
+            target_dir = dest / year / month
+            target_dir.mkdir(parents=True, exist_ok=True)
+            out_file = target_dir / item.filename
+            if simulated or not item.original_path or not Path(item.original_path).is_file():
+                out_file.write_bytes(get_thumbnail_jpeg(item, cache.get_source_mode()))
+            else:
+                shutil.copy2(item.original_path, out_file)
+            copied_items.append(item)
+
+        cache.record_backup_items(dest_dir=dest_str, items=copied_items)
+        return BackupRunResponse(
+            dest_dir=dest_str,
+            backed_up_count=len(copied_items),
+            backed_up_bytes=sum(i.size_bytes for i in copied_items),
+            simulated=simulated,
+            message=f"Incrementally backed up {len(copied_items)} new item(s) to {dest_str} (organized by YYYY/MM/).",
+        )
+
+    @app.post("/api/export/zip")
+    def export_zip(request: ExportZipRequest) -> Response:
+        if request.person:
+            _, picks = cache.find_best_photos(person=request.person, limit=request.limit)
+            items = [p.item for p in picks]
+            bundle_name = f"best_{request.person.strip().replace(' ', '_')}"
+        elif request.album:
+            items, _ = cache.list_photos(bucket="all", album=request.album, limit=request.limit)
+            bundle_name = f"album_{request.album.strip().replace(' ', '_')}"
+        else:
+            items, _ = cache.list_photos(bucket="keeper", limit=request.limit)
+            bundle_name = "highlights"
+
+        if not items:
+            raise HTTPException(status_code=404, detail="No matching items found to export.")
+
+        buf = io.BytesIO()
+        manifest = []
+        with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for idx, item in enumerate(items, start=1):
+                data = get_full_image_jpeg(item, cache.get_source_mode(), download=False)
+                entry_name = f"{idx:02d}_{Path(item.filename).stem}.jpg"
+                zf.writestr(entry_name, data)
+                manifest.append(
+                    {
+                        "file": entry_name,
+                        "original_filename": item.filename,
+                        "date_iso": item.date_iso,
+                        "persons": item.persons,
+                        "albums": item.albums,
+                    }
+                )
+            zf.writestr("manifest.json", json.dumps(manifest, indent=2))
+
+        return Response(
+            content=buf.getvalue(),
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{bundle_name}.zip"'},
         )
 
     @app.post("/api/photos/{uuid}/rescue", response_model=VideoRescueResponse)

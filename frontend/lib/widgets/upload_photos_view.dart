@@ -9,6 +9,7 @@ class UploadPhotosView extends StatefulWidget {
   final Future<UploadCommitOutcome> Function({
     required List<Map<String, dynamic>> actions,
     String? targetAlbum,
+    bool deleteLocalAfterImport,
   }) onCommitUpload;
   final String Function(String uuid) thumbnailUrlBuilder;
 
@@ -34,6 +35,7 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
   final Map<String, String> _resolutions = {}; // filePath -> 'skip' | 'keep_both' | 'replace'
   bool _checking = false;
   bool _uploading = false;
+  bool _deleteLocalAfterImport = false;
   String? _error;
 
   @override
@@ -112,6 +114,7 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
       final res = await widget.onCommitUpload(
         actions: actions,
         targetAlbum: _albumController.text.trim(),
+        deleteLocalAfterImport: _deleteLocalAfterImport,
       );
       if (!mounted) return;
       setState(() {
@@ -352,6 +355,24 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
                     child: Text(preset.$1),
                   ),
               ],
+            ),
+            FTappable(
+              onPress: () => setState(() => _deleteLocalAfterImport = !_deleteLocalAfterImport),
+              child: Row(
+                spacing: 10,
+                children: [
+                  FCheckbox(
+                    value: _deleteLocalAfterImport,
+                    onChange: (v) => setState(() => _deleteLocalAfterImport = v),
+                  ),
+                  Expanded(
+                    child: Text(
+                      'Move local source files to macOS Trash after verified upload',
+                      style: typography.body.xs,
+                    ),
+                  ),
+                ],
+              ),
             ),
             if (widget.isDemo)
               FAlert(
