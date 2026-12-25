@@ -55,3 +55,8 @@
 - [x] **Auto-Organize Inbox:** `/api/albums/suggestions` groups un-albumed photos into suggested albums
 - [x] **Super-Winner Explainer:** `/api/photos/super-winner` explains which near-identical shot to keep and why
 - [x] **Safe Delete Readiness & Smart Cache Manager:** `/api/delete/readiness` (0–100 safety score) + `/api/cache/stats` & `/api/cache/clear` to reclaim proxy/storyboard disk space safely
+
+## Phase 10 — EXIF Time-Machine, Video Clipper & Multi-Library Discovery (Implemented)
+- [x] **EXIF Date Check & Stamp:** `/api/upload/exif-check` & `/api/upload/exif-fix` inspect and stamp corrected capture dates onto JPEG copies before iCloud import
+- [x] **Video Highlight Clipper:** `/api/photos/{uuid}/trim` trims 1–60s highlight clips for Status/Reels sharing (via `ffmpeg` when installed; clean demo simulation)
+- [x] **Multi-Library Discovery:** `/api/libraries` discovers `.photoslibrary` bundles in `~/Pictures/` safely
