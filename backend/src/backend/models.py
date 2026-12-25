@@ -841,3 +841,113 @@ class ExportZipRequest(BaseModel):
     album: str | None = None
     person: str | None = None
     limit: int = Field(default=24, ge=1, le=100)
+
+
+class TogetherWithResponse(BaseModel):
+    """Shared photos containing all requested people, ranked by quality + timeline."""
+
+    persons: list[str] = Field(default_factory=list)
+    total_shared: int = 0
+    year_counts: dict[str, int] = Field(default_factory=dict)
+    picks: list[BestPhotoPick] = Field(default_factory=list)
+
+
+class SuggestedAlbum(BaseModel):
+    """Auto-suggested album for un-albumed photos."""
+
+    suggestion_id: str
+    title: str
+    reason: str
+    count: int
+    total_bytes: int
+    uuids: list[str] = Field(default_factory=list)
+
+
+class AlbumSuggestionsResponse(BaseModel):
+    """Auto-Organize Inbox suggestions for orphan (un-albumed) photos."""
+
+    total_un_albumed: int = 0
+    suggestions: list[SuggestedAlbum] = Field(default_factory=list)
+
+
+class MemoryStoryRequest(BaseModel):
+    """Generate a curated chronological memory recap story."""
+
+    person: str = ""
+    title: str = "Memory Highlights"
+    limit: int = Field(default=10, ge=1, le=20)
+
+
+class MemoryStoryChapter(BaseModel):
+    """One highlight moment inside a generated memory story."""
+
+    caption: str
+    item: PhotoItem
+    beauty_score: int
+
+
+class MemoryStoryResponse(BaseModel):
+    """Generated memory story with title, summary, and chronological chapters."""
+
+    title: str
+    summary: str
+    chapters: list[MemoryStoryChapter] = Field(default_factory=list)
+
+
+class CacheBucketStats(BaseModel):
+    """Disk usage summary for one local cache directory."""
+
+    bucket: str
+    label: str
+    file_count: int
+    total_bytes: int
+
+
+class CacheStatsResponse(BaseModel):
+    """Disk usage across all local .cache/ directories."""
+
+    total_bytes: int
+    buckets: list[CacheBucketStats] = Field(default_factory=list)
+
+
+class CacheClearRequest(BaseModel):
+    """Clear one or more local cache buckets safely (never touches Apple Photos)."""
+
+    buckets: list[str] = Field(default_factory=lambda: ["videos", "storyboards"])
+
+
+class CacheClearResponse(BaseModel):
+    """Result of clearing local cache buckets."""
+
+    cleared_files: int
+    reclaimed_bytes: int
+    stats: CacheStatsResponse
+
+
+class DeleteReadinessRequest(BaseModel):
+    """Check safety score and guardrail warnings before deleting a batch."""
+
+    uuids: list[str] = Field(default_factory=list)
+
+
+class DeleteReadinessResponse(BaseModel):
+    """Confidence score (0-100) and risk warnings for a pending delete batch."""
+
+    total_count: int
+    safe_score: int
+    flagged_count: int
+    warnings: list[str] = Field(default_factory=list)
+
+
+class SuperWinnerRequest(BaseModel):
+    """Compare candidate UUIDs and explain which single shot is the best keeper."""
+
+    uuids: list[str] = Field(default_factory=list)
+
+
+class SuperWinnerResponse(BaseModel):
+    """Recommended best shot among near-identical candidates with explanation."""
+
+    winner_uuid: str | None = None
+    explanation: str
+    ranked: list[BestPhotoPick] = Field(default_factory=list)

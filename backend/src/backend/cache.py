@@ -6,11 +6,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from backend.models import (
+    AlbumSuggestionsResponse,
     AlbumSummary,
     AuditLogEntry,
     BestPhotoPick,
     BucketStats,
     CleanupRuleSuggestion,
+    DeleteReadinessResponse,
     FacetsResponse,
     LibrarySummary,
     MonthlyGrowthPoint,
@@ -29,7 +31,10 @@ from backend.models import (
     StorageBreakdownEntry,
     StorageBreakdownResponse,
     StorageForecastResponse,
+    SuggestedAlbum,
+    SuperWinnerResponse,
     TierStats,
+    TogetherWithResponse,
     TriageStatus,
     UploadDuplicateMatch,
     VisualStatsResponse,
@@ -1045,6 +1050,153 @@ class LibraryCache:
                 [(i.uuid, dest_dir, now, i.size_bytes) for i in items],
             )
             conn.commit()
+
+    def find_together_photos(
+        self,
+        *,
+        persons: list[str],
+        limit: int = 36,
+    ) -> TogetherWithResponse:
+        """Find shared photos containing ALL requested people, ranked by beauty_score."""
+        needles = [p.strip().lower() for p in persons if p.strip()]
+        if not needles:
+            return TogetherWithResponse(persons=[], total_shared=0, year_counts={}, picks=[])
+
+        _, all_picks = self.find_best_photos(person="", limit=5000, include_videos=False)
+        matched: list[BestPhotoPick] = []
+        year_counts: dict[str, int] = {}
+        for pick in all_picks:
+            low_persons = [p.lower() for p in pick.item.persons]
+            if all(any(n in lp for lp in low_persons) for n in needles):
+                matched.append(pick)
+                if len(pick.item.date_iso) >= 4:
+                    yr = pick.item.date_iso[:4]
+                    year_counts[yr] = year_counts.get(yr, 0) + 1
+
+        sorted_years = dict(sorted(year_counts.items()))
+        return TogetherWithResponse(
+            persons=persons,
+            total_shared=len(matched),
+            year_counts=sorted_years,
+            picks=matched[:limit],
+        )
+
+    def suggest_albums_for_orphans(self) -> AlbumSuggestionsResponse:
+        """Suggest smart albums for un-albumed photos (Auto-Organize Inbox)."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM photos WHERE albums_json = '[]' AND triage_status != 'trash'"
+            ).fetchall()
+
+        orphans = [self._row_to_item(r) for r in rows]
+        groups: dict[str, tuple[str, str, list[PhotoItem]]] = {}
+
+        for item in orphans:
+            if item.doc_category or (item.ocr_text and any(k in item.ocr_text.lower() for k in ("receipt", "invoice", "passport", "ticket"))):
+                key = "receipts_docs"
+                title = "Receipts & Important Docs"
+                reason = "OCR detected financial or ID document text"
+            elif item.is_screenshot:
+                key = "screenshots_inbox"
+                title = "Screenshots Inbox"
+                reason = "Un-albumed screenshots ready to organize or clean"
+            elif item.place_name and len(item.date_iso) >= 7:
+                ym = item.date_iso[:7]
+                key = f"trip_{item.place_name}_{ym}"
+                title = f"{item.place_name} ({ym})"
+                reason = f"Grouped by location ({item.place_name}) and month"
+            elif item.persons:
+                top_person = item.persons[0]
+                key = f"person_{top_person}"
+                title = f"Best of {top_person}"
+                reason = f"Recognized face: {top_person}"
+            else:
+                continue
+            bucket = groups.setdefault(key, (title, reason, []))
+            bucket[2].append(item)
+
+        suggestions: list[SuggestedAlbum] = []
+        for sid, (title, reason, items) in groups.items():
+            if len(items) < 1:
+                continue
+            suggestions.append(
+                SuggestedAlbum(
+                    suggestion_id=sid,
+                    title=title,
+                    reason=reason,
+                    count=len(items),
+                    total_bytes=sum(i.size_bytes for i in items),
+                    uuids=[i.uuid for i in items[:100]],
+                )
+            )
+        suggestions.sort(key=lambda s: s.count, reverse=True)
+        return AlbumSuggestionsResponse(
+            total_un_albumed=len(orphans),
+            suggestions=suggestions[:15],
+        )
+
+    def evaluate_delete_readiness(self, uuids: list[str]) -> DeleteReadinessResponse:
+        """Compute a 0-100 safety confidence score before deleting a batch."""
+        items = self.get_items_by_uuids(uuids) if uuids else [
+            self._row_to_item(r)
+            for r in self._connect().execute("SELECT * FROM photos WHERE triage_status = 'trash'").fetchall()
+        ]
+        if not items:
+            return DeleteReadinessResponse(total_count=0, safe_score=100, flagged_count=0, warnings=[])
+
+        flagged = 0
+        warnings: list[str] = []
+        for item in items:
+            reasons: list[str] = []
+            if item.is_favorite:
+                reasons.append("Favorite")
+            if item.persons:
+                reasons.append(f"Person ({item.persons[0]})")
+            if item.albums:
+                reasons.append(f"Album ({item.albums[0]})")
+            if item.doc_category:
+                reasons.append(f"Doc ({item.doc_category})")
+            if reasons:
+                flagged += 1
+                if len(warnings) < 8:
+                    warnings.append(f"{item.filename}: {', '.join(reasons)}")
+
+        penalty = (flagged / len(items)) * 100.0
+        safe_score = max(0, min(100, int(round(100.0 - penalty))))
+        return DeleteReadinessResponse(
+            total_count=len(items),
+            safe_score=safe_score,
+            flagged_count=flagged,
+            warnings=warnings,
+        )
+
+    def pick_super_winner(self, uuids: list[str]) -> SuperWinnerResponse:
+        """Rank candidate UUIDs and explain clearly why the top shot wins."""
+        items = self.get_items_by_uuids(uuids)
+        if not items:
+            return SuperWinnerResponse(winner_uuid=None, explanation="No candidate items provided.", ranked=[])
+        _, all_picks = self.find_best_photos(person="", limit=5000, include_videos=True)
+        by_uuid = {p.item.uuid: p for p in all_picks}
+        ranked: list[BestPhotoPick] = []
+        for item in items:
+            if item.uuid in by_uuid:
+                ranked.append(by_uuid[item.uuid])
+            else:
+                base = int(round(max(0.0, min(100.0, (item.scores.overall or 0.4) * 100.0))))
+                ranked.append(BestPhotoPick(item=item, beauty_score=base, highlights=["Quality Score"]))
+        ranked.sort(key=lambda p: p.beauty_score, reverse=True)
+        winner = ranked[0]
+        runner_up = ranked[1] if len(ranked) > 1 else None
+        gap = (winner.beauty_score - runner_up.beauty_score) if runner_up else winner.beauty_score
+        reasons = ", ".join(winner.highlights) if winner.highlights else "best overall quality"
+        explanation = (
+            f"Pick {winner.item.filename} ({winner.beauty_score}/100, +{gap} pts ahead) — {reasons}."
+        )
+        return SuperWinnerResponse(
+            winner_uuid=winner.item.uuid,
+            explanation=explanation,
+            ranked=ranked,
+        )
 
     def delete_photos(self, uuids: list[str]) -> int:
         if not uuids:

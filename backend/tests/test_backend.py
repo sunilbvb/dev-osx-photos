@@ -885,6 +885,74 @@ class ApiAndCacheTests(unittest.TestCase):
             self.assertEqual(zresp.media_type, "application/zip")
             self.assertGreater(len(zresp.body), 200)
 
+    def test_phase9_flagship_features(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = create_app(cache_path=tmp_path / "phase9.db")
+            scan_fn = _route_endpoint(app, "/api/scan", "POST")
+            together_fn = _route_endpoint(app, "/api/people/together", "GET")
+            sugg_fn = _route_endpoint(app, "/api/albums/suggestions", "GET")
+            story_fn = _route_endpoint(app, "/api/memories/story", "POST")
+            cache_stats_fn = _route_endpoint(app, "/api/cache/stats", "GET")
+            cache_clear_fn = _route_endpoint(app, "/api/cache/clear", "POST")
+            readiness_fn = _route_endpoint(app, "/api/delete/readiness", "POST")
+            winner_fn = _route_endpoint(app, "/api/photos/super-winner", "POST")
+            list_fn = _route_endpoint(app, "/api/photos", "GET")
+
+            from backend.models import (
+                CacheClearRequest,
+                DeleteReadinessRequest,
+                MemoryStoryRequest,
+                SuperWinnerRequest,
+            )
+
+            scan_fn(ScanRequest(mode="demo"))
+            tog = together_fn(persons="maya", limit=10)
+            self.assertGreater(tog.total_shared, 0)
+
+            sugg = sugg_fn()
+            self.assertGreaterEqual(sugg.total_un_albumed, 0)
+
+            story = story_fn(MemoryStoryRequest(person="maya", title="Maya Recap", limit=5))
+            self.assertEqual(story.title, "Maya Recap")
+            self.assertGreaterEqual(len(story.chapters), 1)
+
+            # Seed a fake proxy cache file and verify clear reclaims it
+            vid_dir = tmp_path / "videos"
+            vid_dir.mkdir(parents=True, exist_ok=True)
+            (vid_dir / "fake_720p.mp4").write_bytes(b"0" * 1024)
+            st = cache_stats_fn()
+            self.assertGreaterEqual(st.total_bytes, 1024)
+            cl = cache_clear_fn(CacheClearRequest(buckets=["videos"]))
+            self.assertEqual(cl.cleared_files, 1)
+            self.assertEqual(cl.reclaimed_bytes, 1024)
+
+            items = list_fn(
+                bucket="all",
+                quality_tier="all",
+                media_type="photo",
+                album="all",
+                person="all",
+                year="all",
+                live_only=False,
+                non_camera_only=False,
+                start_date=None,
+                end_date=None,
+                place=None,
+                triage_status="all",
+                search=None,
+                sort="roi",
+                offset=0,
+                limit=5,
+            ).items
+            ready = readiness_fn(DeleteReadinessRequest(uuids=[i.uuid for i in items]))
+            self.assertGreaterEqual(ready.safe_score, 0)
+            self.assertLessEqual(ready.safe_score, 100)
+
+            win = winner_fn(SuperWinnerRequest(uuids=[i.uuid for i in items[:3]]))
+            self.assertIsNotNone(win.winner_uuid)
+            self.assertIn("Pick ", win.explanation)
+
 
 if __name__ == "__main__":
     unittest.main()

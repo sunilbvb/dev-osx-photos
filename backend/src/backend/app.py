@@ -36,6 +36,7 @@ from backend.models import (
     AiClusterPickRequest,
     AiStatusResponse,
     AlbumListResponse,
+    AlbumSuggestionsResponse,
     AnalyticsResponse,
     AppSettings,
     AppSettingsUpdateRequest,
@@ -44,12 +45,18 @@ from backend.models import (
     BackupPlanResponse,
     BackupRunResponse,
     BestPhotosResponse,
+    CacheBucketStats,
+    CacheClearRequest,
+    CacheClearResponse,
+    CacheStatsResponse,
     CleanupRulesDryRunResponse,
     ClusterBuildRequest,
     ClusterListResponse,
     CollageRequest,
     DeletePhotosRequest,
     DeletePhotosResponse,
+    DeleteReadinessRequest,
+    DeleteReadinessResponse,
     EventPackRequest,
     EventPackResponse,
     ExportZipRequest,
@@ -59,6 +66,9 @@ from backend.models import (
     LibrarySummary,
     LiveStillExportRequest,
     LiveStillExportResponse,
+    MemoryStoryChapter,
+    MemoryStoryRequest,
+    MemoryStoryResponse,
     NaturalSearchRequest,
     NaturalSearchResponse,
     OnThisDayResponse,
@@ -73,7 +83,10 @@ from backend.models import (
     StageAlbumResponse,
     StorageBreakdownResponse,
     StorageForecastResponse,
+    SuperWinnerRequest,
+    SuperWinnerResponse,
     ThenNowPair,
+    TogetherWithResponse,
     TriageUndoResponse,
     TriageUpdateRequest,
     TriageUpdateResponse,
@@ -1124,6 +1137,97 @@ def create_app(
     @app.post("/api/ai/index-job/stop", response_model=VisualIndexJobStatus)
     def stop_index_job() -> VisualIndexJobStatus:
         return indexer.stop()
+
+    @app.get("/api/people/together", response_model=TogetherWithResponse)
+    def people_together(
+        persons: str = Query(default=""),
+        limit: int = Query(default=36, ge=1, le=120),
+    ) -> TogetherWithResponse:
+        names = [p.strip() for p in persons.split(",") if p.strip()]
+        return cache.find_together_photos(persons=names, limit=limit)
+
+    @app.get("/api/albums/suggestions", response_model=AlbumSuggestionsResponse)
+    def album_suggestions() -> AlbumSuggestionsResponse:
+        return cache.suggest_albums_for_orphans()
+
+    @app.post("/api/memories/story", response_model=MemoryStoryResponse)
+    def create_memory_story(request: MemoryStoryRequest) -> MemoryStoryResponse:
+        _, picks = cache.find_best_photos(person=request.person, limit=request.limit)
+        picks.sort(key=lambda p: p.item.date_iso)
+        chapters = [
+            MemoryStoryChapter(
+                caption=(
+                    f"{p.item.date_iso[:10]} — "
+                    f"{', '.join(p.highlights[:2]) if p.highlights else 'Highlight'}"
+                    f"{f' in {p.item.place_name}' if p.item.place_name else ''}"
+                ),
+                item=p.item,
+                beauty_score=p.beauty_score,
+            )
+            for p in picks
+        ]
+        summary = (
+            f"{len(chapters)} curated highlight(s)"
+            f"{f' featuring {request.person}' if request.person.strip() else ''} "
+            "ordered chronologically from best available scores."
+        )
+        return MemoryStoryResponse(title=request.title, summary=summary, chapters=chapters)
+
+    def _collect_cache_stats() -> CacheStatsResponse:
+        root = cache.db_path.parent
+        defs = [
+            ("thumbs", "Thumbnails Cache", root / "thumbs"),
+            ("videos", "Video Proxies (720p MP4)", root / "videos"),
+            ("storyboards", "Video Storyboards", root / "storyboards"),
+        ]
+        buckets: list[CacheBucketStats] = []
+        total = 0
+        for key, label, folder in defs:
+            cnt = 0
+            sz = 0
+            if folder.is_dir():
+                for f in folder.rglob("*"):
+                    if f.is_file():
+                        cnt += 1
+                        sz += f.stat().st_size
+            total += sz
+            buckets.append(CacheBucketStats(bucket=key, label=label, file_count=cnt, total_bytes=sz))
+        return CacheStatsResponse(total_bytes=total, buckets=buckets)
+
+    @app.get("/api/cache/stats", response_model=CacheStatsResponse)
+    def cache_stats() -> CacheStatsResponse:
+        return _collect_cache_stats()
+
+    @app.post("/api/cache/clear", response_model=CacheClearResponse)
+    def clear_cache(request: CacheClearRequest) -> CacheClearResponse:
+        root = cache.db_path.parent
+        allowed = {"thumbs", "videos", "storyboards"}
+        cleared = 0
+        reclaimed = 0
+        for name in request.buckets:
+            if name not in allowed:
+                continue
+            folder = root / name
+            if not folder.is_dir():
+                continue
+            for f in list(folder.rglob("*")):
+                if f.is_file():
+                    reclaimed += f.stat().st_size
+                    f.unlink(missing_ok=True)
+                    cleared += 1
+        return CacheClearResponse(
+            cleared_files=cleared,
+            reclaimed_bytes=reclaimed,
+            stats=_collect_cache_stats(),
+        )
+
+    @app.post("/api/delete/readiness", response_model=DeleteReadinessResponse)
+    def delete_readiness(request: DeleteReadinessRequest) -> DeleteReadinessResponse:
+        return cache.evaluate_delete_readiness(request.uuids)
+
+    @app.post("/api/photos/super-winner", response_model=SuperWinnerResponse)
+    def super_winner(request: SuperWinnerRequest) -> SuperWinnerResponse:
+        return cache.pick_super_winner(request.uuids)
 
     @app.get("/api/people/best", response_model=BestPhotosResponse)
     def best_photos_for_person(
