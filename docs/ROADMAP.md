@@ -48,3 +48,10 @@
 - [x] **On This Day Throwbacks & Places Explorer:** `/api/memories/on-this-day` and `/api/places/summary` inside the new **Discover & Backup** view
 - [x] **Storage Forecast & Monthly Trend:** `/api/analytics/forecast` projecting months until the next iCloud tier (`50 GB` / `200 GB` / `2 TB` / `6 TB`)
 - [x] **Protected Vault & Incremental SSD Backup:** OCR sensitive docs review + backup (`/api/vault/docs`, `/api/vault/backup`), incremental `YYYY/MM/` backup tracking (`/api/backup/plan`, `/api/backup/run`), and album/person ZIP export (`/api/export/zip`)
+
+## Phase 9 — Studio & Flagship Photo OS Tools (Implemented)
+- [x] **Together With (Multi-Person Memories & Timeline):** `/api/people/together` ranks shared photos across 2+ people with year-by-year counts
+- [x] **Memory Storyteller:** `/api/memories/story` builds chronological highlight recaps with captions & scores
+- [x] **Auto-Organize Inbox:** `/api/albums/suggestions` groups un-albumed photos into suggested albums
+- [x] **Super-Winner Explainer:** `/api/photos/super-winner` explains which near-identical shot to keep and why
+- [x] **Safe Delete Readiness & Smart Cache Manager:** `/api/delete/readiness` (0–100 safety score) + `/api/cache/stats` & `/api/cache/clear` to reclaim proxy/storyboard disk space safely
