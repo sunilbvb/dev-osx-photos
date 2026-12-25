@@ -1014,8 +1014,9 @@ class ApiAndCacheTests(unittest.TestCase):
             alias_fn = _route_endpoint(app, "/api/people/alias", "POST")
             face_fn = _route_endpoint(app, "/api/people/face/{uuid}", "GET")
 
-            from backend.models import PersonAliasRequest, PersonVisibilityRequest
+            from backend.models import PersonAliasRequest, PersonIosSyncRequest, PersonVisibilityRequest
 
+            sync_fn = _route_endpoint(app, "/api/people/ios-sync", "POST")
             scan_fn(ScanRequest(mode="demo"))
             gal = gallery_fn(include_unknown=False)
             self.assertGreater(gal.visible_count, 0)
@@ -1028,15 +1029,19 @@ class ApiAndCacheTests(unittest.TestCase):
 
             alias_fn(PersonAliasRequest(name=target.name, alias="Best Friend"))
             vis_fn(PersonVisibilityRequest(name=target.name, visibility="hidden_permanent"))
+            sync_fn(PersonIosSyncRequest(name=target.name, ios_synced=True))
             gal2 = gallery_fn(include_unknown=False)
             self.assertEqual(gal2.hidden_count, 1)
+            self.assertEqual(gal2.ios_synced_count, 1)
             updated = next(p for p in gal2.people if p.name == target.name)
             self.assertEqual(updated.visibility, "hidden_permanent")
+            self.assertTrue(updated.ios_synced)
             self.assertEqual(updated.display_name, "Best Friend")
 
             vis_fn(PersonVisibilityRequest(name=target.name, visibility="visible"))
             gal3 = gallery_fn(include_unknown=False)
             self.assertEqual(gal3.hidden_count, 0)
+            self.assertEqual(gal3.ios_synced_count, 0)
 
 
 if __name__ == "__main__":

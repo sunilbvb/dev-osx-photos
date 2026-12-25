@@ -1028,6 +1028,7 @@ class PersonProfile(BaseModel):
     name: str
     display_name: str
     visibility: PersonVisibility = "visible"
+    ios_synced: bool = False
     total_count: int = 0
     total_bytes: int = 0
     best_count: int = 0
@@ -1040,7 +1041,15 @@ class PeopleGalleryResponse(BaseModel):
 
     visible_count: int = 0
     hidden_count: int = 0
+    ios_synced_count: int = 0
     people: list[PersonProfile] = Field(default_factory=list)
+
+
+class PersonIosSyncRequest(BaseModel):
+    """Track whether a hidden person has been mirrored manually on iPhone/iPad Photos."""
+
+    name: str = Field(min_length=1, max_length=120)
+    ios_synced: bool
 
 
 class PersonVisibilityRequest(BaseModel):

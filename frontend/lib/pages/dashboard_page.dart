@@ -1156,6 +1156,22 @@ class _DashboardPageState extends State<DashboardPage> {
     }
   }
 
+  Future<void> _setPersonIosSynced(String name, bool iosSynced) async {
+    try {
+      await _api.setPersonIosSynced(name, iosSynced);
+      if (!mounted) return;
+      await _fetchPeopleGallery();
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Could not update iOS checklist'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
   Future<void> _setPersonVisibility(String name, String visibility) async {
     try {
       await _api.setPersonVisibility(name, visibility);
@@ -1997,6 +2013,7 @@ class _DashboardPageState extends State<DashboardPage> {
         faceUrlBuilder: _api.personFaceUrl,
         onToggleIncludeUnknown: (val) => _fetchPeopleGallery(includeUnknown: val),
         onSetVisibility: _setPersonVisibility,
+        onSetIosSynced: _setPersonIosSynced,
         onOpenBestMoments: (name) {
           setState(() => _activeSection = 'best');
           _fetchBestPhotos(name);

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,6 +11,7 @@ class PeopleFacesView extends StatefulWidget {
   final String Function(String uuid) faceUrlBuilder;
   final ValueChanged<bool> onToggleIncludeUnknown;
   final Future<void> Function(String name, String visibility) onSetVisibility;
+  final Future<void> Function(String name, bool iosSynced)? onSetIosSynced;
   final ValueChanged<String> onOpenBestMoments;
   final ValueChanged<String> onOpenInPhotos;
 
@@ -20,6 +22,7 @@ class PeopleFacesView extends StatefulWidget {
     required this.faceUrlBuilder,
     required this.onToggleIncludeUnknown,
     required this.onSetVisibility,
+    this.onSetIosSynced,
     required this.onOpenBestMoments,
     required this.onOpenInPhotos,
     super.key,
@@ -130,6 +133,17 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
             ),
           ),
         ),
+        if (_tab == 'hidden' && (gallery?.hiddenCount ?? 0) > 0)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: _buildIosChecklistCard(
+                context,
+                allPeople.where((p) => p.isHidden).toList(),
+                gallery?.iosSyncedCount ?? 0,
+              ),
+            ),
+          ),
         if (widget.loading)
           const SliverFillRemaining(
             hasScrollBody: false,
@@ -168,6 +182,82 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
           ),
         const SliverToBoxAdapter(child: SizedBox(height: 20)),
       ],
+    );
+  }
+
+  Widget _buildIosChecklistCard(
+    BuildContext context,
+    List<PersonProfile> hiddenPeople,
+    int syncedCount,
+  ) {
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+    final total = hiddenPeople.length;
+    final ratio = total > 0 ? (syncedCount / total).clamp(0.0, 1.0) : 0.0;
+
+    Future<void> copyChecklist() async {
+      final buf = StringBuffer('iOS Photos — Hide Persons Checklist\n');
+      for (var i = 0; i < hiddenPeople.length; i++) {
+        final p = hiddenPeople[i];
+        final mark = p.iosSynced ? 'x' : ' ';
+        final mode = p.isPermanent ? 'Never Feature' : 'Feature Less';
+        buf.writeln('${i + 1}. [$mark] ${p.displayName} ($mode) — ${p.totalCount} photo(s)');
+      }
+      buf.writeln();
+      buf.writeln(
+        'On iPhone: Photos -> Collections -> People & Pets -> tap face -> ••• -> Feature This Person Less -> Feature Less / Never Feature',
+      );
+      await Clipboard.setData(ClipboardData(text: buf.toString()));
+      if (!context.mounted) return;
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.check),
+        title: const Text('iOS Hide Checklist copied!'),
+        description: const Text('Paste into Apple Notes or Reminders to check off on your iPhone.'),
+      );
+    }
+
+    return FCard(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: .start,
+          spacing: 8,
+          children: [
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              alignment: .spaceBetween,
+              crossAxisAlignment: .center,
+              children: [
+                Column(
+                  crossAxisAlignment: .start,
+                  spacing: 2,
+                  children: [
+                    Text(
+                      'iOS Sync Checklist ($syncedCount / $total done on iPhone)',
+                      style: typography.body.sm.copyWith(fontWeight: .w700),
+                    ),
+                    Text(
+                      'On iPhone: Photos → Collections → People & Pets → tap face → ••• → Feature This Person Less.',
+                      style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                    ),
+                  ],
+                ),
+                FButton(
+                  variant: .primary,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  prefix: const Icon(FLucideIcons.copy, size: 12),
+                  onPress: copyChecklist,
+                  child: const Text('Copy Checklist for iPhone'),
+                ),
+              ],
+            ),
+            FDeterminateProgress(value: ratio),
+          ],
+        ),
+      ),
     );
   }
 
@@ -236,14 +326,24 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
               ],
             ),
             if (person.isHidden)
-              SizedBox(
-                width: double.infinity,
-                child: FButton(
-                  variant: .primary,
-                  size: .xs,
-                  onPress: () => widget.onSetVisibility(person.name, 'visible'),
-                  child: const Text('Unhide / Restore'),
-                ),
+              Column(
+                crossAxisAlignment: .stretch,
+                spacing: 6,
+                children: [
+                  if (widget.onSetIosSynced != null)
+                    FButton(
+                      variant: person.iosSynced ? .secondary : .outline,
+                      size: .xs,
+                      onPress: () => widget.onSetIosSynced!(person.name, !person.iosSynced),
+                      child: Text(person.iosSynced ? 'Done on iPhone ✓' : 'Mark Done on iPhone'),
+                    ),
+                  FButton(
+                    variant: .primary,
+                    size: .xs,
+                    onPress: () => widget.onSetVisibility(person.name, 'visible'),
+                    child: const Text('Unhide / Restore'),
+                  ),
+                ],
               )
             else
               Wrap(

@@ -190,6 +190,7 @@ class LibraryCache:
                     name TEXT PRIMARY KEY,
                     visibility TEXT NOT NULL DEFAULT 'visible',
                     alias TEXT NOT NULL DEFAULT '',
+                    ios_synced INTEGER NOT NULL DEFAULT 0,
                     updated_at TEXT NOT NULL
                 );
 
@@ -199,6 +200,14 @@ class LibraryCache:
                 CREATE INDEX IF NOT EXISTS idx_photos_media ON photos(media_type);
                 """
             )
+            pref_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(person_prefs)").fetchall()
+            }
+            if "ios_synced" not in pref_cols:
+                conn.execute(
+                    "ALTER TABLE person_prefs ADD COLUMN ios_synced INTEGER NOT NULL DEFAULT 0"
+                )
             cols = {
                 row["name"]
                 for row in conn.execute("PRAGMA table_info(photos)").fetchall()
@@ -1223,11 +1232,27 @@ class LibraryCache:
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO person_prefs (name, visibility, alias, updated_at)
-                VALUES (?, ?, '', ?)
-                ON CONFLICT(name) DO UPDATE SET visibility = excluded.visibility, updated_at = excluded.updated_at
+                INSERT INTO person_prefs (name, visibility, alias, ios_synced, updated_at)
+                VALUES (?, ?, '', 0, ?)
+                ON CONFLICT(name) DO UPDATE SET
+                    visibility = excluded.visibility,
+                    ios_synced = CASE WHEN excluded.visibility = 'visible' THEN 0 ELSE person_prefs.ios_synced END,
+                    updated_at = excluded.updated_at
                 """,
                 (name.strip(), visibility, now),
+            )
+            conn.commit()
+
+    def set_person_ios_synced(self, name: str, ios_synced: bool) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO person_prefs (name, visibility, alias, ios_synced, updated_at)
+                VALUES (?, 'hidden', '', ?, ?)
+                ON CONFLICT(name) DO UPDATE SET ios_synced = excluded.ios_synced, updated_at = excluded.updated_at
+                """,
+                (name.strip(), 1 if ios_synced else 0, now),
             )
             conn.commit()
 
@@ -1247,9 +1272,11 @@ class LibraryCache:
     def list_people_profiles(self, *, include_unknown: bool = False) -> list[PersonProfile]:
         """Build person profiles with best sample photo UUID, counts, alias, and hide state."""
         with self._connect() as conn:
-            pref_rows = conn.execute("SELECT name, visibility, alias FROM person_prefs").fetchall()
+            pref_rows = conn.execute(
+                "SELECT name, visibility, alias, ios_synced FROM person_prefs"
+            ).fetchall()
             prefs = {
-                str(r["name"]): (str(r["visibility"]), str(r["alias"] or ""))
+                str(r["name"]): (str(r["visibility"]), str(r["alias"] or ""), bool(r["ios_synced"]))
                 for r in pref_rows
             }
             photo_rows = conn.execute(
@@ -1300,7 +1327,7 @@ class LibraryCache:
 
         profiles: list[PersonProfile] = []
         for name, entry in agg.items():
-            vis_raw, alias = prefs.get(name, ("visible", ""))
+            vis_raw, alias, ios_synced = prefs.get(name, ("visible", "", False))
             vis: PersonVisibility = (
                 vis_raw if vis_raw in ("visible", "hidden", "hidden_permanent") else "visible"  # type: ignore[assignment]
             )
@@ -1309,6 +1336,7 @@ class LibraryCache:
                     name=name,
                     display_name=alias if alias else name,
                     visibility=vis,
+                    ios_synced=ios_synced,
                     total_count=int(entry["total_count"]),
                     total_bytes=int(entry["total_bytes"]),
                     best_count=int(entry["best_count"]),

@@ -1618,6 +1618,7 @@ class PersonProfile {
   final String name;
   final String displayName;
   final String visibility; // 'visible' | 'hidden' | 'hidden_permanent'
+  final bool iosSynced;
   final int totalCount;
   final int totalBytes;
   final int bestCount;
@@ -1628,6 +1629,7 @@ class PersonProfile {
     required this.name,
     required this.displayName,
     this.visibility = 'visible',
+    this.iosSynced = false,
     this.totalCount = 0,
     this.totalBytes = 0,
     this.bestCount = 0,
@@ -1642,6 +1644,7 @@ class PersonProfile {
     name: json['name'] as String? ?? '',
     displayName: json['display_name'] as String? ?? (json['name'] as String? ?? ''),
     visibility: json['visibility'] as String? ?? 'visible',
+    iosSynced: json['ios_synced'] as bool? ?? false,
     totalCount: (json['total_count'] as num?)?.toInt() ?? 0,
     totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
     bestCount: (json['best_count'] as num?)?.toInt() ?? 0,
@@ -1653,17 +1656,20 @@ class PersonProfile {
 class PeopleGalleryOutcome {
   final int visibleCount;
   final int hiddenCount;
+  final int iosSyncedCount;
   final List<PersonProfile> people;
 
   const PeopleGalleryOutcome({
     this.visibleCount = 0,
     this.hiddenCount = 0,
+    this.iosSyncedCount = 0,
     this.people = const [],
   });
 
   factory PeopleGalleryOutcome.fromJson(Map<String, dynamic> json) => PeopleGalleryOutcome(
     visibleCount: (json['visible_count'] as num?)?.toInt() ?? 0,
     hiddenCount: (json['hidden_count'] as num?)?.toInt() ?? 0,
+    iosSyncedCount: (json['ios_synced_count'] as num?)?.toInt() ?? 0,
     people: (json['people'] as List? ?? const [])
         .map((e) => PersonProfile.fromJson(e as Map<String, dynamic>))
         .toList(),

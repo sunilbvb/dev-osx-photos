@@ -81,6 +81,7 @@ from backend.models import (
     OnThisDayResponse,
     PeopleGalleryResponse,
     PersonAliasRequest,
+    PersonIosSyncRequest,
     PersonVisibilityRequest,
     PhotoCluster,
     PhotoListResponse,
@@ -1223,7 +1224,18 @@ def create_app(
         profiles = cache.list_people_profiles(include_unknown=include_unknown)
         vis = sum(1 for p in profiles if p.visibility == "visible")
         hid = sum(1 for p in profiles if p.visibility != "visible")
-        return PeopleGalleryResponse(visible_count=vis, hidden_count=hid, people=profiles)
+        synced = sum(1 for p in profiles if p.visibility != "visible" and p.ios_synced)
+        return PeopleGalleryResponse(
+            visible_count=vis,
+            hidden_count=hid,
+            ios_synced_count=synced,
+            people=profiles,
+        )
+
+    @app.post("/api/people/ios-sync")
+    def set_person_ios_sync(request: PersonIosSyncRequest) -> dict[str, object]:
+        cache.set_person_ios_synced(request.name, request.ios_synced)
+        return {"name": request.name, "ios_synced": request.ios_synced}
 
     @app.post("/api/people/visibility")
     def set_person_visibility(request: PersonVisibilityRequest) -> dict[str, object]:

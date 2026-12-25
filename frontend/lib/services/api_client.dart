@@ -647,6 +647,14 @@ class PhotosApiClient {
     );
   }
 
+  Future<void> setPersonIosSynced(String name, bool iosSynced) async {
+    await _requestJson(
+      'POST',
+      '/api/people/ios-sync',
+      body: {'name': name, 'ios_synced': iosSynced},
+    );
+  }
+
   Future<VisualAskOutcome> askPhotosVisually({
     required String question,
     required AiConfig config,
