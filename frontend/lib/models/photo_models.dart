@@ -1160,6 +1160,117 @@ class StorageBreakdown {
   );
 }
 
+class UploadDuplicateMatch {
+  final String uuid;
+  final String filename;
+  final String dateIso;
+  final int sizeBytes;
+  final String matchReason;
+
+  const UploadDuplicateMatch({
+    required this.uuid,
+    required this.filename,
+    this.dateIso = '',
+    this.sizeBytes = 0,
+    this.matchReason = 'Exact match',
+  });
+
+  factory UploadDuplicateMatch.fromJson(Map<String, dynamic> json) => UploadDuplicateMatch(
+    uuid: json['uuid'] as String? ?? '',
+    filename: json['filename'] as String? ?? '',
+    dateIso: json['date_iso'] as String? ?? '',
+    sizeBytes: (json['size_bytes'] as num?)?.toInt() ?? 0,
+    matchReason: json['match_reason'] as String? ?? 'Exact match',
+  );
+}
+
+class UploadCandidate {
+  final String filePath;
+  final String filename;
+  final int sizeBytes;
+  final String mediaType;
+  final String status; // 'new' | 'duplicate'
+  final UploadDuplicateMatch? duplicate;
+
+  const UploadCandidate({
+    required this.filePath,
+    required this.filename,
+    required this.sizeBytes,
+    required this.mediaType,
+    required this.status,
+    this.duplicate,
+  });
+
+  bool get isDuplicate => status == 'duplicate';
+
+  factory UploadCandidate.fromJson(Map<String, dynamic> json) => UploadCandidate(
+    filePath: json['file_path'] as String? ?? '',
+    filename: json['filename'] as String? ?? '',
+    sizeBytes: (json['size_bytes'] as num?)?.toInt() ?? 0,
+    mediaType: json['media_type'] as String? ?? 'photo',
+    status: json['status'] as String? ?? 'new',
+    duplicate: json['duplicate'] is Map<String, dynamic>
+        ? UploadDuplicateMatch.fromJson(json['duplicate'] as Map<String, dynamic>)
+        : null,
+  );
+}
+
+class UploadCheckOutcome {
+  final String? sourceDir;
+  final int newCount;
+  final int duplicateCount;
+  final int unsupportedCount;
+  final List<UploadCandidate> candidates;
+
+  const UploadCheckOutcome({
+    this.sourceDir,
+    this.newCount = 0,
+    this.duplicateCount = 0,
+    this.unsupportedCount = 0,
+    this.candidates = const [],
+  });
+
+  factory UploadCheckOutcome.fromJson(Map<String, dynamic> json) => UploadCheckOutcome(
+    sourceDir: json['source_dir'] as String?,
+    newCount: (json['new_count'] as num?)?.toInt() ?? 0,
+    duplicateCount: (json['duplicate_count'] as num?)?.toInt() ?? 0,
+    unsupportedCount: (json['unsupported_count'] as num?)?.toInt() ?? 0,
+    candidates: (json['candidates'] as List? ?? const [])
+        .map((e) => UploadCandidate.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
+class UploadCommitOutcome {
+  final int importedCount;
+  final int skippedCount;
+  final int replacedCount;
+  final int failedCount;
+  final bool simulated;
+  final String message;
+  final List<String> errors;
+
+  const UploadCommitOutcome({
+    this.importedCount = 0,
+    this.skippedCount = 0,
+    this.replacedCount = 0,
+    this.failedCount = 0,
+    this.simulated = false,
+    this.message = '',
+    this.errors = const [],
+  });
+
+  factory UploadCommitOutcome.fromJson(Map<String, dynamic> json) => UploadCommitOutcome(
+    importedCount: (json['imported_count'] as num?)?.toInt() ?? 0,
+    skippedCount: (json['skipped_count'] as num?)?.toInt() ?? 0,
+    replacedCount: (json['replaced_count'] as num?)?.toInt() ?? 0,
+    failedCount: (json['failed_count'] as num?)?.toInt() ?? 0,
+    simulated: json['simulated'] as bool? ?? false,
+    message: json['message'] as String? ?? '',
+    errors: (json['errors'] as List? ?? const []).map((e) => e.toString()).toList(),
+  );
+}
+
 String formatBytes(int bytes) {
   if (bytes <= 0) return '0 MB';
   const kb = 1024;

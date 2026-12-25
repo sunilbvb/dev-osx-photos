@@ -72,6 +72,11 @@ from backend.models import (
     SmartRecipeCreateRequest,
     SmartRecipeListResponse,
     TwinCompareResponse,
+    UploadCandidate,
+    UploadCheckRequest,
+    UploadCheckResponse,
+    UploadCommitRequest,
+    UploadCommitResponse,
     VideoRescueRequest,
     VideoRescueResponse,
     VisualAskMatch,
@@ -98,7 +103,9 @@ from backend.photos_adapter import (
     get_full_image_jpeg,
     get_thumbnail_jpeg,
     get_video_file_path,
+    import_files_to_photos,
     open_in_photos_app,
+    scan_local_upload_files,
     scan_photos_library,
     stage_uuids_to_album,
 )
@@ -411,6 +418,68 @@ def create_app(
     @app.get("/api/analytics/storage-breakdown", response_model=StorageBreakdownResponse)
     def storage_breakdown() -> StorageBreakdownResponse:
         return cache.get_storage_breakdown()
+
+    @app.post("/api/upload/check", response_model=UploadCheckResponse)
+    def upload_check(request: UploadCheckRequest) -> UploadCheckResponse:
+        try:
+            source_dir, found, unsupported = scan_local_upload_files(
+                folder_path=request.folder_path,
+                file_paths=request.file_paths,
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        candidates: list[UploadCandidate] = []
+        new_count = 0
+        dup_count = 0
+        for path_obj, media_kind in found:
+            size_bytes = path_obj.stat().st_size
+            dup = cache.find_upload_duplicate(filename=path_obj.name, size_bytes=size_bytes)
+            if dup is not None:
+                dup_count += 1
+                status = "duplicate"
+            else:
+                new_count += 1
+                status = "new"
+            candidates.append(
+                UploadCandidate(
+                    file_path=str(path_obj),
+                    filename=path_obj.name,
+                    size_bytes=size_bytes,
+                    media_type=media_kind,  # type: ignore[arg-type]
+                    status=status,  # type: ignore[arg-type]
+                    duplicate=dup,
+                )
+            )
+        return UploadCheckResponse(
+            source_dir=source_dir,
+            new_count=new_count,
+            duplicate_count=dup_count,
+            unsupported_count=unsupported,
+            candidates=candidates,
+        )
+
+    @app.post("/api/upload/commit", response_model=UploadCommitResponse)
+    def upload_commit(request: UploadCommitRequest) -> UploadCommitResponse:
+        try:
+            imported, skipped, replaced, failed, simulated, errors, msg = import_files_to_photos(
+                actions=[a.model_dump() for a in request.actions],
+                source_mode=cache.get_source_mode(),
+                target_album=request.target_album,
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        return UploadCommitResponse(
+            imported_count=imported,
+            skipped_count=skipped,
+            replaced_count=replaced,
+            failed_count=failed,
+            simulated=simulated,
+            message=msg,
+            errors=errors,
+        )
 
     @app.post("/api/photos/{uuid}/rescue", response_model=VideoRescueResponse)
     def rescue_video(uuid: str, request: VideoRescueRequest) -> VideoRescueResponse:

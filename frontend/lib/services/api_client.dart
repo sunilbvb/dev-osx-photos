@@ -486,6 +486,31 @@ class PhotosApiClient {
     return StorageBreakdown.fromJson(json);
   }
 
+  Future<UploadCheckOutcome> checkUploadFolder(String folderPath) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/upload/check',
+      body: {'folder_path': folderPath},
+    );
+    return UploadCheckOutcome.fromJson(json);
+  }
+
+  Future<UploadCommitOutcome> commitUpload({
+    required List<Map<String, dynamic>> actions,
+    String? targetAlbum,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/upload/commit',
+      body: {
+        'actions': actions,
+        if (targetAlbum != null && targetAlbum.trim().isNotEmpty)
+          'target_album': targetAlbum.trim(),
+      },
+    );
+    return UploadCommitOutcome.fromJson(json);
+  }
+
   Future<VisualAskOutcome> askPhotosVisually({
     required String question,
     required AiConfig config,

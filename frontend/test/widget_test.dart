@@ -10,6 +10,7 @@ import 'package:dev_osx_photos/widgets/analytics_goal_view.dart';
 import 'package:dev_osx_photos/widgets/best_moments_view.dart';
 import 'package:dev_osx_photos/widgets/clusters_view.dart';
 import 'package:dev_osx_photos/widgets/photo_card.dart';
+import 'package:dev_osx_photos/widgets/upload_photos_view.dart';
 
 class _FakeApiClient extends PhotosApiClient {
   @override
@@ -290,5 +291,64 @@ void main() {
     expect(find.text('96/100 • Status Ready'), findsOneWidget);
     expect(find.text('Anjali Akka (42)'), findsOneWidget);
     expect(find.text('IMG_ANJALI.HEIC'), findsOneWidget);
+  });
+
+  testWidgets('UploadPhotosView renders duplicate check flow cleanly', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: FScaffold(
+          child: UploadPhotosView(
+            isDemo: true,
+            onCheckFolder: (_) async => const UploadCheckOutcome(
+              sourceDir: '/tmp/test',
+              newCount: 1,
+              duplicateCount: 1,
+              candidates: [
+                UploadCandidate(
+                  filePath: '/tmp/test/new.jpg',
+                  filename: 'new.jpg',
+                  sizeBytes: 102400,
+                  mediaType: 'photo',
+                  status: 'new',
+                ),
+                UploadCandidate(
+                  filePath: '/tmp/test/dup.jpg',
+                  filename: 'dup.jpg',
+                  sizeBytes: 204800,
+                  mediaType: 'photo',
+                  status: 'duplicate',
+                  duplicate: UploadDuplicateMatch(
+                    uuid: 'EXIST-1',
+                    filename: 'dup.jpg',
+                    dateIso: '2026-01-01T00:00:00Z',
+                    sizeBytes: 204800,
+                    matchReason: 'Exact match (same name & file size)',
+                  ),
+                ),
+              ],
+            ),
+            onCommitUpload: ({required actions, targetAlbum}) async =>
+                const UploadCommitOutcome(importedCount: 1, skippedCount: 1, simulated: true, message: 'OK'),
+            thumbnailUrlBuilder: (_) => '',
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Upload to iCloud Photos'), findsOneWidget);
+    expect(find.text('Scan & Check Duplicates'), findsOneWidget);
+
+    await tester.tap(find.text('Scan & Check Duplicates'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 item(s) already exist in your library'), findsOneWidget);
+    expect(find.text('Skip All'), findsOneWidget);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -400));
+    await tester.pumpAndSettle();
+    expect(find.text('Already Exists'), findsOneWidget);
+    expect(find.text('Replace (Safe)'), findsOneWidget);
   });
 }

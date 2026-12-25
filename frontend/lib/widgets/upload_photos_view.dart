@@ -1,0 +1,637 @@
+import 'package:forui/forui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../models/photo_models.dart';
+
+class UploadPhotosView extends StatefulWidget {
+  final bool isDemo;
+  final Future<UploadCheckOutcome> Function(String folderPath) onCheckFolder;
+  final Future<UploadCommitOutcome> Function({
+    required List<Map<String, dynamic>> actions,
+    String? targetAlbum,
+  }) onCommitUpload;
+  final String Function(String uuid) thumbnailUrlBuilder;
+
+  const UploadPhotosView({
+    required this.isDemo,
+    required this.onCheckFolder,
+    required this.onCommitUpload,
+    required this.thumbnailUrlBuilder,
+    super.key,
+  });
+
+  @override
+  State<UploadPhotosView> createState() => _UploadPhotosViewState();
+}
+
+class _UploadPhotosViewState extends State<UploadPhotosView> {
+  final TextEditingController _folderController = TextEditingController(text: '~/Desktop');
+  final TextEditingController _albumController =
+      TextEditingController(text: 'Imported via dev-osx-photos');
+
+  UploadCheckOutcome? _check;
+  UploadCommitOutcome? _lastResult;
+  final Map<String, String> _resolutions = {}; // filePath -> 'skip' | 'keep_both' | 'replace'
+  bool _checking = false;
+  bool _uploading = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _folderController.dispose();
+    _albumController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _scanFolder([String? preset]) async {
+    if (preset != null) {
+      _folderController.text = preset;
+    }
+    final path = _folderController.text.trim();
+    if (path.isEmpty || _checking) return;
+
+    setState(() {
+      _checking = true;
+      _error = null;
+      _lastResult = null;
+    });
+    try {
+      final outcome = await widget.onCheckFolder(path);
+      if (!mounted) return;
+      final map = <String, String>{};
+      for (final c in outcome.candidates) {
+        map[c.filePath] = c.isDuplicate ? 'skip' : 'keep_both';
+      }
+      setState(() {
+        _check = outcome;
+        _resolutions
+          ..clear()
+          ..addAll(map);
+        _checking = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _checking = false;
+      });
+    }
+  }
+
+  void _applyToAllDuplicates(String action) {
+    final check = _check;
+    if (check == null) return;
+    setState(() {
+      for (final c in check.candidates) {
+        if (c.isDuplicate) {
+          _resolutions[c.filePath] = action;
+        }
+      }
+    });
+  }
+
+  Future<void> _commit() async {
+    final check = _check;
+    if (check == null || _uploading) return;
+
+    final actions = <Map<String, dynamic>>[
+      for (final c in check.candidates)
+        {
+          'file_path': c.filePath,
+          'action': _resolutions[c.filePath] ?? (c.isDuplicate ? 'skip' : 'keep_both'),
+          if ((_resolutions[c.filePath] ?? 'skip') == 'replace' && c.duplicate != null)
+            'replace_uuid': c.duplicate!.uuid,
+        },
+    ];
+
+    setState(() {
+      _uploading = true;
+      _error = null;
+    });
+    try {
+      final res = await widget.onCommitUpload(
+        actions: actions,
+        targetAlbum: _albumController.text.trim(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _lastResult = res;
+        _uploading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _uploading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+    final check = _check;
+
+    final readyToImport = check == null
+        ? 0
+        : check.candidates
+            .where((c) => (_resolutions[c.filePath] ?? 'skip') != 'skip')
+            .length;
+    final skippedCount = check == null
+        ? 0
+        : check.candidates
+            .where((c) => (_resolutions[c.filePath] ?? 'skip') == 'skip')
+            .length;
+    final replaceCount = check == null
+        ? 0
+        : check.candidates
+            .where((c) => (_resolutions[c.filePath] ?? 'skip') == 'replace')
+            .length;
+
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: _buildSourceCard(context),
+          ),
+        ),
+        if (_error != null)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: FAlert(
+                variant: .destructive,
+                title: const Text('Could not process folder'),
+                subtitle: Text(_error!),
+              ),
+            ),
+          ),
+        if (_lastResult != null)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: FAlert(
+                title: Text(
+                  _lastResult!.simulated
+                      ? 'Demo Upload Complete'
+                      : 'Uploaded to Apple Photos (Syncing to iCloud)',
+                ),
+                subtitle: Text(_lastResult!.message),
+              ),
+            ),
+          ),
+        if (check != null) ...[
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: _buildSummaryStrip(
+                context,
+                check: check,
+                readyToImport: readyToImport,
+                skippedCount: skippedCount,
+                replaceCount: replaceCount,
+              ),
+            ),
+          ),
+          if (check.duplicateCount > 0)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: _buildBulkDuplicateBar(context, check.duplicateCount),
+              ),
+            ),
+          if (check.candidates.isEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 36),
+                child: Center(
+                  child: Text(
+                    'No supported photos or videos (.jpg, .heic, .png, .mov, .mp4) found in this folder.',
+                    style: typography.body.sm.copyWith(color: colors.mutedForeground),
+                  ),
+                ),
+              ),
+            )
+          else
+            SliverList.separated(
+              itemCount: check.candidates.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 8),
+              itemBuilder: (context, idx) => _buildCandidateRow(context, check.candidates[idx]),
+            ),
+          const SliverToBoxAdapter(child: SizedBox(height: 24)),
+        ] else if (!_checking)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: Column(
+                  mainAxisSize: .min,
+                  spacing: 10,
+                  children: [
+                    Icon(FLucideIcons.upload, size: 40, color: colors.mutedForeground),
+                    Text(
+                      'Import photos safely into iCloud Photos',
+                      style: typography.body.md.copyWith(fontWeight: .w600),
+                    ),
+                    Text(
+                      'Enter a folder path above and click "Scan & Check Duplicates". '
+                      'We will warn you before uploading any file that already exists in your library.',
+                      textAlign: TextAlign.center,
+                      style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildSourceCard(BuildContext context) {
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+
+    return FCard(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: .start,
+          spacing: 12,
+          children: [
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: .center,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: colors.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(FLucideIcons.upload, size: 18, color: colors.primary),
+                ),
+                Column(
+                  crossAxisAlignment: .start,
+                  spacing: 2,
+                  children: [
+                    Text(
+                      'Upload to iCloud Photos',
+                      style: typography.display.sm.copyWith(fontWeight: .w700),
+                    ),
+                    Text(
+                      'Imports directly into Apple Photos via PhotoKit so macOS syncs to iCloud automatically — with duplicate detection before uploading.',
+                      style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              crossAxisAlignment: .end,
+              children: [
+                SizedBox(
+                  width: 340,
+                  child: FTextField(
+                    size: .sm,
+                    label: const Text('Local Folder Path'),
+                    control: .managed(controller: _folderController),
+                    hint: '~/Desktop/MyPhotos',
+                    prefixBuilder: (ctx, style, variants) => FTextField.prefixIconBuilder(
+                      ctx,
+                      style,
+                      variants,
+                      const Icon(FLucideIcons.folder),
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 240,
+                  child: FTextField(
+                    size: .sm,
+                    label: const Text('Target Album (optional)'),
+                    control: .managed(controller: _albumController),
+                    hint: 'Imported via dev-osx-photos',
+                  ),
+                ),
+                FButton(
+                  variant: .primary,
+                  size: .sm,
+                  mainAxisSize: .min,
+                  prefix: const Icon(FLucideIcons.search, size: 14),
+                  onPress: _checking ? null : () => _scanFolder(),
+                  child: Text(_checking ? 'Checking...' : 'Scan & Check Duplicates'),
+                ),
+              ],
+            ),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: .center,
+              children: [
+                Text(
+                  'Quick folders:',
+                  style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                ),
+                for (final preset in const [
+                  ('Desktop', '~/Desktop'),
+                  ('Downloads', '~/Downloads'),
+                  ('Pictures', '~/Pictures'),
+                ])
+                  FButton(
+                    variant: .outline,
+                    size: .xs,
+                    mainAxisSize: .min,
+                    onPress: _checking ? null : () => _scanFolder(preset.$2),
+                    child: Text(preset.$1),
+                  ),
+              ],
+            ),
+            if (widget.isDemo)
+              FAlert(
+                title: const Text('Demo Mode Active'),
+                subtitle: const Text('Uploads are simulated until you scan your live Apple Photos library.'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSummaryStrip(
+    BuildContext context, {
+    required UploadCheckOutcome check,
+    required int readyToImport,
+    required int skippedCount,
+    required int replaceCount,
+  }) {
+    return Wrap(
+      spacing: 12,
+      runSpacing: 10,
+      crossAxisAlignment: .center,
+      alignment: .spaceBetween,
+      children: [
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          children: [
+            _statPill(
+              context,
+              label: 'New Photos',
+              value: '${check.newCount}',
+              color: const Color(0xFF10B981),
+            ),
+            _statPill(
+              context,
+              label: 'Already Exist',
+              value: '${check.duplicateCount}',
+              color: const Color(0xFFF59E0B),
+            ),
+            _statPill(
+              context,
+              label: 'Will Replace (Safe)',
+              value: '$replaceCount',
+              color: const Color(0xFFEF4444),
+            ),
+            if (check.unsupportedCount > 0)
+              _statPill(
+                context,
+                label: 'Ignored Non-Media',
+                value: '${check.unsupportedCount}',
+                color: const Color(0xFF94A3B8),
+              ),
+          ],
+        ),
+        FButton(
+          variant: readyToImport > 0 ? .primary : .outline,
+          size: .sm,
+          mainAxisSize: .min,
+          prefix: const Icon(FLucideIcons.upload, size: 14),
+          onPress: (_uploading || readyToImport == 0) ? null : _commit,
+          child: Text(
+            _uploading
+                ? 'Uploading...'
+                : 'Upload $readyToImport Item(s) ($skippedCount skipped)',
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _statPill(
+    BuildContext context, {
+    required String label,
+    required String value,
+    required Color color,
+  }) {
+    final typography = context.theme.typography;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        mainAxisSize: .min,
+        spacing: 6,
+        children: [
+          Text(value, style: typography.body.sm.copyWith(fontWeight: .w700, color: color)),
+          Text(label, style: typography.body.xs.copyWith(fontWeight: .w500)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBulkDuplicateBar(BuildContext context, int duplicateCount) {
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+
+    return FCard(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          alignment: .spaceBetween,
+          crossAxisAlignment: .center,
+          children: [
+            Column(
+              crossAxisAlignment: .start,
+              spacing: 2,
+              children: [
+                Text(
+                  '$duplicateCount item(s) already exist in your library',
+                  style: typography.body.sm.copyWith(fontWeight: .w600),
+                ),
+                Text(
+                  'Choose once for all duplicates. "Replace (Safe)" moves the old copy to Recently Deleted for 30 days.',
+                  style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                ),
+              ],
+            ),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                FButton(
+                  variant: .secondary,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  onPress: () => _applyToAllDuplicates('skip'),
+                  child: const Text('Skip All'),
+                ),
+                FButton(
+                  variant: .outline,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  onPress: () => _applyToAllDuplicates('keep_both'),
+                  child: const Text('Import All as Copy'),
+                ),
+                FButton(
+                  variant: .destructive,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  onPress: () => _applyToAllDuplicates('replace'),
+                  child: const Text('Replace All (Safe)'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCandidateRow(BuildContext context, UploadCandidate c) {
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+    final choice = _resolutions[c.filePath] ?? (c.isDuplicate ? 'skip' : 'keep_both');
+    final accent = c.isDuplicate ? const Color(0xFFF59E0B) : const Color(0xFF10B981);
+
+    return FCard(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          alignment: .spaceBetween,
+          crossAxisAlignment: .center,
+          children: [
+            Row(
+              mainAxisSize: .min,
+              spacing: 10,
+              children: [
+                if (c.duplicate != null)
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: SizedBox(
+                      width: 48,
+                      height: 48,
+                      child: Image.network(
+                        widget.thumbnailUrlBuilder(c.duplicate!.uuid),
+                        fit: .cover,
+                        errorBuilder: (_, _, _) => ColoredBox(
+                          color: colors.muted,
+                          child: const Icon(FLucideIcons.image, size: 18),
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      color: colors.muted,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Icon(
+                      c.mediaType == 'video' ? FLucideIcons.video : FLucideIcons.image,
+                      size: 18,
+                      color: colors.mutedForeground,
+                    ),
+                  ),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Column(
+                    crossAxisAlignment: .start,
+                    spacing: 3,
+                    children: [
+                      Wrap(
+                        spacing: 6,
+                        crossAxisAlignment: .center,
+                        children: [
+                          Text(
+                            c.filename,
+                            style: typography.body.sm.copyWith(fontWeight: .w600),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: accent.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              c.isDuplicate ? 'Already Exists' : 'New',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: accent,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        '${c.mediaType.toUpperCase()} • ${formatBytes(c.sizeBytes)}'
+                        '${c.duplicate != null ? ' • ${c.duplicate!.matchReason} (${formatShortDate(c.duplicate!.dateIso)})' : ''}',
+                        maxLines: 2,
+                        overflow: .ellipsis,
+                        style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                FButton(
+                  variant: choice == 'skip' ? .secondary : .outline,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  onPress: () => setState(() => _resolutions[c.filePath] = 'skip'),
+                  child: const Text('Skip'),
+                ),
+                FButton(
+                  variant: choice == 'keep_both' ? .primary : .outline,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  onPress: () => setState(() => _resolutions[c.filePath] = 'keep_both'),
+                  child: Text(c.isDuplicate ? 'Import as Copy' : 'Upload'),
+                ),
+                if (c.isDuplicate)
+                  FButton(
+                    variant: choice == 'replace' ? .destructive : .outline,
+                    size: .xs,
+                    mainAxisSize: .min,
+                    onPress: () => setState(() => _resolutions[c.filePath] = 'replace'),
+                    child: const Text('Replace (Safe)'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

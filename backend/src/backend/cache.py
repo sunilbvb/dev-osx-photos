@@ -26,6 +26,7 @@ from backend.models import (
     StorageBreakdownResponse,
     TierStats,
     TriageStatus,
+    UploadDuplicateMatch,
     VisualStatsResponse,
     YearStats,
 )
@@ -823,6 +824,47 @@ class LibraryCache:
             by_bucket=by_bucket,
             top_albums=top_albums[:10],
         )
+
+    def find_upload_duplicate(self, *, filename: str, size_bytes: int) -> UploadDuplicateMatch | None:
+        """Check whether an incoming upload file already exists in the scanned library."""
+        clean_name = filename.strip().lower()
+        if not clean_name:
+            return None
+        with self._connect() as conn:
+            exact = conn.execute(
+                """
+                SELECT uuid, filename, date_iso, size_bytes FROM photos
+                WHERE LOWER(filename) = ? AND size_bytes = ?
+                LIMIT 1
+                """,
+                (clean_name, size_bytes),
+            ).fetchone()
+            if exact is not None:
+                return UploadDuplicateMatch(
+                    uuid=str(exact["uuid"]),
+                    filename=str(exact["filename"]),
+                    date_iso=str(exact["date_iso"] or ""),
+                    size_bytes=int(exact["size_bytes"] or 0),
+                    match_reason="Exact match (same name & file size)",
+                )
+            same_name = conn.execute(
+                """
+                SELECT uuid, filename, date_iso, size_bytes FROM photos
+                WHERE LOWER(filename) = ?
+                ORDER BY date_iso DESC
+                LIMIT 1
+                """,
+                (clean_name,),
+            ).fetchone()
+            if same_name is not None:
+                return UploadDuplicateMatch(
+                    uuid=str(same_name["uuid"]),
+                    filename=str(same_name["filename"]),
+                    date_iso=str(same_name["date_iso"] or ""),
+                    size_bytes=int(same_name["size_bytes"] or 0),
+                    match_reason="Same filename (different file size)",
+                )
+        return None
 
     def delete_photos(self, uuids: list[str]) -> int:
         if not uuids:

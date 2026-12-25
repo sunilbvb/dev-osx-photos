@@ -772,6 +772,74 @@ class ApiAndCacheTests(unittest.TestCase):
             still_res = export_still_fn(live.uuid, LiveStillExportRequest(dest_dir=str(tmp_path / "stills")))
             self.assertTrue(Path(still_res.output_path).is_file())
 
+    def test_upload_check_duplicates_and_commit_flow(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = create_app(cache_path=tmp_path / "upload.db")
+            scan_fn = _route_endpoint(app, "/api/scan", "POST")
+            check_fn = _route_endpoint(app, "/api/upload/check", "POST")
+            commit_fn = _route_endpoint(app, "/api/upload/commit", "POST")
+            list_fn = _route_endpoint(app, "/api/photos", "GET")
+
+            scan_fn(ScanRequest(mode="demo"))
+            existing_photo = next(
+                i for i in list_fn(
+                    bucket="all",
+                    quality_tier="all",
+                    media_type="photo",
+                    album="all",
+                    person="all",
+                    year="all",
+                    live_only=False,
+                    non_camera_only=False,
+                    start_date=None,
+                    end_date=None,
+                    place=None,
+                    triage_status="all",
+                    search=None,
+                    sort="roi",
+                    offset=0,
+                    limit=50,
+                ).items
+            )
+
+            upload_dir = tmp_path / "to_upload"
+            upload_dir.mkdir()
+            dup_file = upload_dir / existing_photo.filename
+            dup_file.write_bytes(b"sample-bytes")
+            new_file = upload_dir / "BRAND_NEW_UPLOAD.JPG"
+            new_file.write_bytes(b"brand-new-image")
+            txt_file = upload_dir / "ignore.txt"
+            txt_file.write_text("not media")
+
+            from backend.models import UploadCheckRequest, UploadCommitRequest, UploadFileAction
+
+            checked = check_fn(UploadCheckRequest(folder_path=str(upload_dir)))
+            self.assertEqual(checked.new_count, 1)
+            self.assertEqual(checked.duplicate_count, 1)
+            self.assertEqual(checked.unsupported_count, 1)
+            dup_cand = next(c for c in checked.candidates if c.filename == existing_photo.filename)
+            self.assertEqual(dup_cand.status, "duplicate")
+            self.assertIsNotNone(dup_cand.duplicate)
+
+            committed = commit_fn(
+                UploadCommitRequest(
+                    target_album="Uploaded Test",
+                    actions=[
+                        UploadFileAction(file_path=str(new_file), action="keep_both"),
+                        UploadFileAction(
+                            file_path=str(dup_file),
+                            action="replace",
+                            replace_uuid=dup_cand.duplicate.uuid if dup_cand.duplicate else None,
+                        ),
+                    ],
+                )
+            )
+            self.assertTrue(committed.simulated)
+            self.assertEqual(committed.imported_count, 2)
+            self.assertEqual(committed.replaced_count, 1)
+            self.assertIn("Uploaded Test", committed.message)
+
 
 if __name__ == "__main__":
     unittest.main()

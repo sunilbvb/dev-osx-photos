@@ -678,3 +678,71 @@ class StorageBreakdownResponse(BaseModel):
     by_media_type: list[StorageBreakdownEntry] = Field(default_factory=list)
     by_bucket: list[StorageBreakdownEntry] = Field(default_factory=list)
     top_albums: list[StorageBreakdownEntry] = Field(default_factory=list)
+
+
+UploadResolution = Literal["skip", "keep_both", "replace"]
+
+
+class UploadDuplicateMatch(BaseModel):
+    """Existing Apple Photos item that matches a candidate file to upload."""
+
+    uuid: str
+    filename: str
+    date_iso: str = ""
+    size_bytes: int = 0
+    match_reason: str = "exact"
+
+
+class UploadCandidate(BaseModel):
+    """A local photo/video scanned for upload and checked against existing library items."""
+
+    file_path: str
+    filename: str
+    size_bytes: int
+    media_type: Literal["photo", "video"]
+    status: Literal["new", "duplicate"] = "new"
+    duplicate: UploadDuplicateMatch | None = None
+
+
+class UploadCheckRequest(BaseModel):
+    """Scan a local folder or list of files before importing into Apple Photos / iCloud."""
+
+    folder_path: str | None = None
+    file_paths: list[str] = Field(default_factory=list)
+
+
+class UploadCheckResponse(BaseModel):
+    """Pre-upload dry-run summary showing new vs already-existing items."""
+
+    source_dir: str | None = None
+    new_count: int = 0
+    duplicate_count: int = 0
+    unsupported_count: int = 0
+    candidates: list[UploadCandidate] = Field(default_factory=list)
+
+
+class UploadFileAction(BaseModel):
+    """User-chosen action for a single candidate file."""
+
+    file_path: str
+    action: UploadResolution = "skip"
+    replace_uuid: str | None = None
+
+
+class UploadCommitRequest(BaseModel):
+    """Execute user-approved imports into Apple Photos / iCloud Photos."""
+
+    actions: list[UploadFileAction] = Field(default_factory=list)
+    target_album: str | None = None
+
+
+class UploadCommitResponse(BaseModel):
+    """Summary of an upload/import batch."""
+
+    imported_count: int = 0
+    skipped_count: int = 0
+    replaced_count: int = 0
+    failed_count: int = 0
+    simulated: bool = False
+    message: str
+    errors: list[str] = Field(default_factory=list)

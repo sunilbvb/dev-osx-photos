@@ -18,6 +18,7 @@ import '../widgets/shortcuts_dialog.dart';
 import '../widgets/stage_album_dialog.dart';
 import '../widgets/status_crop_dialog.dart';
 import '../widgets/thresholds_dialog.dart';
+import '../widgets/upload_photos_view.dart';
 
 class DashboardPage extends StatefulWidget {
   final ThemeMode themeMode;
@@ -823,6 +824,12 @@ class _DashboardPageState extends State<DashboardPage> {
         onRun: () => _switchSection('best'),
       ),
       CommandAction(
+        label: 'Upload to iCloud Photos',
+        subtitle: 'Import local folders safely with duplicate check',
+        icon: FLucideIcons.upload,
+        onRun: () => _switchSection('upload'),
+      ),
+      CommandAction(
         label: 'Duplicates & Bursts',
         subtitle: 'Cluster similar photos and duplicate videos',
         icon: FLucideIcons.layers,
@@ -1457,6 +1464,12 @@ class _DashboardPageState extends State<DashboardPage> {
               selected: _activeSection == 'best',
               onPress: () => _switchSection('best'),
             ),
+            FSidebarItem(
+              icon: const Icon(FLucideIcons.upload),
+              label: const Text('Upload to iCloud'),
+              selected: _activeSection == 'upload',
+              onPress: () => _switchSection('upload'),
+            ),
           ],
         ),
         FSidebarGroup(
@@ -1601,6 +1614,7 @@ class _DashboardPageState extends State<DashboardPage> {
       'best' => _bestPersonQuery.isEmpty
           ? 'Best Moments & Status Picks'
           : 'Best Photos of $_bestPersonQuery',
+      'upload' => 'Upload to iCloud Photos',
       _ => _selectedAlbum == 'all'
           ? '${bucketTitle(_bucket)} ($_totalFiltered)'
           : '$_selectedAlbum — ${bucketTitle(_bucket)} ($_totalFiltered)',
@@ -1708,6 +1722,18 @@ class _DashboardPageState extends State<DashboardPage> {
         onTrashExtras: _trashClusterExtras,
         onAiPick: _aiPickCluster,
         onInspectItem: _openDetailForList,
+      );
+    }
+
+    if (_activeSection == 'upload') {
+      return UploadPhotosView(
+        isDemo: _summary.sourceMode == 'demo',
+        onCheckFolder: _api.checkUploadFolder,
+        onCommitUpload: ({required actions, targetAlbum}) => _api.commitUpload(
+          actions: actions,
+          targetAlbum: targetAlbum,
+        ),
+        thumbnailUrlBuilder: _api.thumbnailUrl,
       );
     }
 

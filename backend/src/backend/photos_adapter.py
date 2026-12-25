@@ -547,3 +547,182 @@ def export_live_photo_still(
         simulated,
         f"Exported sharp still frame to {out_path}. Original Live Photo was left untouched.",
     )
+
+
+UPLOAD_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".tiff", ".tif", ".dng"}
+UPLOAD_VIDEO_EXTS = {".mov", ".mp4", ".m4v"}
+
+
+def scan_local_upload_files(
+    *,
+    folder_path: str | None = None,
+    file_paths: list[str] | None = None,
+    max_files: int = 300,
+) -> tuple[str | None, list[tuple[Path, str]], int]:
+    """Resolve local candidate photo/video files from a folder or explicit path list."""
+    found: list[tuple[Path, str]] = []
+    unsupported = 0
+    resolved_dir: str | None = None
+
+    raw_paths: list[Path] = []
+    if folder_path and folder_path.strip():
+        target = Path(folder_path.strip()).expanduser().resolve()
+        if not target.exists() or not target.is_dir():
+            raise FileNotFoundError(f"Folder not found: {target}")
+        resolved_dir = str(target)
+        for entry in sorted(target.iterdir()):
+            if entry.is_file() and not entry.name.startswith("."):
+                raw_paths.append(entry)
+
+    for fp in file_paths or []:
+        if fp.strip():
+            p = Path(fp.strip()).expanduser().resolve()
+            if p.is_file():
+                raw_paths.append(p)
+
+    seen: set[str] = set()
+    for p in raw_paths:
+        key = str(p)
+        if key in seen:
+            continue
+        seen.add(key)
+        ext = p.suffix.lower()
+        if ext in UPLOAD_IMAGE_EXTS:
+            found.append((p, "photo"))
+        elif ext in UPLOAD_VIDEO_EXTS:
+            found.append((p, "video"))
+        else:
+            unsupported += 1
+        if len(found) >= max_files:
+            break
+
+    return resolved_dir, found, unsupported
+
+
+def import_files_to_photos(
+    *,
+    actions: list[dict[str, object]],
+    source_mode: str,
+    target_album: str | None = None,
+) -> tuple[int, int, int, int, bool, list[str], str]:
+    """Import approved local files into Apple Photos (syncs automatically to iCloud Photos).
+
+    Supports:
+    - skip: do nothing
+    - keep_both: import alongside any existing matching photo
+    - replace: import new file and move the replaced UUID to Recently Deleted (30-day recovery)
+    """
+    imported = 0
+    skipped = 0
+    replaced = 0
+    failed = 0
+    errors: list[str] = []
+
+    if source_mode == "demo":
+        for act in actions:
+            choice = str(act.get("action") or "skip")
+            if choice == "skip":
+                skipped += 1
+            elif choice == "replace":
+                imported += 1
+                replaced += 1
+            else:
+                imported += 1
+        return (
+            imported,
+            skipped,
+            replaced,
+            0,
+            True,
+            [],
+            f"Simulated uploading {imported} item(s) to iCloud Photos"
+            f"{f' (album: {target_album})' if target_album else ''} • "
+            f"{skipped} skipped • {replaced} replaced.",
+        )
+
+    import Foundation
+    import Photos
+    from osxphotos.photokit_utils import wait_for_photokit_authorization
+
+    if not wait_for_photokit_authorization():
+        raise PermissionError(
+            "Photos permission is required to import files. "
+            "Allow Photos access for Terminal in System Settings → Privacy & Security → Photos."
+        )
+
+    to_import: list[tuple[Path, str, str | None]] = []
+    for act in actions:
+        choice = str(act.get("action") or "skip")
+        if choice == "skip":
+            skipped += 1
+            continue
+        fp = Path(str(act.get("file_path") or "")).expanduser()
+        if not fp.is_file():
+            failed += 1
+            errors.append(f"File not found: {fp.name}")
+            continue
+        ext = fp.suffix.lower()
+        media_kind = "video" if ext in UPLOAD_VIDEO_EXTS else "photo"
+        rep_uuid = str(act["replace_uuid"]) if choice == "replace" and act.get("replace_uuid") else None
+        to_import.append((fp, media_kind, rep_uuid))
+
+    if not to_import:
+        return 0, skipped, 0, failed, False, errors, f"No files uploaded ({skipped} skipped)."
+
+    replace_uuids = [u for _, _, u in to_import if u]
+    replace_assets = _fetch_photokit_assets(replace_uuids) if replace_uuids else []
+    created_placeholders: list[object] = []
+
+    def change_block() -> None:
+        nonlocal imported
+        for fp, media_kind, _ in to_import:
+            url = Foundation.NSURL.fileURLWithPath_(str(fp))
+            if media_kind == "video":
+                req = Photos.PHAssetChangeRequest.creationRequestForAssetFromVideoAtFileURL_(url)
+            else:
+                req = Photos.PHAssetChangeRequest.creationRequestForAssetFromImageAtFileURL_(url)
+            if req is not None:
+                placeholder = req.placeholderForCreatedAsset()
+                if placeholder is not None:
+                    created_placeholders.append(placeholder)
+                imported += 1
+
+        if target_album and target_album.strip() and created_placeholders:
+            album_name = target_album.strip()
+            fetch_opts = Photos.PHFetchOptions.alloc().init()
+            fetch_opts.setPredicate_(
+                Foundation.NSPredicate.predicateWithFormat_("title == %@", album_name)
+            )
+            existing = Photos.PHAssetCollection.fetchAssetCollectionsWithType_subtype_options_(
+                Photos.PHAssetCollectionTypeAlbum,
+                Photos.PHAssetCollectionSubtypeAlbumRegular,
+                fetch_opts,
+            )
+            if existing.count() > 0:
+                alb_req = Photos.PHAssetCollectionChangeRequest.changeRequestForAssetCollection_(
+                    existing.firstObject()
+                )
+            else:
+                alb_req = Photos.PHAssetCollectionChangeRequest.creationRequestForAssetCollectionWithTitle_(
+                    album_name
+                )
+            if alb_req is not None:
+                alb_req.addAssets_(created_placeholders)
+
+        if replace_assets:
+            Photos.PHAssetChangeRequest.deleteAssets_(replace_assets)
+
+    success, error = Photos.PHPhotoLibrary.sharedPhotoLibrary().performChangesAndWait_error_(
+        change_block,
+        None,
+    )
+    if not success:
+        raise RuntimeError(f"Apple Photos import failed or was declined: {error}")
+
+    replaced = len(replace_assets)
+    album_note = f' into album "{target_album.strip()}"' if target_album and target_album.strip() else ""
+    msg = (
+        f"Imported {imported} item(s){album_note} — macOS will sync them to iCloud Photos automatically."
+        f" ({skipped} skipped, {replaced} old copy/copies moved to Recently Deleted.)"
+    )
+    return imported, skipped, replaced, failed, False, errors, msg
