@@ -13,6 +13,58 @@ from backend.photos_adapter import CACHE_ROOT, get_thumbnail_jpeg
 
 STORYBOARD_CACHE_DIR = CACHE_ROOT / "storyboards"
 VIDEO_PROXY_CACHE_DIR = CACHE_ROOT / "videos"
+VIDEO_CLIPS_CACHE_DIR = CACHE_ROOT / "clips"
+
+
+def trim_video_clip(
+    item: PhotoItem,
+    *,
+    source_mode: str,
+    start_sec: float = 0.0,
+    duration_sec: float = 10.0,
+) -> tuple[Path, bool, str]:
+    """Trim a short highlight clip (e.g. 5–15s for WhatsApp Status / Reels)."""
+    if item.media_type != "video":
+        raise ValueError("Only video items can be trimmed.")
+
+    VIDEO_CLIPS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    stem = Path(item.filename).stem
+    out_path = VIDEO_CLIPS_CACHE_DIR / f"{stem}_{int(start_sec)}s_{int(duration_sec)}s.mp4"
+
+    if source_mode == "demo" or item.uuid.startswith("DEMO-"):
+        out_path.write_bytes(get_thumbnail_jpeg(item, source_mode))
+        return out_path, True, f"Simulated trimming {duration_sec:.0f}s clip to {out_path}."
+
+    if not item.original_path or not Path(item.original_path).is_file():
+        raise FileNotFoundError("Original video is offloaded to iCloud. Download or open it in Photos.app first.")
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("ffmpeg is not installed. Install with `brew install ffmpeg` to trim clips.")
+
+    subprocess.run(
+        [
+            ffmpeg,
+            "-y",
+            "-ss",
+            f"{start_sec:.2f}",
+            "-i",
+            str(item.original_path),
+            "-t",
+            f"{duration_sec:.2f}",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-c:a",
+            "aac",
+            str(out_path),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=90,
+    )
+    return out_path, False, f"Saved {duration_sec:.0f}s highlight clip to {out_path}."
 
 
 def get_video_proxy_path(item: PhotoItem, source_mode: str) -> tuple[Path, str, bool]:

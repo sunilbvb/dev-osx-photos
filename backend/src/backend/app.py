@@ -59,10 +59,16 @@ from backend.models import (
     DeleteReadinessResponse,
     EventPackRequest,
     EventPackResponse,
+    ExifCheckRequest,
+    ExifCheckResponse,
+    ExifFileStatus,
+    ExifFixRequest,
+    ExifFixResponse,
     ExportZipRequest,
     FacetsResponse,
     GoalPlanRequest,
     GoalPlanResponse,
+    LibrariesResponse,
     LibrarySummary,
     LiveStillExportRequest,
     LiveStillExportResponse,
@@ -74,6 +80,7 @@ from backend.models import (
     OnThisDayResponse,
     PhotoCluster,
     PhotoListResponse,
+    PhotosLibraryInfo,
     PlacesSummaryResponse,
     ScanRequest,
     ScanResponse,
@@ -101,6 +108,8 @@ from backend.models import (
     UploadCommitRequest,
     UploadCommitResponse,
     VaultDocsResponse,
+    VideoTrimRequest,
+    VideoTrimResponse,
     VideoRescueRequest,
     VideoRescueResponse,
     VisualAskMatch,
@@ -120,17 +129,21 @@ from backend.video_rescue import (
     get_video_storyboard_jpeg,
     is_avconvert_available,
     rescue_video_to_folder,
+    trim_video_clip,
 )
 from backend.photos_adapter import (
     delete_uuids_from_photos,
+    discover_photos_libraries,
     export_live_photo_still,
     get_full_image_jpeg,
     get_thumbnail_jpeg,
     get_video_file_path,
     import_files_to_photos,
     open_in_photos_app,
+    read_file_exif_date,
     scan_local_upload_files,
     scan_photos_library,
+    stamp_exif_date_copy,
     stage_uuids_to_album,
 )
 
@@ -442,6 +455,69 @@ def create_app(
     @app.get("/api/analytics/storage-breakdown", response_model=StorageBreakdownResponse)
     def storage_breakdown() -> StorageBreakdownResponse:
         return cache.get_storage_breakdown()
+
+    @app.get("/api/libraries", response_model=LibrariesResponse)
+    def list_libraries() -> LibrariesResponse:
+        libs = [
+            PhotosLibraryInfo(name=name, path=path, is_default=is_default)
+            for name, path, is_default in discover_photos_libraries()
+        ]
+        return LibrariesResponse(libraries=libs)
+
+    @app.post("/api/upload/exif-check", response_model=ExifCheckResponse)
+    def upload_exif_check(request: ExifCheckRequest) -> ExifCheckResponse:
+        statuses: list[ExifFileStatus] = []
+        for raw in request.file_paths:
+            p = Path(raw).expanduser()
+            if not p.is_file():
+                continue
+            dt = read_file_exif_date(p)
+            statuses.append(
+                ExifFileStatus(
+                    file_path=str(p),
+                    filename=p.name,
+                    date_original=dt,
+                    has_exif_date=dt is not None,
+                )
+            )
+        return ExifCheckResponse(files=statuses)
+
+    @app.post("/api/upload/exif-fix", response_model=ExifFixResponse)
+    def upload_exif_fix(request: ExifFixRequest) -> ExifFixResponse:
+        src = Path(request.file_path).expanduser()
+        if not src.is_file():
+            raise HTTPException(status_code=404, detail=f"File not found: {src}")
+        out_path, applied = stamp_exif_date_copy(src, request.date_iso)
+        return ExifFixResponse(
+            output_path=str(out_path),
+            date_applied=applied,
+            message=f"Saved copy with EXIF date {applied} to {out_path}.",
+        )
+
+    @app.post("/api/photos/{uuid}/trim", response_model=VideoTrimResponse)
+    def trim_video(uuid: str, request: VideoTrimRequest) -> VideoTrimResponse:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        try:
+            out_path, simulated, msg = trim_video_clip(
+                item,
+                source_mode=cache.get_source_mode(),
+                start_sec=request.start_sec,
+                duration_sec=request.duration_sec,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        return VideoTrimResponse(
+            output_path=str(out_path),
+            duration_sec=request.duration_sec,
+            simulated=simulated,
+            message=msg,
+        )
 
     @app.post("/api/upload/check", response_model=UploadCheckResponse)
     def upload_check(request: UploadCheckRequest) -> UploadCheckResponse:

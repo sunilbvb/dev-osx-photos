@@ -746,3 +746,54 @@ def import_files_to_photos(
         f"{f', {deleted_local} local file(s) moved to Trash' if deleted_local else ''}.)"
     )
     return imported, skipped, replaced, failed, deleted_local, False, errors, msg
+
+
+def read_file_exif_date(file_path: Path) -> str | None:
+    """Return EXIF DateTimeOriginal (or DateTime) string if present."""
+    try:
+        with Image.open(file_path) as img:
+            exif = img.getexif()
+            if not exif:
+                return None
+            # 36867 = DateTimeOriginal, 306 = DateTime
+            raw = exif.get(36867) or exif.get(306)
+            return str(raw).strip() if raw else None
+    except Exception:
+        return None
+
+
+def stamp_exif_date_copy(file_path: Path, date_iso: str) -> tuple[Path, str]:
+    """Write a clean JPEG copy with DateTimeOriginal stamped without mutating the source file."""
+    clean = date_iso.strip().replace("T", " ")[:19]
+    if len(clean) == 10:
+        clean = f"{clean} 12:00:00"
+    exif_dt = clean.replace("-", ":")
+
+    out_dir = CACHE_ROOT / "exif_fixed"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f"{file_path.stem}_dated.jpg"
+
+    with Image.open(file_path) as img:
+        rgb = ImageOps.exif_transpose(img).convert("RGB")
+        exif = img.getexif()
+        exif[306] = exif_dt
+        exif[36867] = exif_dt
+        rgb.save(out_path, format="JPEG", quality=92, exif=exif.tobytes())
+
+    return out_path, exif_dt
+
+
+def discover_photos_libraries() -> list[tuple[str, str, bool]]:
+    """Discover .photoslibrary bundles inside ~/Pictures."""
+    pics = Path.home() / "Pictures"
+    try:
+        if not pics.is_dir():
+            return []
+        default_name = "Photos Library.photoslibrary"
+        found: list[tuple[str, str, bool]] = []
+        for entry in sorted(pics.glob("*.photoslibrary")):
+            if entry.is_dir():
+                found.append((entry.name, str(entry), entry.name == default_name))
+        return found
+    except OSError:
+        return []

@@ -951,3 +951,69 @@ class SuperWinnerResponse(BaseModel):
     winner_uuid: str | None = None
     explanation: str
     ranked: list[BestPhotoPick] = Field(default_factory=list)
+
+
+class ExifCheckRequest(BaseModel):
+    """Inspect capture dates on candidate upload files."""
+
+    file_paths: list[str] = Field(default_factory=list)
+
+
+class ExifFileStatus(BaseModel):
+    """EXIF capture-date status for one upload candidate."""
+
+    file_path: str
+    filename: str
+    date_original: str | None = None
+    has_exif_date: bool = False
+
+
+class ExifCheckResponse(BaseModel):
+    """EXIF capture-date inspection results."""
+
+    files: list[ExifFileStatus] = Field(default_factory=list)
+
+
+class ExifFixRequest(BaseModel):
+    """Stamp a capture date (YYYY-MM-DD HH:MM:SS) onto a JPEG copy before import."""
+
+    file_path: str
+    date_iso: str
+
+
+class ExifFixResponse(BaseModel):
+    """Result of stamping EXIF date metadata onto a copy."""
+
+    output_path: str
+    date_applied: str
+    message: str
+
+
+class VideoTrimRequest(BaseModel):
+    """Trim a short highlight clip from a video for Status/Reels sharing."""
+
+    start_sec: float = Field(default=0.0, ge=0.0)
+    duration_sec: float = Field(default=10.0, ge=1.0, le=60.0)
+
+
+class VideoTrimResponse(BaseModel):
+    """Result of trimming a video highlight clip."""
+
+    output_path: str
+    duration_sec: float
+    simulated: bool
+    message: str
+
+
+class PhotosLibraryInfo(BaseModel):
+    """Discovered macOS .photoslibrary bundle."""
+
+    name: str
+    path: str
+    is_default: bool = False
+
+
+class LibrariesResponse(BaseModel):
+    """Available .photoslibrary bundles discovered in ~/Pictures."""
+
+    libraries: list[PhotosLibraryInfo] = Field(default_factory=list)

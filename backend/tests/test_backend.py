@@ -953,6 +953,58 @@ class ApiAndCacheTests(unittest.TestCase):
             self.assertIsNotNone(win.winner_uuid)
             self.assertIn("Pick ", win.explanation)
 
+    def test_phase10_exif_trim_and_libraries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = create_app(cache_path=tmp_path / "phase10.db")
+            scan_fn = _route_endpoint(app, "/api/scan", "POST")
+            libs_fn = _route_endpoint(app, "/api/libraries", "GET")
+            exif_check_fn = _route_endpoint(app, "/api/upload/exif-check", "POST")
+            exif_fix_fn = _route_endpoint(app, "/api/upload/exif-fix", "POST")
+            trim_fn = _route_endpoint(app, "/api/photos/{uuid}/trim", "POST")
+            list_fn = _route_endpoint(app, "/api/photos", "GET")
+
+            from PIL import Image
+            from backend.models import ExifCheckRequest, ExifFixRequest, VideoTrimRequest
+
+            scan_fn(ScanRequest(mode="demo"))
+            libs = libs_fn()
+            self.assertIsInstance(libs.libraries, list)
+
+            img_path = tmp_path / "no_exif.jpg"
+            Image.new("RGB", (64, 64), (100, 140, 200)).save(img_path, format="JPEG")
+            chk = exif_check_fn(ExifCheckRequest(file_paths=[str(img_path)]))
+            self.assertEqual(len(chk.files), 1)
+            self.assertFalse(chk.files[0].has_exif_date)
+
+            fixed = exif_fix_fn(ExifFixRequest(file_path=str(img_path), date_iso="2025-05-10"))
+            self.assertTrue(Path(fixed.output_path).is_file())
+            chk2 = exif_check_fn(ExifCheckRequest(file_paths=[fixed.output_path]))
+            self.assertTrue(chk2.files[0].has_exif_date)
+            self.assertIn("2025:05:10", chk2.files[0].date_original or "")
+
+            video = list_fn(
+                bucket="all",
+                quality_tier="all",
+                media_type="video",
+                album="all",
+                person="all",
+                year="all",
+                live_only=False,
+                non_camera_only=False,
+                start_date=None,
+                end_date=None,
+                place=None,
+                triage_status="all",
+                search=None,
+                sort="roi",
+                offset=0,
+                limit=5,
+            ).items[0]
+            trimmed = trim_fn(video.uuid, VideoTrimRequest(start_sec=0.0, duration_sec=8.0))
+            self.assertTrue(trimmed.simulated)
+            self.assertTrue(Path(trimmed.output_path).is_file())
+
 
 if __name__ == "__main__":
     unittest.main()
