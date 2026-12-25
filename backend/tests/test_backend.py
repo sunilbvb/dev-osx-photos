@@ -1005,6 +1005,39 @@ class ApiAndCacheTests(unittest.TestCase):
             self.assertTrue(trimmed.simulated)
             self.assertTrue(Path(trimmed.output_path).is_file())
 
+    def test_people_gallery_hide_and_face_avatar(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = create_app(cache_path=Path(tmp) / "people.db")
+            scan_fn = _route_endpoint(app, "/api/scan", "POST")
+            gallery_fn = _route_endpoint(app, "/api/people/gallery", "GET")
+            vis_fn = _route_endpoint(app, "/api/people/visibility", "POST")
+            alias_fn = _route_endpoint(app, "/api/people/alias", "POST")
+            face_fn = _route_endpoint(app, "/api/people/face/{uuid}", "GET")
+
+            from backend.models import PersonAliasRequest, PersonVisibilityRequest
+
+            scan_fn(ScanRequest(mode="demo"))
+            gal = gallery_fn(include_unknown=False)
+            self.assertGreater(gal.visible_count, 0)
+            target = gal.people[0]
+            self.assertIsNotNone(target.sample_uuid)
+
+            avatar = face_fn(target.sample_uuid)
+            self.assertEqual(avatar.media_type, "image/jpeg")
+            self.assertGreater(len(avatar.body), 500)
+
+            alias_fn(PersonAliasRequest(name=target.name, alias="Best Friend"))
+            vis_fn(PersonVisibilityRequest(name=target.name, visibility="hidden_permanent"))
+            gal2 = gallery_fn(include_unknown=False)
+            self.assertEqual(gal2.hidden_count, 1)
+            updated = next(p for p in gal2.people if p.name == target.name)
+            self.assertEqual(updated.visibility, "hidden_permanent")
+            self.assertEqual(updated.display_name, "Best Friend")
+
+            vis_fn(PersonVisibilityRequest(name=target.name, visibility="visible"))
+            gal3 = gallery_fn(include_unknown=False)
+            self.assertEqual(gal3.hidden_count, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

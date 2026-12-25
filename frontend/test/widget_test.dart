@@ -10,6 +10,7 @@ import 'package:dev_osx_photos/widgets/analytics_goal_view.dart';
 import 'package:dev_osx_photos/widgets/best_moments_view.dart';
 import 'package:dev_osx_photos/widgets/clusters_view.dart';
 import 'package:dev_osx_photos/widgets/discover_backup_view.dart';
+import 'package:dev_osx_photos/widgets/people_faces_view.dart';
 import 'package:dev_osx_photos/widgets/photo_card.dart';
 import 'package:dev_osx_photos/widgets/studio_view.dart';
 import 'package:dev_osx_photos/widgets/upload_photos_view.dart';
@@ -441,5 +442,58 @@ void main() {
     expect(find.text('Memory Storyteller (Auto Recap)'), findsOneWidget);
     expect(find.text('Auto-Organize Inbox (Suggested Albums)'), findsOneWidget);
     expect(find.text('Safe Delete Readiness & Local Cache Manager'), findsOneWidget);
+  });
+
+  testWidgets('PeopleFacesView renders visible and hidden people tabs cleanly', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: FScaffold(
+          child: PeopleFacesView(
+            gallery: const PeopleGalleryOutcome(
+              visibleCount: 1,
+              hiddenCount: 1,
+              people: [
+                PersonProfile(
+                  name: 'Anjali Akka',
+                  displayName: 'Anjali Akka',
+                  visibility: 'visible',
+                  totalCount: 40,
+                  totalBytes: 80000000,
+                  bestCount: 12,
+                ),
+                PersonProfile(
+                  name: 'Old Contact',
+                  displayName: 'Old Contact',
+                  visibility: 'hidden_permanent',
+                  totalCount: 5,
+                  totalBytes: 10000000,
+                ),
+              ],
+            ),
+            includeUnknown: false,
+            loading: false,
+            faceUrlBuilder: (_) => '',
+            onToggleIncludeUnknown: (_) {},
+            onSetVisibility: (_, _) async {},
+            onOpenBestMoments: (_) {},
+            onOpenInPhotos: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('People & Faces Gallery'), findsOneWidget);
+    expect(find.text('Visible People (1)'), findsOneWidget);
+    expect(find.text('Hidden Persons (1)'), findsOneWidget);
+    expect(find.text('Anjali Akka'), findsOneWidget);
+
+    await tester.tap(find.text('Hidden Persons (1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Old Contact'), findsOneWidget);
+    expect(find.text('Unhide / Restore'), findsOneWidget);
   });
 }

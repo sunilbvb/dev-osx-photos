@@ -1017,3 +1017,41 @@ class LibrariesResponse(BaseModel):
     """Available .photoslibrary bundles discovered in ~/Pictures."""
 
     libraries: list[PhotosLibraryInfo] = Field(default_factory=list)
+
+
+PersonVisibility = Literal["visible", "hidden", "hidden_permanent"]
+
+
+class PersonProfile(BaseModel):
+    """Recognized person with cropped face sample UUID, counts, alias, and hide state."""
+
+    name: str
+    display_name: str
+    visibility: PersonVisibility = "visible"
+    total_count: int = 0
+    total_bytes: int = 0
+    best_count: int = 0
+    worst_count: int = 0
+    sample_uuid: str | None = None
+
+
+class PeopleGalleryResponse(BaseModel):
+    """Visible and hidden people profiles for the People & Faces gallery."""
+
+    visible_count: int = 0
+    hidden_count: int = 0
+    people: list[PersonProfile] = Field(default_factory=list)
+
+
+class PersonVisibilityRequest(BaseModel):
+    """Set a person's visibility (visible, hidden, or hidden_permanent)."""
+
+    name: str = Field(min_length=1, max_length=120)
+    visibility: PersonVisibility
+
+
+class PersonAliasRequest(BaseModel):
+    """Set a custom display name / alias for a person inside dev-osx-photos."""
+
+    name: str = Field(min_length=1, max_length=120)
+    alias: str = ""

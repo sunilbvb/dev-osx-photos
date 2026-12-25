@@ -28,6 +28,7 @@ from backend.memories import (
     build_collage_jpeg,
     export_event_pack,
     find_then_vs_now_pair,
+    render_face_avatar_jpeg,
     render_status_crop_jpeg,
 )
 from backend.models import (
@@ -78,6 +79,9 @@ from backend.models import (
     NaturalSearchRequest,
     NaturalSearchResponse,
     OnThisDayResponse,
+    PeopleGalleryResponse,
+    PersonAliasRequest,
+    PersonVisibilityRequest,
     PhotoCluster,
     PhotoListResponse,
     PhotosLibraryInfo,
@@ -1213,6 +1217,45 @@ def create_app(
     @app.post("/api/ai/index-job/stop", response_model=VisualIndexJobStatus)
     def stop_index_job() -> VisualIndexJobStatus:
         return indexer.stop()
+
+    @app.get("/api/people/gallery", response_model=PeopleGalleryResponse)
+    def people_gallery(include_unknown: bool = Query(default=False)) -> PeopleGalleryResponse:
+        profiles = cache.list_people_profiles(include_unknown=include_unknown)
+        vis = sum(1 for p in profiles if p.visibility == "visible")
+        hid = sum(1 for p in profiles if p.visibility != "visible")
+        return PeopleGalleryResponse(visible_count=vis, hidden_count=hid, people=profiles)
+
+    @app.post("/api/people/visibility")
+    def set_person_visibility(request: PersonVisibilityRequest) -> dict[str, object]:
+        cache.set_person_visibility(request.name, request.visibility)
+        return {"name": request.name, "visibility": request.visibility}
+
+    @app.post("/api/people/alias")
+    def set_person_alias(request: PersonAliasRequest) -> dict[str, object]:
+        cache.set_person_alias(request.name, request.alias)
+        return {"name": request.name, "alias": request.alias}
+
+    @app.get("/api/people/face/{uuid}")
+    def person_face_avatar(uuid: str) -> Response:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        faces_dir = cache.db_path.parent / "faces"
+        faces_dir.mkdir(parents=True, exist_ok=True)
+        cached_face = faces_dir / f"{uuid}.jpg"
+        if cached_face.is_file():
+            return Response(
+                content=cached_face.read_bytes(),
+                media_type="image/jpeg",
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
+        data = render_face_avatar_jpeg(item, source_mode=cache.get_source_mode(), size=256)
+        cached_face.write_bytes(data)
+        return Response(
+            content=data,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
 
     @app.get("/api/people/together", response_model=TogetherWithResponse)
     def people_together(

@@ -13,6 +13,7 @@ import '../widgets/clusters_view.dart';
 import '../widgets/command_palette_dialog.dart';
 import '../widgets/delete_photos_dialog.dart';
 import '../widgets/discover_backup_view.dart';
+import '../widgets/people_faces_view.dart';
 import '../widgets/photo_card.dart';
 import '../widgets/photo_detail_dialog.dart';
 import '../widgets/shortcuts_dialog.dart';
@@ -108,6 +109,10 @@ class _DashboardPageState extends State<DashboardPage> {
   CacheStats? _cacheStats;
   DeleteReadiness? _deleteReadiness;
   bool _studioLoading = false;
+
+  PeopleGalleryOutcome? _peopleGallery;
+  bool _includeUnknownPeople = false;
+  bool _peopleLoading = false;
 
   bool _loading = true;
   bool _scanning = false;
@@ -1128,6 +1133,56 @@ class _DashboardPageState extends State<DashboardPage> {
       _fetchDiscoverData();
     } else if (section == 'studio' && _summary.sourceMode != 'unscanned') {
       _fetchStudioData();
+    } else if (section == 'people' && _summary.sourceMode != 'unscanned') {
+      _fetchPeopleGallery();
+    }
+  }
+
+  Future<void> _fetchPeopleGallery({bool? includeUnknown}) async {
+    final showUnknown = includeUnknown ?? _includeUnknownPeople;
+    setState(() {
+      _includeUnknownPeople = showUnknown;
+      _peopleLoading = true;
+    });
+    try {
+      final gal = await _api.getPeopleGallery(includeUnknown: showUnknown);
+      if (!mounted) return;
+      setState(() {
+        _peopleGallery = gal;
+        _peopleLoading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _peopleLoading = false);
+    }
+  }
+
+  Future<void> _setPersonVisibility(String name, String visibility) async {
+    try {
+      await _api.setPersonVisibility(name, visibility);
+      if (!mounted) return;
+      await _fetchPeopleGallery();
+      if (!mounted) return;
+      final label = switch (visibility) {
+        'hidden' => 'Hidden "$name" in dev-osx-photos',
+        'hidden_permanent' => 'Permanently hid "$name" in dev-osx-photos',
+        _ => 'Restored "$name"',
+      };
+      showFToast(
+        context: context,
+        icon: Icon(visibility == 'visible' ? FLucideIcons.eye : FLucideIcons.eyeOff),
+        title: Text(label),
+        description: visibility == 'visible'
+            ? null
+            : const Text('Tip: click Open on any card to mirror "Feature Less" in Photos.app for iOS.'),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Could not update visibility'),
+        description: Text(e.toString()),
+      );
     }
   }
 
@@ -1639,6 +1694,12 @@ class _DashboardPageState extends State<DashboardPage> {
               onPress: () => _switchSection('best'),
             ),
             FSidebarItem(
+              icon: const Icon(FLucideIcons.user),
+              label: const Text('People & Faces'),
+              selected: _activeSection == 'people',
+              onPress: () => _switchSection('people'),
+            ),
+            FSidebarItem(
               icon: const Icon(FLucideIcons.upload),
               label: const Text('Upload to iCloud'),
               selected: _activeSection == 'upload',
@@ -1803,6 +1864,7 @@ class _DashboardPageState extends State<DashboardPage> {
       'upload' => 'Upload to iCloud Photos',
       'discover' => 'Discover, Vault & Backup',
       'studio' => 'Studio, Stories & Smart Tools',
+      'people' => 'People & Faces Gallery',
       _ => _selectedAlbum == 'all'
           ? '${bucketTitle(_bucket)} ($_totalFiltered)'
           : '$_selectedAlbum — ${bucketTitle(_bucket)} ($_totalFiltered)',
@@ -1924,6 +1986,22 @@ class _DashboardPageState extends State<DashboardPage> {
           deleteLocalAfterImport: deleteLocalAfterImport,
         ),
         thumbnailUrlBuilder: _api.thumbnailUrl,
+      );
+    }
+
+    if (_activeSection == 'people') {
+      return PeopleFacesView(
+        gallery: _peopleGallery,
+        includeUnknown: _includeUnknownPeople,
+        loading: _peopleLoading,
+        faceUrlBuilder: _api.personFaceUrl,
+        onToggleIncludeUnknown: (val) => _fetchPeopleGallery(includeUnknown: val),
+        onSetVisibility: _setPersonVisibility,
+        onOpenBestMoments: (name) {
+          setState(() => _activeSection = 'best');
+          _fetchBestPhotos(name);
+        },
+        onOpenInPhotos: _openInPhotos,
       );
     }
 

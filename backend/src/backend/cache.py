@@ -18,7 +18,9 @@ from backend.models import (
     MonthlyGrowthPoint,
     OnThisDayResponse,
     OnThisDayYearGroup,
+    PersonProfile,
     PersonSummary,
+    PersonVisibility,
     PhotoCluster,
     PhotoItem,
     PlaceSummary,
@@ -182,6 +184,13 @@ class LibraryCache:
                     dest_dir TEXT NOT NULL,
                     backed_up_at TEXT NOT NULL,
                     size_bytes INTEGER NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS person_prefs (
+                    name TEXT PRIMARY KEY,
+                    visibility TEXT NOT NULL DEFAULT 'visible',
+                    alias TEXT NOT NULL DEFAULT '',
+                    updated_at TEXT NOT NULL
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_photos_bucket ON photos(quality_bucket);
@@ -1106,7 +1115,11 @@ class LibraryCache:
                 title = f"{item.place_name} ({ym})"
                 reason = f"Grouped by location ({item.place_name}) and month"
             elif item.persons:
-                top_person = item.persons[0]
+                hidden = self.get_hidden_person_names()
+                named = [p for p in item.persons if p and p != "_UNKNOWN_" and p not in hidden]
+                if not named:
+                    continue
+                top_person = named[0]
                 key = f"person_{top_person}"
                 title = f"Best of {top_person}"
                 reason = f"Recognized face: {top_person}"
@@ -1197,6 +1210,114 @@ class LibraryCache:
             explanation=explanation,
             ranked=ranked,
         )
+
+    def get_hidden_person_names(self) -> set[str]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT name FROM person_prefs WHERE visibility IN ('hidden', 'hidden_permanent')"
+            ).fetchall()
+        return {str(r["name"]) for r in rows}
+
+    def set_person_visibility(self, name: str, visibility: PersonVisibility) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO person_prefs (name, visibility, alias, updated_at)
+                VALUES (?, ?, '', ?)
+                ON CONFLICT(name) DO UPDATE SET visibility = excluded.visibility, updated_at = excluded.updated_at
+                """,
+                (name.strip(), visibility, now),
+            )
+            conn.commit()
+
+    def set_person_alias(self, name: str, alias: str) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO person_prefs (name, visibility, alias, updated_at)
+                VALUES (?, 'visible', ?, ?)
+                ON CONFLICT(name) DO UPDATE SET alias = excluded.alias, updated_at = excluded.updated_at
+                """,
+                (name.strip(), alias.strip(), now),
+            )
+            conn.commit()
+
+    def list_people_profiles(self, *, include_unknown: bool = False) -> list[PersonProfile]:
+        """Build person profiles with best sample photo UUID, counts, alias, and hide state."""
+        with self._connect() as conn:
+            pref_rows = conn.execute("SELECT name, visibility, alias FROM person_prefs").fetchall()
+            prefs = {
+                str(r["name"]): (str(r["visibility"]), str(r["alias"] or ""))
+                for r in pref_rows
+            }
+            photo_rows = conn.execute(
+                "SELECT uuid, persons_json, size_bytes, quality_tier, scores_json, is_favorite FROM photos WHERE persons_json != '[]'"
+            ).fetchall()
+
+        agg: dict[str, dict[str, object]] = {}
+        for row in photo_rows:
+            persons = json.loads(row["persons_json"] or "[]")
+            if not persons:
+                continue
+            tier = str(row["quality_tier"] or "unscored")
+            sz = int(row["size_bytes"] or 0)
+            fav_boost = 1.0 if row["is_favorite"] else 0.0
+            try:
+                overall = float(json.loads(row["scores_json"] or "{}").get("overall") or 0.0)
+            except Exception:
+                overall = 0.0
+            sample_score = overall + fav_boost
+            uuid = str(row["uuid"])
+
+            for raw_name in persons:
+                name = str(raw_name).strip()
+                if not name:
+                    continue
+                if not include_unknown and name == "_UNKNOWN_":
+                    continue
+                entry = agg.get(name)
+                if entry is None:
+                    entry = {
+                        "total_count": 0,
+                        "total_bytes": 0,
+                        "best_count": 0,
+                        "worst_count": 0,
+                        "sample_uuid": uuid,
+                        "sample_score": sample_score,
+                    }
+                    agg[name] = entry
+                entry["total_count"] = int(entry["total_count"]) + 1
+                entry["total_bytes"] = int(entry["total_bytes"]) + sz
+                if tier == "best":
+                    entry["best_count"] = int(entry["best_count"]) + 1
+                elif tier == "worst":
+                    entry["worst_count"] = int(entry["worst_count"]) + 1
+                if sample_score > float(entry["sample_score"]):
+                    entry["sample_score"] = sample_score
+                    entry["sample_uuid"] = uuid
+
+        profiles: list[PersonProfile] = []
+        for name, entry in agg.items():
+            vis_raw, alias = prefs.get(name, ("visible", ""))
+            vis: PersonVisibility = (
+                vis_raw if vis_raw in ("visible", "hidden", "hidden_permanent") else "visible"  # type: ignore[assignment]
+            )
+            profiles.append(
+                PersonProfile(
+                    name=name,
+                    display_name=alias if alias else name,
+                    visibility=vis,
+                    total_count=int(entry["total_count"]),
+                    total_bytes=int(entry["total_bytes"]),
+                    best_count=int(entry["best_count"]),
+                    worst_count=int(entry["worst_count"]),
+                    sample_uuid=str(entry["sample_uuid"]) if entry["sample_uuid"] else None,
+                )
+            )
+        profiles.sort(key=lambda p: (p.visibility != "visible", -p.total_count, p.display_name.lower()))
+        return profiles
 
     def delete_photos(self, uuids: list[str]) -> int:
         if not uuids:
@@ -1703,6 +1824,7 @@ class LibraryCache:
         else:
             clauses.append("persons_json != '[]'")
 
+        hidden_names = self.get_hidden_person_names() if (not needle or needle == "all") else set()
         where_sql = " AND ".join(clauses)
         with self._connect() as conn:
             rows = conn.execute(
@@ -1716,6 +1838,10 @@ class LibraryCache:
             item = self._row_to_item(row)
             if needle and needle != "all":
                 if not any(needle in p.lower() for p in item.persons):
+                    continue
+            elif hidden_names:
+                visible_people = [p for p in item.persons if p not in hidden_names and p != "_UNKNOWN_"]
+                if not visible_people:
                     continue
 
             score = 45.0

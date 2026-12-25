@@ -43,6 +43,8 @@ class PhotosApiClient {
   String statusCropUrl(String uuid, {String ratio = '9:16'}) =>
       '$baseUrl/api/photos/$uuid/status-crop?ratio=${Uri.encodeQueryComponent(ratio)}';
 
+  String personFaceUrl(String uuid) => '$baseUrl/api/people/face/$uuid';
+
   String storyboardUrl(String uuid) => '$baseUrl/api/photos/$uuid/storyboard';
 
   Future<LibrarySummary> getSummary() async {
@@ -618,6 +620,31 @@ class PhotosApiClient {
       body: {'uuids': uuids},
     );
     return DeleteReadiness.fromJson(json);
+  }
+
+  Future<PeopleGalleryOutcome> getPeopleGallery({bool includeUnknown = false}) async {
+    final uri = Uri(
+      path: '/api/people/gallery',
+      queryParameters: {if (includeUnknown) 'include_unknown': 'true'},
+    );
+    final json = await _requestJson('GET', uri.toString());
+    return PeopleGalleryOutcome.fromJson(json);
+  }
+
+  Future<void> setPersonVisibility(String name, String visibility) async {
+    await _requestJson(
+      'POST',
+      '/api/people/visibility',
+      body: {'name': name, 'visibility': visibility},
+    );
+  }
+
+  Future<void> setPersonAlias(String name, String alias) async {
+    await _requestJson(
+      'POST',
+      '/api/people/alias',
+      body: {'name': name, 'alias': alias},
+    );
   }
 
   Future<VisualAskOutcome> askPhotosVisually({

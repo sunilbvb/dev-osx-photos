@@ -60,3 +60,8 @@
 - [x] **EXIF Date Check & Stamp:** `/api/upload/exif-check` & `/api/upload/exif-fix` inspect and stamp corrected capture dates onto JPEG copies before iCloud import
 - [x] **Video Highlight Clipper:** `/api/photos/{uuid}/trim` trims 1–60s highlight clips for Status/Reels sharing (via `ffmpeg` when installed; clean demo simulation)
 - [x] **Multi-Library Discovery:** `/api/libraries` discovers `.photoslibrary` bundles in `~/Pictures/` safely
+
+## Phase 11 — People & Faces Gallery + Hide / Hidden Persons Vault (Implemented)
+- [x] **Cropped Face Avatar Gallery:** `/api/people/gallery` & `/api/people/face/{uuid}` render Apple Vision face-cropped circular portraits cached in `.cache/faces/` (hides `_UNKNOWN_` by default with toggle)
+- [x] **Hide & Hide Permanently (App-Level, iOS-Style):** Persistent `person_prefs` table (`/api/people/visibility`, `/api/people/alias`) filters hidden people out of Best Moments and Auto-Organize Inbox
+- [x] **Hidden Persons Tab & Restore:** Dedicated `Hidden Persons` tab shows every hidden face with 1-click **Unhide / Restore** and **Open in Photos** shortcut

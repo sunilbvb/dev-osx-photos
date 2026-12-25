@@ -1614,6 +1614,62 @@ class DeleteReadiness {
   );
 }
 
+class PersonProfile {
+  final String name;
+  final String displayName;
+  final String visibility; // 'visible' | 'hidden' | 'hidden_permanent'
+  final int totalCount;
+  final int totalBytes;
+  final int bestCount;
+  final int worstCount;
+  final String? sampleUuid;
+
+  const PersonProfile({
+    required this.name,
+    required this.displayName,
+    this.visibility = 'visible',
+    this.totalCount = 0,
+    this.totalBytes = 0,
+    this.bestCount = 0,
+    this.worstCount = 0,
+    this.sampleUuid,
+  });
+
+  bool get isHidden => visibility != 'visible';
+  bool get isPermanent => visibility == 'hidden_permanent';
+
+  factory PersonProfile.fromJson(Map<String, dynamic> json) => PersonProfile(
+    name: json['name'] as String? ?? '',
+    displayName: json['display_name'] as String? ?? (json['name'] as String? ?? ''),
+    visibility: json['visibility'] as String? ?? 'visible',
+    totalCount: (json['total_count'] as num?)?.toInt() ?? 0,
+    totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+    bestCount: (json['best_count'] as num?)?.toInt() ?? 0,
+    worstCount: (json['worst_count'] as num?)?.toInt() ?? 0,
+    sampleUuid: json['sample_uuid'] as String?,
+  );
+}
+
+class PeopleGalleryOutcome {
+  final int visibleCount;
+  final int hiddenCount;
+  final List<PersonProfile> people;
+
+  const PeopleGalleryOutcome({
+    this.visibleCount = 0,
+    this.hiddenCount = 0,
+    this.people = const [],
+  });
+
+  factory PeopleGalleryOutcome.fromJson(Map<String, dynamic> json) => PeopleGalleryOutcome(
+    visibleCount: (json['visible_count'] as num?)?.toInt() ?? 0,
+    hiddenCount: (json['hidden_count'] as num?)?.toInt() ?? 0,
+    people: (json['people'] as List? ?? const [])
+        .map((e) => PersonProfile.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
 String formatBytes(int bytes) {
   if (bytes <= 0) return '0 MB';
   const kb = 1024;

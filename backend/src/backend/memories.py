@@ -222,3 +222,22 @@ def _detect_primary_face_center(jpeg_bytes: bytes) -> tuple[float, float] | None
         return (cx, cy)
     except Exception:
         return None
+
+
+def render_face_avatar_jpeg(
+    item: PhotoItem,
+    *,
+    source_mode: str,
+    size: int = 256,
+) -> bytes:
+    """Return a square cropped face avatar using Apple Vision when available."""
+    raw = get_thumbnail_jpeg(item, source_mode)
+    with Image.open(io.BytesIO(raw)) as img:
+        rgb = ImageOps.exif_transpose(img).convert("RGB")
+        center_norm = _detect_primary_face_center(raw) if source_mode != "demo" else None
+        # Focus tighter on the upper center where faces usually sit if Vision finds none.
+        fallback_center = center_norm if center_norm is not None else (0.5, 0.36)
+        avatar = _smart_crop(rgb, size, size, center_norm=fallback_center)
+        buf = io.BytesIO()
+        avatar.save(buf, format="JPEG", quality=86)
+        return buf.getvalue()
