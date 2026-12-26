@@ -1,0 +1,157 @@
+# Complete Feature Guide & How Everything Works
+
+**dev-osx-photos** is a local-first Apple Photos & iCloud storage triage, discovery, memory, and upload suite built with **FastAPI + `osxphotos` + Apple Vision/PhotoKit/AVFoundation** and **Flutter Web / macOS Desktop (`Forui`)**.
+
+Every read operation keeps `Photos.sqlite` strictly **read-only**. Destructive operations always go through Apple's official **PhotoKit** APIs (so deleted photos go to **Recently Deleted** for 30-day recovery) and are tracked in a persistent SQLite audit log.
+
+---
+
+## 1. Library Scanning, Scoring & Anti-Regret Guardrails
+
+### Read-Only `osxphotos` Scanner
+- **How it works:** Reads metadata, ML scores (`overall`, `failure`, `noise`, `low_light`, `curation`, `behavioral`), faces, albums, GPS places, EXIF camera tags, and Live Photo paired `.MOV` sizes without mutating `Photos.sqlite` or forcing bulk iCloud downloads.
+- **Modes:** `auto` (tries Apple Photos, falls back to Demo Mode), `photos` (live library), and `demo` (26-item synthetic library).
+- **Endpoint:** `POST /api/scan`
+
+### Storage-ROI & Quality Tiers
+- **Buckets:** `large_video`, `blurry`, `screenshot`, `downloaded_junk` (*No EXIF* chat/web forwards), `burst_extra`, and `keeper`.
+- **Tiers:** `best`, `average`, `bad`, `worst`, and `unscored`.
+- **ROI Formula:** Ranks items by recoverable size weighted by technical failure/blur/junk confidence so the biggest safe wins appear first.
+
+### Anti-Regret Guardrails
+- Automatically protects **Favorites**, **recognized people**, **curated albums**, **high behavioral engagement**, and **OCR-detected receipts/IDs/tickets** so they never get accidentally surfaced as junk.
+
+---
+
+## 2. Smart Visual Search & Background Indexing
+
+### Natural-Language "Ask Library" Search
+- **Where:** Top search bar → toggle **Smart Search: ON**.
+- **Examples:** `"smile photos"`, `"crying photos"`, `"one eye closed"`, `"eyes closed"`, `"dark photos"`, `"awkward face"`, `"group shots"`, `"surprised"`, `"tilted horizon"`, `"food & dinner"`, `"receipts"`, `"Maya"`, `"Goa Trip album"`, `"2025-01-14"`, `"Jan 2025"`.
+- **Endpoint:** `POST /api/search/nl`
+
+### Visual Expression & Lighting Indexer
+- **Where:** **Timeline & Goal → Visual Expression & Lighting Indexer** (`Index 100`, `Index 500`, `Index All Cached`, `Stop`).
+- **How it works:** Runs a daemon background thread over cached local thumbnails using:
+  - Rotation-invariant eye-aspect-ratio and mouth geometry (`VNDetectFaceLandmarksRequest`).
+  - Objective-C `NSDictionary` parsing with calibrated thresholds for `VNDetectFaceExpressionsRequest` (`Smile`, `Neutral`, `Disgust`, `Scream`, `Surprise`, `Suspicious`).
+  - Calibrated `VNDetectFaceCaptureQualityRequest` (`< 0.12`) so normal thumbnails aren't falsely flagged.
+  - Exposure/luminance/blur/horizon telemetry (`very_dark`, `underexposed`, `overexposed`, `soft_blur`, `tilted_horizon`).
+- **Endpoints:** `GET /api/visual-stats`, `POST /api/ai/index-job/start`, `GET /api/ai/index-job/status`, `POST /api/ai/index-job/stop`, `POST /api/ai/index-library`, `POST /api/ai/ask-photos`.
+
+### Smart Cleanup Recipes
+- 6 seeded one-click NL queries (*Blinking / One Eye Closed*, *Crying / Sad Expressions*, *Smiling & Laughing*, *Very Dark & Pocket Shots*, *Group Shots to Check*, *Chat / Web Junk*) plus **Save Recipe** from any Smart Search query.
+- **Endpoints:** `GET /api/recipes`, `POST /api/recipes`, `DELETE /api/recipes/{recipe_id}`
+
+---
+
+## 3. Triage, Safety, Duplicates & Video Tools
+
+### Quick Delete Preference (`Skip App Confirmation`)
+- Inside the delete confirmation dialog, check **"Skip this app confirmation for future deletes (Yes to all)"**.
+- Persisted in SQLite (`app_settings` table) and shown as a reversible **`Quick Delete: ON`** pill in the top header.
+- *Note:* macOS itself always enforces Apple's PhotoKit sheet once per `deleteAssets` call. To see it **only once** for a large cleanup, press `D` (Mark Trash) while reviewing and click **`Delete Now (N)`** once at the end.
+- **Endpoints:** `GET /api/settings`, `POST /api/settings`
+
+### Persistent Undo (`Z`)
+- Every triage update (`keep`, `trash`, `protect`, `pending`) is recorded in `triage_history` so clicking **Undo** restores the previous state instantly.
+- **Endpoint:** `POST /api/triage/undo`
+
+### Safe Delete Readiness Score
+- Checks pending trash batches before deletion and computes a `0–100` confidence score, flagging any Favorites, recognized people, albums, or sensitive documents.
+- **Endpoint:** `POST /api/delete/readiness`
+
+### Near-Duplicate & Burst Clustering + Duplicate Videos
+- **Photo Clusters:** Uses Apple Vision feature prints (`VNGenerateImageFeaturePrintRequest`) & perceptual dHash to group similar shots captured within a time window and pick the sharpest Winner.
+- **Duplicate Videos:** Groups probable duplicate videos (forwarded WhatsApp clips, screen recordings) by file size & filename similarity.
+- **Super-Winner Explainer:** Ranks candidate shots and explains clearly why the top shot wins.
+- **Endpoints:** `GET /api/clusters`, `POST /api/clusters/build`, `POST /api/clusters/{cluster_id}/trash-extras`, `POST /api/clusters/{cluster_id}/ai-pick`, `GET /api/videos/duplicates`, `POST /api/photos/super-winner`
+
+### Side-by-Side Twin Compare
+- From any photo detail modal, click **Compare Twins** to view same-window shots side by side with a **`Recommended Keep`** badge and instant Keep / Trash / Delete buttons.
+- **Endpoint:** `GET /api/photos/{uuid}/twins`
+
+### Video Storyboards, H.264 Proxy Cache, Archive & Highlight Clipper
+- **Storyboard Preview:** 6-frame `AVFoundation` grid for local videos, or a crisp centered `1280×720` poster for iCloud-offloaded videos.
+- **H.264 Proxy Stream:** On-demand `720p` MP4 proxy cached in `.cache/videos/` via `avconvert` for smooth browser playback with dark-themed native controls (`color-scheme: dark`).
+- **Archive / Shrink:** Copy or compress large videos to 1080p HEVC via `avconvert`.
+- **Highlight Clipper:** Trim `1–60s` clips for Status/Reels sharing (via `ffmpeg` when installed).
+- **Live Photo Still Export:** Safely export just the sharp still image of a Live Photo without deleting the original.
+- **Endpoints:** `GET /api/photos/{uuid}/storyboard`, `GET /api/photos/{uuid}/video`, `GET /api/photos/{uuid}/video-proxy`, `POST /api/photos/{uuid}/rescue`, `POST /api/photos/{uuid}/trim`, `POST /api/photos/{uuid}/export-still`
+
+### Zoom & Open in Photos.app
+- **Cursor/Center-Anchored Zoom:** Double-click, `+`/`-`/`0`, or 2-finger trackpad pinch zooms directly around the cursor/click spot with boundary clamping so photos never drift off-screen or show white clipping margins.
+- **Open in Photos (`O`):** Runs a fast, bounded (5s timeout) AppleScript `spotlight media item id "<uuid>/L0/001"` to open and highlight the exact photo in `Photos.app`, falling back cleanly to Finder (`open -R`) or activating `Photos.app`.
+- **Endpoint:** `POST /api/photos/{uuid}/open`
+
+---
+
+## 4. Best Moments, Memories & Sharing
+
+### Best Moments & Status Picks
+- **Where:** Left sidebar → **Best Moments**.
+- **How it works:** Enter any partial person name (e.g. `"anjali"` matches `"Anjali Akka"`) or tap a quick-pick chip. Ranks non-trash photos `0–100` using Apple ML scores, `is_favorite`, `quality_tier`, positive expression tags (`smiling`, `laughing`, `well_exposed`), and recency while strongly penalizing blinks, crying, dark, blurry, or junk shots.
+- Features a **`#1 Top Pick` spotlight card**, live pill filtering, **`Photos Only` / `Photos + Videos`** toggle, and **`Then vs Now`** multi-year comparison card.
+- **Endpoints:** `GET /api/people/best`, `GET /api/people/then-now`
+
+### Smart Face-Centered Status Crops (`9:16` / `1:1` / `4:5`)
+- Uses Apple Vision `VNDetectFaceRectanglesRequest` to keep the largest face centered when cropping for WhatsApp Status (`9:16`), Profile DP (`1:1`), or Portrait (`4:5`).
+- **Endpoint:** `GET /api/photos/{uuid}/status-crop`
+
+### Collages, Birthday / Event Packs & ZIP Export
+- **Collage Maker:** Stitches up to 9 top picks into a clean labeled grid JPEG (`POST /api/memories/collage`).
+- **Event Pack Export:** Exports top picks + `00_collage.jpg` into a local folder (`POST /api/memories/event-pack`).
+- **ZIP Bundle Export:** Streams a downloadable `.zip` containing JPEGs + `manifest.json` for any album or person (`POST /api/export/zip`).
+
+---
+
+## 5. People & Faces Gallery, Hide Person & iOS Sync Checklist
+
+- **Where:** Left sidebar → **People & Faces**.
+- **Cropped Face Avatars:** Auto-cropped square face portraits cached in `.cache/faces/` (`GET /api/people/face/{uuid}`).
+- **App-Level Hide / Hide Permanently:** Persisted in `person_prefs` (`visible`, `hidden`, `hidden_permanent`). Automatically filters hidden people and Apple's `_UNKNOWN_` placeholder out of **Best Moments** and **Auto-Organize Inbox**.
+- **Custom Alias:** Rename any person inside the app without modifying `Photos.sqlite` (`POST /api/people/alias`).
+- **Hidden Persons Tab & iOS Sync Checklist:**
+  - View every hidden person's face avatar, hide mode (`Hidden` vs `Permanent`), and photo count, with 1-click **Unhide / Restore**.
+  - Track manual mirroring on iPhone/iPad with **`Mark Done on iPhone` / `Done on iPhone ✓`** (`POST /api/people/ios-sync`) and **`Copy Checklist for iPhone`** (ready to paste into Apple Notes/Reminders).
+- **Endpoints:** `GET /api/people/gallery`, `POST /api/people/visibility`, `POST /api/people/alias`, `POST /api/people/ios-sync`, `GET /api/people/face/{uuid}`
+
+---
+
+## 6. Upload to iCloud Photos (with Duplicate Check & EXIF Fixer)
+
+- **Where:** Left sidebar → **Upload to iCloud**.
+- **How it works:**
+  1. Scan any local folder (`Desktop`, `Downloads`, `Pictures`, or custom path) for supported photos/videos.
+  2. Checks every file against your scanned library (`Exact match` by filename + size, or `Same filename` with different size).
+  3. Choose per-file or bulk actions: **`Skip`** *(recommended)*, **`Import as Copy`**, or **`Replace (Safe)`** (imports new copy & moves old copy to *Recently Deleted*).
+  4. Optionally assign a **Target Album** and check **"Move local source files to macOS Trash after verified upload"**.
+  5. Imports via native **PhotoKit** so macOS automatically syncs everything to **iCloud Photos**.
+- **EXIF Date Check & Fixer:** Inspect `DateTimeOriginal` and stamp corrected capture dates onto clean JPEG copies without modifying source files.
+- **Endpoints:** `POST /api/upload/check`, `POST /api/upload/commit`, `POST /api/upload/exif-check`, `POST /api/upload/exif-fix`
+
+---
+
+## 7. Discover, Vault, Incremental Backup & Studio
+
+### Discover & Backup Hub
+- **Storage Forecast & Monthly Trend:** Projects months until your next iCloud tier (`50 GB` / `200 GB` / `2 TB` / `6 TB`) based on recent monthly GB growth (`GET /api/analytics/forecast`).
+- **On This Day Throwbacks:** Photos taken on today's `MM-DD` across previous years (`GET /api/memories/on-this-day`).
+- **Places & Locations:** Aggregated counts, sizes, and GPS coordinates by place (`GET /api/places/summary`).
+- **Incremental SSD / Folder Backup:** Copies only new/unbacked-up items into an organized `YYYY/MM/` folder tracked in `backup_log` (`POST /api/backup/plan`, `POST /api/backup/run`).
+- **Protected Vault:** Lists OCR-detected IDs, passports, receipts, and tickets with 1-click folder backup (`GET /api/vault/docs`, `POST /api/vault/backup`).
+- **Multi-Library Discovery:** Lists `.photoslibrary` bundles in `~/Pictures/` (`GET /api/libraries`).
+
+### Studio & Smart Tools Hub
+- **Together With:** Pick 2+ people to see shared photos ranked by quality + year-by-year timeline (`GET /api/people/together`).
+- **Memory Storyteller:** Generates chronological highlight recaps with captions and scores (`POST /api/memories/story`).
+- **Auto-Organize Inbox:** Suggests smart albums for un-albumed items (`GET /api/albums/suggestions`).
+- **Smart Cache Manager:** Shows exact disk usage of `.cache/thumbs/`, `.cache/videos/`, and `.cache/storyboards/` with 1-click **Clear Video Proxies / Clear Storyboards / Clear All Cache** (`GET /api/cache/stats`, `POST /api/cache/clear`).
+
+### Power-User Shortcuts & Automation
+- **`⌘K` Command Palette:** Jump to any view, person, album, smart recipe, or action.
+- **`?` Cheat Sheet:** Displays all keyboard shortcuts.
+- **Deletion Audit Log & CSV Export:** Persistent history of deleted batches with downloadable CSV (`GET /api/audit-log`, `GET /api/audit-log/export`).
+- **Automated Cleanup Rules (Dry-Run):** Built-in rules for 90+ day non-doc screenshots, large chat junk, OTP screenshots, and very low quality shots (`GET /api/cleanup/rules/dry-run`).
+- **Screenshot Auto-Categories:** Splits screenshots into temporary junk vs protected records (`GET /api/screenshots/categories`).
+- **Disk Usage Breakdown:** Visual proportional breakdown by bucket, media type, and top albums (`GET /api/analytics/storage-breakdown`).
