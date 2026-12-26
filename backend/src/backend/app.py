@@ -284,6 +284,46 @@ def create_app(
             headers={"Cache-Control": "public, max-age=3600"},
         )
 
+    @app.get("/api/photos/{uuid}/download")
+    def download_media(uuid: str, as_jpeg: bool = Query(default=False)) -> Response:
+        """Download the original photo or video as a browser attachment (fetching from iCloud if needed)."""
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+
+        source_mode = cache.get_source_mode()
+        safe_name = item.filename.replace('"', "")
+
+        if item.media_type == "video":
+            try:
+                video_path, media_type = get_video_file_path(item, source_mode, download=True)
+            except FileNotFoundError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            return FileResponse(
+                path=video_path,
+                media_type=media_type,
+                filename=safe_name,
+                headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+            )
+
+        # Photo: serve exact original file on disk when available (unless JPEG conversion requested).
+        if not as_jpeg and source_mode != "demo" and not item.uuid.startswith("DEMO-"):
+            if item.original_path and Path(item.original_path).is_file():
+                orig_path = Path(item.original_path)
+                return FileResponse(
+                    path=orig_path,
+                    filename=safe_name,
+                    headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+                )
+
+        jpeg_bytes = get_full_image_jpeg(item, source_mode, download=True)
+        jpg_name = f"{Path(safe_name).stem}.jpg"
+        return Response(
+            content=jpeg_bytes,
+            media_type="image/jpeg",
+            headers={"Content-Disposition": f'attachment; filename="{jpg_name}"'},
+        )
+
     @app.post("/api/photos/{uuid}/open")
     def open_photo(uuid: str) -> dict[str, object]:
         item = cache.get_photo(uuid)

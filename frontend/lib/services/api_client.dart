@@ -35,6 +35,9 @@ class PhotosApiClient {
   String fullImageUrl(String uuid, {bool download = false}) =>
       '$baseUrl/api/photos/$uuid/full?download=${download ? 1 : 0}';
 
+  String downloadMediaUrl(String uuid, {bool asJpeg = false}) =>
+      '$baseUrl/api/photos/$uuid/download${asJpeg ? '?as_jpeg=true' : ''}';
+
   String videoUrl(String uuid, {bool download = true}) =>
       '$baseUrl/api/photos/$uuid/video?download=${download ? 1 : 0}';
 

@@ -25,6 +25,7 @@ class PhotoDetailDialog extends StatefulWidget {
   final Future<void> Function(String uuid, String status) onSetTriage;
   final Future<bool> Function(PhotoItem item) onDeleteItem;
   final Future<void> Function(String uuid) onOpenInPhotos;
+  final void Function(PhotoItem item)? onDownloadItem;
   final Future<PhotoItem> Function(PhotoItem item) onAnalyzeItem;
   final Future<VideoRescueOutcome> Function(PhotoItem item, String destDir, bool compress1080p)
       onRescueVideo;
@@ -45,6 +46,7 @@ class PhotoDetailDialog extends StatefulWidget {
     required this.onSetTriage,
     required this.onDeleteItem,
     required this.onOpenInPhotos,
+    this.onDownloadItem,
     required this.onAnalyzeItem,
     required this.onRescueVideo,
     this.onLoadTwins,
@@ -361,6 +363,17 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                     onPress: () => widget.onOpenInPhotos(item.uuid),
                     child: const Text('Open in Photos (O)'),
                   ),
+                  if (widget.onDownloadItem != null) ...[
+                    const SizedBox(width: 6),
+                    FButton(
+                      variant: .secondary,
+                      size: .sm,
+                      mainAxisSize: .min,
+                      prefix: const Icon(FLucideIcons.download, size: 14),
+                      onPress: () => widget.onDownloadItem!(item),
+                      child: const Text('Download'),
+                    ),
+                  ],
                   const SizedBox(width: 8),
                   if (widget.onLoadTwins != null) ...[
                     FButton(

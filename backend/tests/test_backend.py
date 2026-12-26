@@ -1043,6 +1043,38 @@ class ApiAndCacheTests(unittest.TestCase):
             self.assertEqual(gal3.hidden_count, 0)
             self.assertEqual(gal3.ios_synced_count, 0)
 
+    def test_download_media_endpoint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = create_app(cache_path=Path(tmp) / "dl.db")
+            scan_fn = _route_endpoint(app, "/api/scan", "POST")
+            list_fn = _route_endpoint(app, "/api/photos", "GET")
+            dl_fn = _route_endpoint(app, "/api/photos/{uuid}/download", "GET")
+
+            scan_fn(ScanRequest(mode="demo"))
+            photo = list_fn(
+                bucket="all",
+                quality_tier="all",
+                media_type="photo",
+                album="all",
+                person="all",
+                year="all",
+                live_only=False,
+                non_camera_only=False,
+                start_date=None,
+                end_date=None,
+                place=None,
+                triage_status="all",
+                search=None,
+                sort="roi",
+                offset=0,
+                limit=5,
+            ).items[0]
+
+            resp = dl_fn(photo.uuid, as_jpeg=False)
+            self.assertEqual(resp.media_type, "image/jpeg")
+            self.assertIn("attachment; filename=", resp.headers.get("content-disposition", ""))
+            self.assertGreater(len(resp.body), 500)
+
 
 if __name__ == "__main__":
     unittest.main()

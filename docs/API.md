@@ -132,6 +132,11 @@ Serves a high-res preview or original JPEG.
 - **Query Params:** `download` (`bool`, default `false`)
 - **Response Headers:** `Content-Type: image/jpeg`, `Cache-Control: public, max-age=3600`
 
+### `GET /api/photos/{uuid}/download`
+Downloads the original photo or video as a browser attachment (fetching from iCloud via PhotoKit if offloaded).
+- **Query Params:** `as_jpeg` (`bool`, default `false` — forces JPEG conversion for photos)
+- **Response Headers:** `Content-Disposition: attachment; filename="<original_filename>"`
+
 ### `POST /api/photos/{uuid}/open`
 Runs a bounded (5s timeout) AppleScript `spotlight media item id` to open and highlight the asset in **Photos.app** (falling back to Finder `open -R` or activating Photos.app).
 - **Response (`200 OK`):** `{ "uuid": "...", "simulated": false, "message": "Opened and highlighted in Apple Photos.app." }`

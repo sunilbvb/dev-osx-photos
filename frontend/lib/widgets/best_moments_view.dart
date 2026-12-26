@@ -14,6 +14,7 @@ class BestMomentsView extends StatefulWidget {
   final void Function(String person, {bool? includeVideos}) onSearchPerson;
   final void Function(List<PhotoItem> items, int index) onInspectItem;
   final ValueChanged<String> onOpenInPhotos;
+  final ValueChanged<PhotoItem>? onDownloadItem;
   final Future<void> Function(String uuid, String status) onSetTriage;
   final VoidCallback? onExportEventPack;
   final ValueChanged<PhotoItem>? onOpenStatusCrop;
@@ -29,6 +30,7 @@ class BestMomentsView extends StatefulWidget {
     required this.onSearchPerson,
     required this.onInspectItem,
     required this.onOpenInPhotos,
+    this.onDownloadItem,
     required this.onSetTriage,
     this.onExportEventPack,
     this.onOpenStatusCrop,
@@ -470,6 +472,15 @@ class _BestMomentsViewState extends State<BestMomentsView> {
                       onPress: () => widget.onOpenInPhotos(item.uuid),
                       child: const Text('Open in Photos'),
                     ),
+                    if (widget.onDownloadItem != null)
+                      FButton(
+                        variant: .secondary,
+                        size: .sm,
+                        mainAxisSize: .min,
+                        prefix: const Icon(FLucideIcons.download, size: 14),
+                        onPress: () => widget.onDownloadItem!(item),
+                        child: const Text('Download'),
+                      ),
                     FButton(
                       variant: .outline,
                       size: .sm,

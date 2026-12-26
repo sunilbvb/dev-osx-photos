@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/photo_models.dart';
 import '../services/api_client.dart';
+import '../services/file_download.dart';
 import '../widgets/ai_settings_dialog.dart';
 import '../widgets/analytics_goal_view.dart';
 import '../widgets/best_moments_view.dart';
@@ -906,6 +907,21 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
+  void _downloadItem(PhotoItem item) {
+    final url = _api.downloadMediaUrl(item.uuid);
+    triggerBrowserDownload(url, filename: item.filename);
+    showFToast(
+      context: context,
+      icon: const Icon(FLucideIcons.download),
+      title: Text('Downloading ${item.filename}'),
+      description: Text(
+        item.mediaType == 'video'
+            ? 'Fetching original video from local disk or iCloud.'
+            : 'Saving full original photo.',
+      ),
+    );
+  }
+
   void _openDetailForList(List<PhotoItem> items, int index) {
     if (items.isEmpty) return;
     final mutableItems = List<PhotoItem>.from(items);
@@ -925,6 +941,7 @@ class _DashboardPageState extends State<DashboardPage> {
         onSetTriage: _setTriage,
         onDeleteItem: _confirmDeleteSingle,
         onOpenInPhotos: _openInPhotos,
+        onDownloadItem: _downloadItem,
         onAnalyzeItem: _analyzeSingleItem,
         onRescueVideo: (item, destDir, compress) =>
             _api.rescueVideo(uuid: item.uuid, destDir: destDir, compress1080p: compress),
@@ -2076,6 +2093,7 @@ class _DashboardPageState extends State<DashboardPage> {
         onSearchPerson: _fetchBestPhotos,
         onInspectItem: _openDetailForList,
         onOpenInPhotos: _openInPhotos,
+        onDownloadItem: _downloadItem,
         onSetTriage: _setTriage,
         onExportEventPack: _exportEventPack,
         onOpenStatusCrop: _openStatusCrop,

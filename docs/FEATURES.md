@@ -79,6 +79,10 @@ Every read operation keeps `Photos.sqlite` strictly **read-only**. Destructive o
 - **Live Photo Still Export:** Safely export just the sharp still image of a Live Photo without deleting the original.
 - **Endpoints:** `GET /api/photos/{uuid}/storyboard`, `GET /api/photos/{uuid}/video`, `GET /api/photos/{uuid}/video-proxy`, `POST /api/photos/{uuid}/rescue`, `POST /api/photos/{uuid}/trim`, `POST /api/photos/{uuid}/export-still`
 
+### Direct Photo & Video Download
+- Click **Download** inside the photo/video detail modal or on the **Best Moments** `#1 Top Pick` spotlight card to save the original photo (`.HEIC`, `.JPG`, `.PNG`) or video (`.MOV`, `.MP4`) directly to your Downloads folder—fetching from iCloud via PhotoKit if offloaded.
+- **Endpoint:** `GET /api/photos/{uuid}/download` (`?as_jpeg=true` optional for photos)
+
 ### Zoom & Open in Photos.app
 - **Cursor/Center-Anchored Zoom:** Double-click, `+`/`-`/`0`, or 2-finger trackpad pinch zooms directly around the cursor/click spot with boundary clamping so photos never drift off-screen or show white clipping margins.
 - **Open in Photos (`O`):** Runs a fast, bounded (5s timeout) AppleScript `spotlight media item id "<uuid>/L0/001"` to open and highlight the exact photo in `Photos.app`, falling back cleanly to Finder (`open -R`) or activating `Photos.app`.
