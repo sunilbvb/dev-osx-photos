@@ -4,7 +4,7 @@
 
 `dev-osx-photos` surfaces Apple's hidden on-device ML quality scores (`overall`, `failure`, `noise`, `low_light`, `curation`, `behavioral`), ranks cleanup candidates by **recoverable storage ROI**, clusters near-duplicates on Apple Silicon, finds your **Best Moments** for birthdays & WhatsApp status, lets you manage **People & Faces** with an **iOS Sync Checklist**, safely **uploads local folders to iCloud Photos** with duplicate detection, and backs up your library incrementally—never mutating `Photos.sqlite`.
 
-> **Quick Links:** [Complete Feature Guide](docs/FEATURES.md) • [FAQ](docs/FAQ.md) • [Architecture](docs/ARCHITECTURE.md) • [Roadmap](docs/ROADMAP.md) • [Deployment](docs/DEPLOYMENT.md)
+> **Quick Links:** [Complete Feature Guide](docs/FEATURES.md) • [API Reference](docs/API.md) • [FAQ](docs/FAQ.md) • [Architecture](docs/ARCHITECTURE.md) • [Roadmap](docs/ROADMAP.md) • [Deployment](docs/DEPLOYMENT.md)
 
 ---
 
@@ -115,6 +115,7 @@ flutter test
 
 ## Documentation
 - **[docs/FEATURES.md](docs/FEATURES.md)** — Complete list of every feature and how it works
+- **[docs/API.md](docs/API.md)** — Complete REST API reference (all 76 endpoints, headers, request & response payloads)
 - **[docs/FAQ.md](docs/FAQ.md)** — Common questions & answers (privacy, iOS sync, popups, zoom, video playback, caching)
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — System design, modules, and REST API catalog
 - **[docs/ROADMAP.md](docs/ROADMAP.md)** — Phases 1–11 implementation history
