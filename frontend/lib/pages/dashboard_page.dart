@@ -14,16 +14,19 @@ import '../widgets/clusters_view.dart';
 import '../widgets/command_palette_dialog.dart';
 import '../widgets/delete_photos_dialog.dart';
 import '../widgets/discover_backup_view.dart';
+import '../widgets/easy_wins_view.dart';
 import '../widgets/multi_compare_dialog.dart';
 import '../widgets/people_faces_view.dart';
 import '../widgets/photo_card.dart';
 import '../widgets/photo_detail_dialog.dart';
+import '../widgets/quick_clean_view.dart';
 import '../widgets/shortcuts_dialog.dart';
 import '../widgets/slideshow_dialog.dart';
 import '../widgets/stage_album_dialog.dart';
 import '../widgets/status_crop_dialog.dart';
 import '../widgets/studio_view.dart';
 import '../widgets/thresholds_dialog.dart';
+import '../widgets/trash_review_dialog.dart';
 import '../widgets/upload_photos_view.dart';
 import '../widgets/world_map_view.dart';
 
@@ -80,6 +83,10 @@ class _DashboardPageState extends State<DashboardPage> {
   List<SmartAlbum> _smartAlbums = const [];
   MapClustersOutcome? _mapData;
   bool _mapLoading = false;
+  EasyWinsOutcome? _easyWins;
+  List<PersonBirthday> _birthdays = const [];
+  bool _easyLoading = false;
+  List<PhotoItem> _quickCleanQueue = const [];
   SpaceImpactOutcome? _spaceImpact;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   TripSummary? _activeTrip;
@@ -1028,6 +1035,25 @@ class _DashboardPageState extends State<DashboardPage> {
         },
         onFilterAlbum: (album) => _selectFilter(album: album, bucket: 'all', mediaType: 'all'),
         onFilterPerson: (person) => _selectFilter(person: person, bucket: 'all'),
+        onSaveNote: (uuid, note) async {
+          final saved = await _api.savePhotoNote(uuid: uuid, note: note);
+          if (mounted) {
+            setState(() {
+              _items = _items.map((i) => i.uuid == uuid ? i.copyWith(userNote: saved) : i).toList();
+            });
+          }
+          return saved;
+        },
+        onShareClean: (item) {
+          final url = _api.cleanShareUrl(item.uuid);
+          triggerBrowserDownload(url, filename: '${item.filename.split('.').first}_clean_share.jpg');
+          showFToast(
+            context: context,
+            icon: const Icon(FLucideIcons.shieldCheck),
+            title: Text('Downloading clean copy of ${item.filename}'),
+            description: const Text('GPS and camera metadata stripped for safe sharing.'),
+          );
+        },
       ),
     );
   }
@@ -1235,6 +1261,69 @@ class _DashboardPageState extends State<DashboardPage> {
       _fetchPeopleGallery();
     } else if (section == 'map' && _summary.sourceMode != 'unscanned') {
       _fetchMapData();
+    } else if (section == 'easy' && _summary.sourceMode != 'unscanned') {
+      _fetchEasyWins();
+    } else if (section == 'quick_clean' && _summary.sourceMode != 'unscanned') {
+      _fetchQuickCleanQueue();
+    }
+  }
+
+  Future<void> _fetchEasyWins() async {
+    setState(() => _easyLoading = true);
+    try {
+      final results = await Future.wait([
+        _api.getEasyWins(),
+        _api.getUpcomingBirthdays(),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _easyWins = results[0] as EasyWinsOutcome;
+        _birthdays = results[1] as List<PersonBirthday>;
+        _easyLoading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _easyLoading = false);
+    }
+  }
+
+  Future<void> _fetchQuickCleanQueue() async {
+    try {
+      final page = await _api.listPhotos(
+        bucket: 'candidates',
+        triageStatus: 'pending',
+        sort: 'roi',
+        limit: 60,
+      );
+      if (!mounted) return;
+      setState(() => _quickCleanQueue = page.items);
+    } catch (_) {}
+  }
+
+  Future<void> _openTrashReviewDialog() async {
+    try {
+      final review = await _api.getTrashReview();
+      if (!mounted) return;
+      showFDialog<void>(
+        context: context,
+        builder: (ctx, _, _) => TrashReviewDialog(
+          review: review,
+          thumbnailUrlBuilder: _api.thumbnailUrl,
+          onRestoreItem: (uuid) async {
+            await _setTriage(uuid, 'pending');
+            if (ctx.mounted) Navigator.of(ctx).pop();
+            if (mounted) _openTrashReviewDialog();
+          },
+          onConfirmDeleteAll: () => _openBatchDeleteDialog(),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Could not load Trash Review'),
+        description: Text(e.toString()),
+      );
     }
   }
 
@@ -2138,6 +2227,18 @@ class _DashboardPageState extends State<DashboardPage> {
           label: const Text('WORKSPACE'),
           children: [
             FSidebarItem(
+              icon: const Icon(FLucideIcons.sparkles),
+              label: const Text('Easy Wins (Home)'),
+              selected: _activeSection == 'easy',
+              onPress: () => _switchSection('easy'),
+            ),
+            FSidebarItem(
+              icon: const Icon(Icons.bolt),
+              label: const Text('Quick Clean Deck'),
+              selected: _activeSection == 'quick_clean',
+              onPress: () => _switchSection('quick_clean'),
+            ),
+            FSidebarItem(
               icon: const Icon(FLucideIcons.image),
               label: const Text('Library Triage'),
               selected: _activeSection == 'triage',
@@ -2297,10 +2398,29 @@ class _DashboardPageState extends State<DashboardPage> {
             label: Text('SMART ALBUMS (${_smartAlbums.length})'),
             children: [
               for (final sa in _smartAlbums)
-                FSidebarItem(
-                  icon: const Icon(FLucideIcons.bookmark),
-                  label: Text(sa.name),
-                  onPress: () => _applySmartAlbum(sa),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FSidebarItem(
+                        icon: const Icon(FLucideIcons.bookmark),
+                        label: Text(sa.name),
+                        onPress: () => _applySmartAlbum(sa),
+                      ),
+                    ),
+                    FButton.icon(
+                      variant: .ghost,
+                      size: .xs,
+                      semanticsLabel: 'Delete Smart Album',
+                      onPress: () async {
+                        try {
+                          await _api.deleteSmartAlbum(sa.id);
+                          if (!mounted) return;
+                          setState(() => _smartAlbums = _smartAlbums.where((e) => e.id != sa.id).toList());
+                        } catch (_) {}
+                      },
+                      child: const Icon(FLucideIcons.x, size: 12),
+                    ),
+                  ],
                 ),
             ],
           ),
@@ -2433,6 +2553,8 @@ class _DashboardPageState extends State<DashboardPage> {
       'studio' => 'Studio, Stories & Smart Tools',
       'people' => 'People & Faces Gallery',
       'map' => 'World Map',
+      'easy' => 'Easy Wins & Library Health',
+      'quick_clean' => 'Quick Clean Deck',
       _ => _selectedAlbum == 'all'
           ? '${bucketTitle(_bucket)} ($_totalFiltered)'
           : '$_selectedAlbum — ${bucketTitle(_bucket)} ($_totalFiltered)',
@@ -2542,7 +2664,7 @@ class _DashboardPageState extends State<DashboardPage> {
           size: .sm,
           mainAxisSize: .min,
           prefix: const Icon(FLucideIcons.trash2, size: 15),
-          onPress: _summary.stagedTrashCount > 0 ? () => _openBatchDeleteDialog() : null,
+          onPress: _summary.stagedTrashCount > 0 ? _openTrashReviewDialog : null,
           child: Text('Delete Now (${_summary.stagedTrashCount})'),
         ),
       ],
@@ -2558,6 +2680,52 @@ class _DashboardPageState extends State<DashboardPage> {
     }
     if (_summary.sourceMode == 'unscanned') {
       return _buildUnscannedState(context);
+    }
+
+    if (_activeSection == 'easy') {
+      return EasyWinsView(
+        data: _easyWins,
+        birthdays: _birthdays,
+        persons: _facets.persons,
+        loading: _easyLoading,
+        thumbnailUrlBuilder: _api.thumbnailUrl,
+        onRefresh: _fetchEasyWins,
+        onStartQuickClean: () => _switchSection('quick_clean'),
+        onOpenTrashReview: _openTrashReviewDialog,
+        onOpenBestMoments: (name) {
+          setState(() => _activeSection = 'best');
+          _fetchBestPhotos(name);
+        },
+        onAddBirthday: (name, month, day) async {
+          await _api.savePersonBirthday(name: name, month: month, day: day);
+          await _fetchEasyWins();
+        },
+        onDeleteBirthday: (name) async {
+          await _api.deletePersonBirthday(name);
+          await _fetchEasyWins();
+        },
+        onOpenWinFilter: (key) {
+          if (key == 'trash') {
+            _openTrashReviewDialog();
+          } else if (key == 'un_albumed') {
+            _selectFilter(unAlbumedOnly: true, bucket: 'all');
+          } else {
+            _selectFilter(bucket: key);
+          }
+        },
+      );
+    }
+
+    if (_activeSection == 'quick_clean') {
+      return QuickCleanView(
+        queue: _quickCleanQueue,
+        thumbnailUrlBuilder: _api.thumbnailUrl,
+        fullImageUrlBuilder: _api.fullImageUrl,
+        onSetTriage: _setTriage,
+        onUndo: _undoLastTriage,
+        onReviewTrash: _openTrashReviewDialog,
+        onRefreshQueue: _fetchQuickCleanQueue,
+      );
     }
 
     if (_activeSection == 'map') {

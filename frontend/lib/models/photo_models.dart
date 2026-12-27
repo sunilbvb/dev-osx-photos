@@ -61,6 +61,7 @@ class PhotoItem {
   final String? aiCaption;
   final List<String> visualTags;
   final Map<String, double> faceMetrics;
+  final String userNote;
 
   const PhotoItem({
     required this.uuid,
@@ -98,6 +99,7 @@ class PhotoItem {
     this.aiCaption,
     this.visualTags = const [],
     this.faceMetrics = const {},
+    this.userNote = '',
   });
 
   factory PhotoItem.fromJson(Map<String, dynamic> json) => PhotoItem(
@@ -136,6 +138,7 @@ class PhotoItem {
     aiCaption: json['ai_caption'] as String?,
     visualTags: _stringList(json['visual_tags']),
     faceMetrics: _doubleMap(json['face_metrics']),
+    userNote: json['user_note'] as String? ?? '',
   );
 
   PhotoItem copyWith({
@@ -148,6 +151,7 @@ class PhotoItem {
     String? aiCaption,
     List<String>? visualTags,
     Map<String, double>? faceMetrics,
+    String? userNote,
   }) => PhotoItem(
     uuid: uuid,
     filename: filename,
@@ -184,6 +188,7 @@ class PhotoItem {
     aiCaption: aiCaption ?? this.aiCaption,
     visualTags: visualTags ?? this.visualTags,
     faceMetrics: faceMetrics ?? this.faceMetrics,
+    userNote: userNote ?? this.userNote,
   );
 
   static List<String> _stringList(Object? raw) =>
@@ -1921,5 +1926,140 @@ class VideoFrameOutcome {
     timestampSec: (json['timestamp_sec'] as num?)?.toDouble() ?? 0.0,
     simulated: json['simulated'] as bool? ?? false,
     message: json['message'] as String? ?? '',
+  );
+}
+
+String formatRelativeDate(String iso) {
+  if (iso.isEmpty) return 'Unknown date';
+  final parsed = DateTime.tryParse(iso);
+  if (parsed == null) return formatShortDate(iso);
+  final now = DateTime.now();
+  final diff = now.difference(parsed).inDays;
+  if (diff <= 0) return 'Today';
+  if (diff == 1) return 'Yesterday';
+  if (diff < 7) return '$diff days ago';
+  if (diff < 30) return '${(diff / 7).floor()}w ago';
+  if (diff < 365) return '${(diff / 30).floor()}mo ago';
+  final yrs = (diff / 365).floor();
+  return yrs == 1 ? '1y ago' : '${yrs}y ago';
+}
+
+class EasyWinCard {
+  final String id;
+  final String title;
+  final String description;
+  final int itemCount;
+  final int estimatedBytes;
+  final String actionLabel;
+  final String filterKey;
+  final String tone;
+
+  const EasyWinCard({
+    required this.id,
+    required this.title,
+    required this.description,
+    required this.itemCount,
+    required this.estimatedBytes,
+    required this.actionLabel,
+    required this.filterKey,
+    this.tone = 'info',
+  });
+
+  factory EasyWinCard.fromJson(Map<String, dynamic> json) => EasyWinCard(
+    id: json['id'] as String? ?? '',
+    title: json['title'] as String? ?? '',
+    description: json['description'] as String? ?? '',
+    itemCount: (json['item_count'] as num?)?.toInt() ?? 0,
+    estimatedBytes: (json['estimated_bytes'] as num?)?.toInt() ?? 0,
+    actionLabel: json['action_label'] as String? ?? 'Open',
+    filterKey: json['filter_key'] as String? ?? 'all',
+    tone: json['tone'] as String? ?? 'info',
+  );
+}
+
+class EasyWinsOutcome {
+  final int healthScore;
+  final String healthLabel;
+  final int totalItems;
+  final int totalBytes;
+  final int potentialSavingsBytes;
+  final List<EasyWinCard> wins;
+
+  const EasyWinsOutcome({
+    required this.healthScore,
+    required this.healthLabel,
+    required this.totalItems,
+    required this.totalBytes,
+    required this.potentialSavingsBytes,
+    required this.wins,
+  });
+
+  factory EasyWinsOutcome.fromJson(Map<String, dynamic> json) => EasyWinsOutcome(
+    healthScore: (json['health_score'] as num?)?.toInt() ?? 100,
+    healthLabel: json['health_label'] as String? ?? 'Great',
+    totalItems: (json['total_items'] as num?)?.toInt() ?? 0,
+    totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+    potentialSavingsBytes: (json['potential_savings_bytes'] as num?)?.toInt() ?? 0,
+    wins: (json['wins'] as List? ?? const [])
+        .map((e) => EasyWinCard.fromJson(e as Map<String, dynamic>))
+        .toList(),
+  );
+}
+
+class PersonBirthday {
+  final String name;
+  final int month;
+  final int day;
+  final int daysUntil;
+  final String? sampleUuid;
+  final int totalCount;
+
+  const PersonBirthday({
+    required this.name,
+    required this.month,
+    required this.day,
+    required this.daysUntil,
+    this.sampleUuid,
+    this.totalCount = 0,
+  });
+
+  factory PersonBirthday.fromJson(Map<String, dynamic> json) => PersonBirthday(
+    name: json['name'] as String? ?? '',
+    month: (json['month'] as num?)?.toInt() ?? 1,
+    day: (json['day'] as num?)?.toInt() ?? 1,
+    daysUntil: (json['days_until'] as num?)?.toInt() ?? 0,
+    sampleUuid: json['sample_uuid'] as String?,
+    totalCount: (json['total_count'] as num?)?.toInt() ?? 0,
+  );
+}
+
+class TrashReviewOutcome {
+  final List<PhotoItem> items;
+  final int totalBytes;
+  final int favoriteWarningCount;
+  final int personWarningCount;
+  final int albumWarningCount;
+  final SpaceImpactOutcome impact;
+
+  const TrashReviewOutcome({
+    required this.items,
+    required this.totalBytes,
+    required this.favoriteWarningCount,
+    required this.personWarningCount,
+    required this.albumWarningCount,
+    required this.impact,
+  });
+
+  factory TrashReviewOutcome.fromJson(Map<String, dynamic> json) => TrashReviewOutcome(
+    items: (json['items'] as List? ?? const [])
+        .map((e) => PhotoItem.fromJson(e as Map<String, dynamic>))
+        .toList(),
+    totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+    favoriteWarningCount: (json['favorite_warning_count'] as num?)?.toInt() ?? 0,
+    personWarningCount: (json['person_warning_count'] as num?)?.toInt() ?? 0,
+    albumWarningCount: (json['album_warning_count'] as num?)?.toInt() ?? 0,
+    impact: SpaceImpactOutcome.fromJson(
+      (json['impact'] as Map<String, dynamic>?) ?? const {},
+    ),
   );
 }

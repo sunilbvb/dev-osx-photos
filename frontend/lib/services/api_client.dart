@@ -755,6 +755,52 @@ class PhotosApiClient {
   String videoFrameUrl(String uuid, double timestampSec) =>
       '$baseUrl/api/photos/$uuid/frame?timestamp_sec=${timestampSec.toStringAsFixed(2)}';
 
+  String cleanShareUrl(String uuid, {int maxEdge = 1600}) =>
+      '$baseUrl/api/photos/$uuid/share-clean?max_edge=$maxEdge';
+
+  Future<String> savePhotoNote({required String uuid, required String note}) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/photos/$uuid/note',
+      body: {'note': note},
+    );
+    return json['note'] as String? ?? '';
+  }
+
+  Future<EasyWinsOutcome> getEasyWins() async {
+    final json = await _requestJson('GET', '/api/easy-wins');
+    return EasyWinsOutcome.fromJson(json);
+  }
+
+  Future<TrashReviewOutcome> getTrashReview() async {
+    final json = await _requestJson('GET', '/api/trash/review');
+    return TrashReviewOutcome.fromJson(json);
+  }
+
+  Future<List<PersonBirthday>> getUpcomingBirthdays() async {
+    final json = await _requestJson('GET', '/api/people/birthdays');
+    return (json['birthdays'] as List? ?? const [])
+        .map((e) => PersonBirthday.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<PersonBirthday> savePersonBirthday({
+    required String name,
+    required int month,
+    required int day,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/people/birthday',
+      body: {'name': name, 'month': month, 'day': day},
+    );
+    return PersonBirthday.fromJson(json);
+  }
+
+  Future<void> deletePersonBirthday(String name) async {
+    await _requestJson('DELETE', '/api/people/birthday/${Uri.encodeComponent(name)}');
+  }
+
   Future<AppPreferences> getPreferences() async {
     final json = await _requestJson('GET', '/api/settings');
     return AppPreferences.fromJson(json);

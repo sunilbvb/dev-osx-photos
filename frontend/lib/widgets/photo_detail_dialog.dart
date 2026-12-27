@@ -38,6 +38,8 @@ class PhotoDetailDialog extends StatefulWidget {
   final Future<VideoFrameOutcome> Function(String uuid, double timestampSec)? onGrabVideoFrame;
   final ValueChanged<String>? onFilterAlbum;
   final ValueChanged<String>? onFilterPerson;
+  final Future<String> Function(String uuid, String note)? onSaveNote;
+  final void Function(PhotoItem item)? onShareClean;
   final bool initialShowInfo;
   final ValueChanged<bool>? onToggleShowInfo;
 
@@ -65,6 +67,8 @@ class PhotoDetailDialog extends StatefulWidget {
     this.onGrabVideoFrame,
     this.onFilterAlbum,
     this.onFilterPerson,
+    this.onSaveNote,
+    this.onShareClean,
     this.initialShowInfo = true,
     this.onToggleShowInfo,
     super.key,
@@ -597,6 +601,15 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                         child: const Text('Enhance Copy'),
                       ),
                     ],
+                    if (widget.onShareClean != null)
+                      FButton(
+                        variant: .outline,
+                        size: .xs,
+                        mainAxisSize: .min,
+                        prefix: const Icon(FLucideIcons.shieldCheck, size: 12),
+                        onPress: () => widget.onShareClean!(item),
+                        child: const Text('Share Clean (No GPS)'),
+                      ),
                   ] else ...[
                     FButton(
                       variant: .outline,
@@ -859,6 +872,32 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                                 ),
                               ],
                             ),
+                            if (widget.onSaveNote != null) ...[
+                              const FDivider(),
+                              Row(
+                                mainAxisAlignment: .spaceBetween,
+                                children: [
+                                  Text('Memory Note', style: typography.body.sm.copyWith(fontWeight: .w600)),
+                                  FButton(
+                                    variant: .outline,
+                                    size: .xs,
+                                    mainAxisSize: .min,
+                                    onPress: () => _openNoteDialog(context, item),
+                                    child: Text(item.userNote.isEmpty ? 'Add Note' : 'Edit Note'),
+                                  ),
+                                ],
+                              ),
+                              if (item.userNote.isNotEmpty)
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.all(8),
+                                  decoration: BoxDecoration(
+                                    color: colors.muted,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(item.userNote, style: typography.body.xs),
+                                ),
+                            ],
                             if (item.visualTags.isNotEmpty || item.faceMetrics.isNotEmpty) ...[
                               Text('Visual & Expression Signals', style: typography.body.sm.copyWith(fontWeight: .w600)),
                               if (item.visualTags.isNotEmpty)
@@ -1094,6 +1133,79 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                     ),
                   ),
                 ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openNoteDialog(BuildContext context, PhotoItem item) async {
+    final ctrl = TextEditingController(text: item.userNote);
+    showFDialog<void>(
+      context: context,
+      builder: (ctx, _, _) => FDialog(
+        constraints: const BoxConstraints(minWidth: 340, maxWidth: 460),
+        builder: (context, _) => Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: .min,
+            crossAxisAlignment: .stretch,
+            spacing: 12,
+            children: [
+              Text('Personal Memory Note', style: context.theme.typography.display.sm.copyWith(fontWeight: .w700)),
+              Text(
+                'Stored locally and searchable from the main search bar. Never modifies Apple Photos.',
+                style: context.theme.typography.body.xs.copyWith(color: context.theme.colors.mutedForeground),
+              ),
+              FTextField(
+                control: .managed(controller: ctrl),
+                hint: 'e.g. Anjali birthday dinner, Goa villa wifi...',
+                maxLines: 3,
+              ),
+              Row(
+                mainAxisAlignment: .end,
+                spacing: 8,
+                children: [
+                  FButton(
+                    variant: .outline,
+                    size: .sm,
+                    mainAxisSize: .min,
+                    onPress: () => Navigator.of(ctx).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                  FButton(
+                    variant: .primary,
+                    size: .sm,
+                    mainAxisSize: .min,
+                    onPress: () async {
+                      final note = ctrl.text.trim();
+                      Navigator.of(ctx).pop();
+                      try {
+                        final saved = await widget.onSaveNote!(item.uuid, note);
+                        if (!mounted) return;
+                        setState(() {
+                          widget.items[_index] = widget.items[_index].copyWith(userNote: saved);
+                        });
+                        showFToast(
+                          context: this.context,
+                          icon: const Icon(FLucideIcons.check),
+                          title: Text(saved.isEmpty ? 'Note cleared' : 'Memory note saved'),
+                        );
+                      } catch (e) {
+                        if (!mounted) return;
+                        showFToast(
+                          context: this.context,
+                          variant: .destructive,
+                          title: const Text('Could not save note'),
+                          description: Text(e.toString()),
+                        );
+                      }
+                    },
+                    child: const Text('Save Note'),
+                  ),
+                ],
+              ),
             ],
           ),
         ),

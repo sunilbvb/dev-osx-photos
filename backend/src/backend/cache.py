@@ -212,6 +212,19 @@ class LibraryCache:
                     created_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS user_notes (
+                    uuid TEXT PRIMARY KEY,
+                    note TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS person_birthdays (
+                    name TEXT PRIMARY KEY,
+                    month INTEGER NOT NULL,
+                    day INTEGER NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_photos_bucket ON photos(quality_bucket);
                 CREATE INDEX IF NOT EXISTS idx_photos_triage ON photos(triage_status);
                 CREATE INDEX IF NOT EXISTS idx_photos_roi ON photos(roi_score DESC);
@@ -667,10 +680,10 @@ class LibraryCache:
 
         if search:
             where_clauses.append(
-                "(filename LIKE ? OR labels_json LIKE ? OR persons_json LIKE ? OR visual_tags_json LIKE ? OR cleanup_reasons_json LIKE ? OR albums_json LIKE ? OR COALESCE(ocr_text, '') LIKE ? OR COALESCE(ai_reason, '') LIKE ? OR COALESCE(ai_caption, '') LIKE ? OR COALESCE(place_name, '') LIKE ? OR COALESCE(camera_model, '') LIKE ?)"
+                "(filename LIKE ? OR labels_json LIKE ? OR persons_json LIKE ? OR visual_tags_json LIKE ? OR cleanup_reasons_json LIKE ? OR albums_json LIKE ? OR COALESCE(ocr_text, '') LIKE ? OR COALESCE(ai_reason, '') LIKE ? OR COALESCE(ai_caption, '') LIKE ? OR COALESCE(place_name, '') LIKE ? OR COALESCE(camera_model, '') LIKE ? OR EXISTS (SELECT 1 FROM user_notes un WHERE un.uuid = photos.uuid AND un.note LIKE ?))"
             )
             like = f"%{search}%"
-            params.extend([like, like, like, like, like, like, like, like, like, like, like])
+            params.extend([like, like, like, like, like, like, like, like, like, like, like, like])
 
         where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
 
@@ -691,7 +704,7 @@ class LibraryCache:
             ).fetchone()[0]
 
             rows = conn.execute(
-                f"SELECT * FROM photos {where_sql} ORDER BY {order_sql} LIMIT ? OFFSET ?",
+                f"SELECT photos.*, COALESCE(user_notes.note, '') AS user_note FROM photos LEFT JOIN user_notes ON user_notes.uuid = photos.uuid {where_sql} ORDER BY {order_sql} LIMIT ? OFFSET ?",
                 [*params, limit, offset],
             ).fetchall()
 
@@ -699,7 +712,10 @@ class LibraryCache:
 
     def get_photo(self, uuid: str) -> PhotoItem | None:
         with self._connect() as conn:
-            row = conn.execute("SELECT * FROM photos WHERE uuid = ?", (uuid,)).fetchone()
+            row = conn.execute(
+                "SELECT photos.*, COALESCE(user_notes.note, '') AS user_note FROM photos LEFT JOIN user_notes ON user_notes.uuid = photos.uuid WHERE photos.uuid = ?",
+                (uuid,),
+            ).fetchone()
             return self._row_to_item(row) if row else None
 
     def get_trash_uuids(self) -> list[tuple[str, int]]:
@@ -2052,6 +2068,237 @@ class LibraryCache:
             "summary_text": summary_text,
         }
 
+    def set_photo_note(self, uuid: str, note: str) -> str:
+        clean = note.strip()
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            if not clean:
+                conn.execute("DELETE FROM user_notes WHERE uuid = ?", (uuid,))
+                return ""
+            conn.execute(
+                """
+                INSERT INTO user_notes (uuid, note, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(uuid) DO UPDATE SET note = excluded.note, updated_at = excluded.updated_at
+                """,
+                (uuid, clean, now),
+            )
+        return clean
+
+    def set_person_birthday(self, name: str, month: int, day: int) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO person_birthdays (name, month, day, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET
+                    month = excluded.month,
+                    day = excluded.day,
+                    updated_at = excluded.updated_at
+                """,
+                (name.strip(), int(month), int(day), now),
+            )
+
+    def delete_person_birthday(self, name: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM person_birthdays WHERE LOWER(name) = LOWER(?)", (name.strip(),))
+            return cur.rowcount > 0
+
+    def get_upcoming_birthdays(self) -> list[dict[str, object]]:
+        from datetime import date
+
+        today = date.today()
+        with self._connect() as conn:
+            brows = conn.execute("SELECT name, month, day FROM person_birthdays").fetchall()
+            if not brows:
+                return []
+            prows = conn.execute(
+                "SELECT uuid, persons_json FROM photos WHERE persons_json != '[]'"
+            ).fetchall()
+
+        person_meta: dict[str, dict[str, object]] = {}
+        for pr in prows:
+            try:
+                names = json.loads(pr["persons_json"])
+            except Exception:
+                continue
+            for n in names:
+                key = str(n).lower()
+                if key not in person_meta:
+                    person_meta[key] = {"count": 1, "sample_uuid": str(pr["uuid"])}
+                else:
+                    person_meta[key]["count"] = int(person_meta[key]["count"]) + 1
+
+        results: list[dict[str, object]] = []
+        for br in brows:
+            name = str(br["name"])
+            month = int(br["month"])
+            day = int(br["day"])
+            try:
+                candidate = date(today.year, month, day)
+            except ValueError:
+                candidate = date(today.year, month, 28)
+            if candidate < today:
+                try:
+                    candidate = date(today.year + 1, month, day)
+                except ValueError:
+                    candidate = date(today.year + 1, month, 28)
+            days_until = (candidate - today).days
+            meta = person_meta.get(name.lower(), {"count": 0, "sample_uuid": None})
+            results.append(
+                {
+                    "name": name,
+                    "month": month,
+                    "day": day,
+                    "days_until": days_until,
+                    "sample_uuid": meta["sample_uuid"],
+                    "total_count": int(meta["count"]),
+                }
+            )
+        results.sort(key=lambda x: (int(x["days_until"]), str(x["name"]).lower()))
+        return results
+
+    def get_easy_wins(self) -> dict[str, object]:
+        summary = self.get_summary()
+        bucket_map = {b.bucket: b for b in summary.buckets}
+        wins: list[dict[str, object]] = []
+
+        large_vid = bucket_map.get("large_video")
+        if large_vid and large_vid.count > 0:
+            wins.append(
+                {
+                    "id": "large_videos",
+                    "title": f"Review {large_vid.count} large video(s)",
+                    "description": "Big videos take the most iCloud space. Compress or delete old clips you no longer need.",
+                    "item_count": large_vid.count,
+                    "estimated_bytes": large_vid.total_bytes,
+                    "action_label": "Open Large Videos",
+                    "filter_key": "large_video",
+                    "tone": "warning",
+                }
+            )
+
+        blurry = bucket_map.get("blurry")
+        if blurry and blurry.count > 0:
+            wins.append(
+                {
+                    "id": "blurry",
+                    "title": f"Clean up {blurry.count} blurry or low-score photo(s)",
+                    "description": "Apple Photos flagged these as shaky, dark, or out of focus — quick wins with zero regret.",
+                    "item_count": blurry.count,
+                    "estimated_bytes": blurry.total_bytes,
+                    "action_label": "Open Blurry Queue",
+                    "filter_key": "blurry",
+                    "tone": "warning",
+                }
+            )
+
+        junk = bucket_map.get("downloaded_junk")
+        if junk and junk.count > 0:
+            wins.append(
+                {
+                    "id": "downloaded_junk",
+                    "title": f"Check {junk.count} forwarded / web image(s)",
+                    "description": "No camera EXIF found (likely WhatsApp forwards, memes, or saved web files).",
+                    "item_count": junk.count,
+                    "estimated_bytes": junk.total_bytes,
+                    "action_label": "Open Chat Junk",
+                    "filter_key": "downloaded_junk",
+                    "tone": "info",
+                }
+            )
+
+        shots = bucket_map.get("screenshot")
+        if shots and shots.count > 0:
+            wins.append(
+                {
+                    "id": "screenshots",
+                    "title": f"Tidy {shots.count} screenshot(s)",
+                    "description": "Clear temporary OTPs, menus, and old screen captures safely (receipts/IDs stay protected).",
+                    "item_count": shots.count,
+                    "estimated_bytes": shots.total_bytes,
+                    "action_label": "Open Screenshots",
+                    "filter_key": "screenshot",
+                    "tone": "info",
+                }
+            )
+
+        if summary.un_albumed_count > 0:
+            wins.append(
+                {
+                    "id": "un_albumed",
+                    "title": f"Organize {summary.un_albumed_count} un-albumed item(s)",
+                    "description": "Photos not assigned to any album yet — browse them or jump to Auto-Organize Inbox.",
+                    "item_count": summary.un_albumed_count,
+                    "estimated_bytes": 0,
+                    "action_label": "View Un-albumed",
+                    "filter_key": "un_albumed",
+                    "tone": "info",
+                }
+            )
+
+        if summary.staged_trash_count > 0:
+            wins.append(
+                {
+                    "id": "review_trash",
+                    "title": f"Empty {summary.staged_trash_count} item(s) marked Trash",
+                    "description": "Do a quick final check before moving them to Apple Photos Recently Deleted (30-day recovery).",
+                    "item_count": summary.staged_trash_count,
+                    "estimated_bytes": summary.staged_trash_bytes,
+                    "action_label": "Review Trash",
+                    "filter_key": "trash",
+                    "tone": "success",
+                }
+            )
+
+        wins.sort(key=lambda w: (-int(w["estimated_bytes"]), -int(w["item_count"])))
+
+        # Friendly 0–100 health score based on recoverable clutter fraction
+        if summary.total_bytes > 0:
+            clutter_ratio = min(1.0, summary.recoverable_bytes / summary.total_bytes)
+            health_score = int(round(100 - clutter_ratio * 65))
+        else:
+            health_score = 100
+        health_score = max(15, min(100, health_score))
+        if health_score >= 88:
+            health_label = "Spotless"
+        elif health_score >= 72:
+            health_label = "Healthy"
+        elif health_score >= 52:
+            health_label = "Needs Tidy"
+        else:
+            health_label = "Heavy Clutter"
+
+        return {
+            "health_score": health_score,
+            "health_label": health_label,
+            "total_items": summary.total_items,
+            "total_bytes": summary.total_bytes,
+            "potential_savings_bytes": summary.recoverable_bytes,
+            "wins": wins,
+        }
+
+    def get_trash_review(self) -> dict[str, object]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT photos.*, COALESCE(user_notes.note, '') AS user_note FROM photos LEFT JOIN user_notes ON user_notes.uuid = photos.uuid WHERE photos.triage_status = 'trash' ORDER BY photos.size_bytes DESC"
+            ).fetchall()
+        items = [self._row_to_item(r) for r in rows]
+        total_bytes = sum(i.size_bytes for i in items)
+        fav_warns = sum(1 for i in items if i.is_favorite)
+        person_warns = sum(1 for i in items if i.persons)
+        album_warns = sum(1 for i in items if i.albums)
+        impact = self.compute_space_impact([i.uuid for i in items]) if items else self.compute_space_impact(None)
+        return {
+            "items": items,
+            "total_bytes": total_bytes,
+            "favorite_warning_count": fav_warns,
+            "person_warning_count": person_warns,
+            "album_warning_count": album_warns,
+            "impact": impact,
+        }
+
     def get_setting(self, key: str, default: str = "") -> str:
         with self._connect() as conn:
             row = conn.execute(
@@ -2239,4 +2486,5 @@ class LibraryCache:
             ai_caption=row["ai_caption"] if "ai_caption" in keys else None,
             visual_tags=json.loads(row["visual_tags_json"] or "[]") if "visual_tags_json" in keys else [],
             face_metrics=json.loads(row["face_metrics_json"] or "{}") if "face_metrics_json" in keys else {},
+            user_note=str(row["user_note"]) if "user_note" in keys and row["user_note"] is not None else "",
         )

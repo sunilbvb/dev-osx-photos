@@ -73,3 +73,11 @@
 - [x] **Saved Smart Albums & Persistent Preferences:** Pin custom filter combos (`GET/POST/DELETE /api/smart-albums`) and persist view mode, default sort, and info panel state (`GET/POST /api/settings`)
 - [x] **Lightbox Power Upgrades:** Horizontal filmstrip scrubber, `I` info panel toggle, clickable Album/People chips, Apple Maps GPS copy link, Ken Burns **Slideshow**, non-destructive **Rotate / Auto-Enhance** copy saver (`POST /api/photos/{uuid}/adjust`), and **Video Frame Grabber** (`GET /api/photos/{uuid}/frame`, `POST /api/photos/{uuid}/grab-frame`)
 - [x] **Power Triage & Space Impact:** `Shift+Click` range select, `Invert`, `Copy Names`, `Compare (2–4)` synchronized split compare, bulk **ZIP** export (`uuids` in `POST /api/export/zip`), live **What-If Space Impact** (`POST /api/delete/impact`), Session Recap badge, and floating background task tray
+
+## Phase 13 — Everyday Essentials for Normal Users (Implemented)
+- [x] **Easy Wins & Library Health Score:** Plain-English 0–100 health score & one-click next-step cards (`GET /api/easy-wins`)
+- [x] **Quick Clean Deck:** Card-by-card triage deck with `Keep`/`Trash`/`Protect`/`Skip`, `Undo`, progress bar, and live space freed counter
+- [x] **Review Trash Safety Sheet:** Visual pre-delete review with Favorite/People/Album warnings, 1-click **Restore**, and live space impact (`GET /api/trash/review`)
+- [x] **Searchable Personal Memory Notes:** Local `user_notes` table surviving re-scans and searchable from the main search bar (`POST /api/photos/{uuid}/note`)
+- [x] **Privacy-Safe Share (No GPS):** Downloads resized WhatsApp/social-ready JPEGs with all EXIF/GPS metadata stripped (`GET /api/photos/{uuid}/share-clean`)
+- [x] **Upcoming Birthdays Reminder:** Save birthdays and jump straight to Best Moments (`GET/POST/DELETE /api/people/birthday*`) + inline Smart Album delete buttons

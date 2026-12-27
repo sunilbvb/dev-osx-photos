@@ -11,11 +11,14 @@ import 'package:dev_osx_photos/widgets/best_moments_view.dart';
 import 'package:dev_osx_photos/widgets/clusters_view.dart';
 import 'package:dev_osx_photos/widgets/command_palette_dialog.dart';
 import 'package:dev_osx_photos/widgets/discover_backup_view.dart';
+import 'package:dev_osx_photos/widgets/easy_wins_view.dart';
 import 'package:dev_osx_photos/widgets/multi_compare_dialog.dart';
 import 'package:dev_osx_photos/widgets/people_faces_view.dart';
 import 'package:dev_osx_photos/widgets/photo_card.dart';
+import 'package:dev_osx_photos/widgets/quick_clean_view.dart';
 import 'package:dev_osx_photos/widgets/slideshow_dialog.dart';
 import 'package:dev_osx_photos/widgets/studio_view.dart';
+import 'package:dev_osx_photos/widgets/trash_review_dialog.dart';
 import 'package:dev_osx_photos/widgets/upload_photos_view.dart';
 import 'package:dev_osx_photos/widgets/video_frame_dialog.dart';
 import 'package:dev_osx_photos/widgets/world_map_view.dart';
@@ -775,5 +778,137 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Slideshow: Goa'), findsOneWidget);
+  });
+
+  testWidgets('EasyWinsView, QuickCleanView, and TrashReviewDialog render cleanly', (tester) async {
+    const sample = PhotoItem(
+      uuid: 'EZ-1',
+      filename: 'blurry_walk.jpg',
+      mediaType: 'photo',
+      dateIso: '2025-02-01T10:00:00+00:00',
+      sizeBytes: 3400000,
+      isFavorite: false,
+      isScreenshot: false,
+      isBurst: false,
+      albums: [],
+      persons: [],
+      labels: [],
+      scores: ScoreBreakdown(overall: 0.12),
+      qualityBucket: 'blurry',
+      qualityTier: 'worst',
+      cleanupReasons: ['Looks blurry'],
+      protectedReasons: [],
+      roiScore: 0.88,
+      triageStatus: 'pending',
+      hasLocalPreview: true,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: FScaffold(
+          child: EasyWinsView(
+            data: const EasyWinsOutcome(
+              healthScore: 76,
+              healthLabel: 'Healthy',
+              totalItems: 100,
+              totalBytes: 500000000,
+              potentialSavingsBytes: 50000000,
+              wins: [
+                EasyWinCard(
+                  id: 'blurry',
+                  title: 'Clean up 4 blurry photo(s)',
+                  description: 'Quick win.',
+                  itemCount: 4,
+                  estimatedBytes: 12000000,
+                  actionLabel: 'Open Blurry Queue',
+                  filterKey: 'blurry',
+                  tone: 'warning',
+                ),
+              ],
+            ),
+            birthdays: const [
+              PersonBirthday(name: 'Maya', month: 12, day: 28, daysUntil: 1, totalCount: 14),
+            ],
+            persons: const [],
+            loading: false,
+            thumbnailUrlBuilder: (_) => '',
+            onOpenWinFilter: (_) {},
+            onStartQuickClean: () {},
+            onOpenTrashReview: () {},
+            onOpenBestMoments: (_) {},
+            onAddBirthday: (_, _, _) async {},
+            onDeleteBirthday: (_) async {},
+            onRefresh: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Library Health: Healthy'), findsOneWidget);
+    expect(find.text('Clean up 4 blurry photo(s)'), findsOneWidget);
+    expect(find.text('Maya'), findsOneWidget);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: FScaffold(
+          child: QuickCleanView(
+            queue: const [sample],
+            thumbnailUrlBuilder: (_) => '',
+            fullImageUrlBuilder: (_, {bool download = false}) => '',
+            onSetTriage: (_, _) async {},
+            onUndo: () {},
+            onReviewTrash: () {},
+            onRefreshQueue: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Quick Clean Deck  •  1 of 1'), findsOneWidget);
+    expect(find.text('blurry_walk.jpg'), findsOneWidget);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: FScaffold(
+          child: TrashReviewDialog(
+            review: const TrashReviewOutcome(
+              items: [sample],
+              totalBytes: 3400000,
+              favoriteWarningCount: 0,
+              personWarningCount: 0,
+              albumWarningCount: 0,
+              impact: SpaceImpactOutcome(
+                itemCount: 1,
+                bytesFreed: 3400000,
+                currentLibraryBytes: 50000000,
+                projectedLibraryBytes: 46600000,
+                currentIcloudTierGb: 50,
+                projectedIcloudTierGb: 50,
+                estimatedMonthsGained: 0.1,
+                summaryText: 'Deleting 1 item frees 3.4 MB.',
+              ),
+            ),
+            thumbnailUrlBuilder: (_) => '',
+            onRestoreItem: (_) async {},
+            onConfirmDeleteAll: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Review Trash (1 item(s))'), findsOneWidget);
+    expect(find.text('Restore'), findsOneWidget);
   });
 }

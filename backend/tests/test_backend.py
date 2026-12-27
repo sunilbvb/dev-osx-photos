@@ -1296,6 +1296,65 @@ class ApiAndCacheTests(unittest.TestCase):
                 )
                 self.assertTrue(Path(out_frame).is_file())
 
+    def test_phase13_notes_easy_wins_trash_review_birthdays_and_clean_share(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "phase13.db"
+            app = create_app(cache_path=db_path)
+            scan_fn = _route_endpoint(app, "/api/scan", "POST")
+            scan_fn(ScanRequest(mode="demo"))
+
+            cache_direct = LibraryCache(db_path)
+            items, _ = cache_direct.list_photos(bucket="all", limit=5)
+            target = items[0]
+
+            # Save personal note & verify it is searchable and survives re-scan
+            from backend.models import PersonBirthdayRequest, PhotoNoteRequest
+            note_fn = _route_endpoint(app, "/api/photos/{uuid}/note", "POST")
+            saved = note_fn(target.uuid, PhotoNoteRequest(note="Goa villa wifi secret"))
+            self.assertEqual(saved.note, "Goa villa wifi secret")
+
+            found, total = cache_direct.list_photos(bucket="all", search="wifi secret")
+            self.assertEqual(total, 1)
+            self.assertEqual(found[0].uuid, target.uuid)
+            self.assertEqual(found[0].user_note, "Goa villa wifi secret")
+
+            scan_fn(ScanRequest(mode="demo"))
+            reloaded = cache_direct.get_photo(target.uuid)
+            self.assertIsNotNone(reloaded)
+            self.assertEqual(reloaded.user_note, "Goa villa wifi secret")
+
+            # Easy Wins & Library Health Score
+            wins_fn = _route_endpoint(app, "/api/easy-wins", "GET")
+            wins = wins_fn()
+            self.assertGreaterEqual(wins.health_score, 15)
+            self.assertLessEqual(wins.health_score, 100)
+            self.assertGreater(len(wins.wins), 0)
+
+            # Trash Review
+            cache_direct.update_triage([target.uuid], "trash")
+            review_fn = _route_endpoint(app, "/api/trash/review", "GET")
+            review = review_fn()
+            self.assertEqual(len(review.items), 1)
+            self.assertEqual(review.items[0].uuid, target.uuid)
+            self.assertEqual(review.total_bytes, target.size_bytes)
+
+            # Birthdays CRUD
+            bday_save = _route_endpoint(app, "/api/people/birthday", "POST")
+            bday_list = _route_endpoint(app, "/api/people/birthdays", "GET")
+            bday_del = _route_endpoint(app, "/api/people/birthday/{name}", "DELETE")
+            saved_b = bday_save(PersonBirthdayRequest(name="Maya", month=12, day=28))
+            self.assertEqual(saved_b.name, "Maya")
+            self.assertGreaterEqual(saved_b.days_until, 0)
+            self.assertEqual(len(bday_list().birthdays), 1)
+            self.assertTrue(bday_del("Maya")["deleted"])
+
+            # Privacy-clean share JPEG
+            photo_item = next(i for i in items if i.media_type == "photo")
+            share_fn = _route_endpoint(app, "/api/photos/{uuid}/share-clean", "GET")
+            resp = share_fn(photo_item.uuid, max_edge=800)
+            self.assertEqual(resp.media_type, "image/jpeg")
+            self.assertGreater(len(resp.body), 200)
+
 
 if __name__ == "__main__":
     unittest.main()

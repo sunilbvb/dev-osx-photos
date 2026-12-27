@@ -70,6 +70,7 @@ class PhotoItem(BaseModel):
     ai_caption: str | None = None
     visual_tags: list[str] = Field(default_factory=list)
     face_metrics: dict[str, float] = Field(default_factory=dict)
+    user_note: str = ""
 
 
 class BucketStats(BaseModel):
@@ -1187,3 +1188,76 @@ class VideoFrameGrabResponse(BaseModel):
     timestamp_sec: float
     simulated: bool
     message: str
+
+
+class PhotoNoteRequest(BaseModel):
+    """Save or clear a personal memory note/caption for a photo or video."""
+
+    note: str = Field(default="", max_length=1000)
+
+
+class PhotoNoteResponse(BaseModel):
+    """Persisted personal note response."""
+
+    uuid: str
+    note: str
+
+
+class PersonBirthdayRequest(BaseModel):
+    """Save a birthday (month 1-12, day 1-31) for a recognized person."""
+
+    name: str = Field(min_length=1, max_length=120)
+    month: int = Field(ge=1, le=12)
+    day: int = Field(ge=1, le=31)
+
+
+class PersonBirthdayItem(BaseModel):
+    """Person birthday with days remaining until the next celebration."""
+
+    name: str
+    month: int
+    day: int
+    days_until: int
+    sample_uuid: str | None = None
+    total_count: int = 0
+
+
+class UpcomingBirthdaysResponse(BaseModel):
+    """List of saved birthdays ordered by soonest first."""
+
+    birthdays: list[PersonBirthdayItem] = Field(default_factory=list)
+
+
+class EasyWinCard(BaseModel):
+    """Plain-English one-click cleanup or organization suggestion."""
+
+    id: str
+    title: str
+    description: str
+    item_count: int
+    estimated_bytes: int
+    action_label: str
+    filter_key: str
+    tone: Literal["info", "warning", "success"] = "info"
+
+
+class EasyWinsResponse(BaseModel):
+    """Friendly Library Health Score and prioritized Easy Wins."""
+
+    health_score: int = 100
+    health_label: str = "Great"
+    total_items: int = 0
+    total_bytes: int = 0
+    potential_savings_bytes: int = 0
+    wins: list[EasyWinCard] = Field(default_factory=list)
+
+
+class TrashReviewResponse(BaseModel):
+    """Everything marked Trash alongside safety flags and space impact."""
+
+    items: list[PhotoItem] = Field(default_factory=list)
+    total_bytes: int = 0
+    favorite_warning_count: int = 0
+    person_warning_count: int = 0
+    album_warning_count: int = 0
+    impact: SpaceImpactResponse = Field(default_factory=SpaceImpactResponse)

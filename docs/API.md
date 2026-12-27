@@ -574,3 +574,31 @@ Safely clears selected local cache directories (never touches Apple Photos).
 
 ### `POST /api/export/zip`
 - Now accepts optional `uuids: list[str]` to export any multi-selected batch as a `.zip`.
+
+---
+
+## Phase 13 Endpoints (Everyday Essentials)
+
+### `POST /api/photos/{uuid}/note`
+- **Request Body:** `{ "note": "Goa villa wifi secret" }` (empty string clears the note)
+- **Response (`200 OK`):** `{ "uuid": "...", "note": "Goa villa wifi secret" }`
+
+### `GET /api/photos/{uuid}/share-clean`
+- **Query:** `max_edge` (`int`, `400–3200`, default `1600`)
+- **Response (`200 OK`):** `image/jpeg` attachment with all EXIF/GPS metadata stripped
+
+### `GET /api/easy-wins`
+- **Response (`200 OK`):** `{ "health_score": 76, "health_label": "Healthy", "total_items": 20694, "total_bytes": ..., "potential_savings_bytes": ..., "wins": [{ "id": "large_videos", "title": "...", "description": "...", "item_count": 16, "estimated_bytes": ..., "action_label": "Open Large Videos", "filter_key": "large_video", "tone": "warning" }] }`
+
+### `GET /api/trash/review`
+- **Response (`200 OK`):** `{ "items": [...], "total_bytes": ..., "favorite_warning_count": 0, "person_warning_count": 0, "album_warning_count": 0, "impact": { "...SpaceImpactResponse..." } }`
+
+### `GET /api/people/birthdays`
+- **Response (`200 OK`):** `{ "birthdays": [{ "name": "Maya", "month": 12, "day": 28, "days_until": 1, "sample_uuid": "...", "total_count": 14 }] }`
+
+### `POST /api/people/birthday`
+- **Request Body:** `{ "name": "Maya", "month": 12, "day": 28 }`
+- **Response (`200 OK`):** `PersonBirthdayItem`
+
+### `DELETE /api/people/birthday/{name}`
+- **Response (`200 OK`):** `{ "deleted": true, "name": "Maya" }`

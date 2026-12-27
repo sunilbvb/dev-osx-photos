@@ -172,3 +172,15 @@ Every read operation keeps `Photos.sqlite` strictly **read-only**. Destructive o
 - **Lightbox Power Tools:** Horizontal filmstrip scrubber, `I` inspector toggle, clickable Album/People chips, Apple Maps GPS link copy, Ken Burns **Slideshow**, non-destructive **Rotate L/R & Auto-Enhance** copy saver (`POST /api/photos/{uuid}/adjust`), and **Video Frame Grabber** (`GET /api/photos/{uuid}/frame`, `POST /api/photos/{uuid}/grab-frame`).
 - **Power Triage & Space Impact:** `Shift+Click` range select, **Invert**, **Copy Names**, **Compare (2–4)** synchronized split compare, bulk **ZIP** export (`POST /api/export/zip`), live **What-If Space Impact** (`POST /api/delete/impact`), Session Recap badge, and floating background task tray.
 - **Upload Quick Paste:** One-click **Paste Path** button inside **Upload to iCloud** alongside native Finder pickers and quick folders.
+
+---
+
+## 9. Everyday Essentials for Normal Users (Phase 13)
+
+- **Easy Wins & Library Health Score:** Friendly **0–100 Library Health** home screen highlighting top one-click cleanup and organization steps in plain English (`GET /api/easy-wins`).
+- **Quick Clean Deck:** Card-by-card, distraction-free cleanup view with big **Trash (`D`/`←`)**, **Skip (`Space`)**, **Protect (`P`)**, **Keep (`K`/`→`)**, **Undo (`Z`)**, progress bar, and live space freed counter.
+- **Review Trash Safety Sheet:** Clicking **Delete Now (N)** opens a visual review sheet showing every staged item, safety warnings (Favorites / People / Albums), 1-click **Restore**, and live Space Impact before moving items to Recently Deleted (`GET /api/trash/review`).
+- **Personal Memory Notes:** Jot searchable notes/captions on any photo or video inside the detail viewer — stored in `user_notes` so they survive re-scans without ever touching `Photos.sqlite` (`POST /api/photos/{uuid}/note`).
+- **Privacy-Safe Share (`Share Clean (No GPS)`):** Downloads a resized (`1600px`) WhatsApp/social-ready JPEG with all GPS and camera EXIF metadata stripped (`GET /api/photos/{uuid}/share-clean`).
+- **Upcoming Birthdays Reminder:** Save friends/family birthdays inside **Easy Wins** and jump straight to their **Best Moments** for WhatsApp Status (`GET /api/people/birthdays`, `POST /api/people/birthday`, `DELETE /api/people/birthday/{name}`).
+- **Smart Album Management:** Delete any pinned Smart Album directly from the sidebar with one click.

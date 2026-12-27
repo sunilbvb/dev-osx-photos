@@ -58,6 +58,8 @@ from backend.models import (
     DeletePhotosResponse,
     DeleteReadinessRequest,
     DeleteReadinessResponse,
+    EasyWinCard,
+    EasyWinsResponse,
     EventPackRequest,
     EventPackResponse,
     ExifCheckRequest,
@@ -83,12 +85,16 @@ from backend.models import (
     OnThisDayResponse,
     PeopleGalleryResponse,
     PersonAliasRequest,
+    PersonBirthdayItem,
+    PersonBirthdayRequest,
     PersonIosSyncRequest,
     PersonVisibilityRequest,
     PhotoAdjustRequest,
     PhotoAdjustResponse,
     PhotoCluster,
     PhotoListResponse,
+    PhotoNoteRequest,
+    PhotoNoteResponse,
     PhotosLibraryInfo,
     PlacesSummaryResponse,
     ScanRequest,
@@ -108,6 +114,7 @@ from backend.models import (
     SuperWinnerResponse,
     ThenNowPair,
     TogetherWithResponse,
+    TrashReviewResponse,
     TriageUndoResponse,
     TriageUpdateRequest,
     TriageUpdateResponse,
@@ -116,6 +123,7 @@ from backend.models import (
     SmartRecipeCreateRequest,
     SmartRecipeListResponse,
     TwinCompareResponse,
+    UpcomingBirthdaysResponse,
     UploadCandidate,
     UploadCheckRequest,
     UploadCheckResponse,
@@ -165,6 +173,7 @@ from backend.photos_adapter import (
     open_in_photos_app,
     pick_local_paths_dialog,
     read_file_exif_date,
+    render_privacy_share_jpeg,
     scan_local_upload_files,
     scan_photos_library,
     stamp_exif_date_copy,
@@ -1392,6 +1401,73 @@ def create_app(
             simulated=simulated,
             message=msg,
         )
+
+    @app.post("/api/photos/{uuid}/note", response_model=PhotoNoteResponse)
+    def save_photo_note(uuid: str, request: PhotoNoteRequest) -> PhotoNoteResponse:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        saved = cache.set_photo_note(uuid, request.note)
+        return PhotoNoteResponse(uuid=uuid, note=saved)
+
+    @app.get("/api/photos/{uuid}/share-clean")
+    def share_clean_photo(uuid: str, max_edge: int = Query(default=1600, ge=400, le=3200)) -> Response:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        if item.media_type != "photo":
+            raise HTTPException(status_code=400, detail="Clean JPEG share is for photos only.")
+        data = render_privacy_share_jpeg(item, source_mode=cache.get_source_mode(), max_edge=max_edge)
+        safe_stem = Path(item.filename).stem.replace('"', "")
+        return Response(
+            content=data,
+            media_type="image/jpeg",
+            headers={"Content-Disposition": f'attachment; filename="{safe_stem}_clean_share.jpg"'},
+        )
+
+    @app.get("/api/easy-wins", response_model=EasyWinsResponse)
+    def easy_wins() -> EasyWinsResponse:
+        data = cache.get_easy_wins()
+        return EasyWinsResponse(
+            health_score=int(data["health_score"]),
+            health_label=str(data["health_label"]),
+            total_items=int(data["total_items"]),
+            total_bytes=int(data["total_bytes"]),
+            potential_savings_bytes=int(data["potential_savings_bytes"]),
+            wins=[EasyWinCard(**w) for w in data["wins"]],
+        )
+
+    @app.get("/api/trash/review", response_model=TrashReviewResponse)
+    def trash_review() -> TrashReviewResponse:
+        data = cache.get_trash_review()
+        return TrashReviewResponse(
+            items=data["items"],
+            total_bytes=int(data["total_bytes"]),
+            favorite_warning_count=int(data["favorite_warning_count"]),
+            person_warning_count=int(data["person_warning_count"]),
+            album_warning_count=int(data["album_warning_count"]),
+            impact=SpaceImpactResponse(**data["impact"]),
+        )
+
+    @app.get("/api/people/birthdays", response_model=UpcomingBirthdaysResponse)
+    def upcoming_birthdays() -> UpcomingBirthdaysResponse:
+        rows = cache.get_upcoming_birthdays()
+        return UpcomingBirthdaysResponse(birthdays=[PersonBirthdayItem(**r) for r in rows])
+
+    @app.post("/api/people/birthday", response_model=PersonBirthdayItem)
+    def save_person_birthday(request: PersonBirthdayRequest) -> PersonBirthdayItem:
+        cache.set_person_birthday(request.name, request.month, request.day)
+        rows = cache.get_upcoming_birthdays()
+        match = next((r for r in rows if str(r["name"]).lower() == request.name.strip().lower()), None)
+        if match is None:
+            raise HTTPException(status_code=500, detail="Could not load saved birthday.")
+        return PersonBirthdayItem(**match)
+
+    @app.delete("/api/people/birthday/{name}")
+    def delete_person_birthday(name: str) -> dict[str, object]:
+        if not cache.delete_person_birthday(name):
+            raise HTTPException(status_code=404, detail=f"No birthday saved for: {name}")
+        return {"deleted": True, "name": name}
 
     @app.get("/api/audit-log/export")
     def export_audit_log_csv() -> Response:

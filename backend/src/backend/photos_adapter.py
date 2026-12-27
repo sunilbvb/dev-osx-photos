@@ -1001,3 +1001,24 @@ def adjust_photo_copy(
 
     img.save(out_path, format="JPEG", quality=92)
     return str(out_path), img.width, img.height, f"{label} → saved to {out_path}"
+
+
+def render_privacy_share_jpeg(
+    item: PhotoItem,
+    *,
+    source_mode: str,
+    max_edge: int = 1600,
+) -> bytes:
+    """Return a clean, WhatsApp/social-ready JPEG with all EXIF/GPS metadata stripped."""
+    from PIL import ImageOps
+
+    raw = get_full_image_jpeg(item, source_mode, download=False)
+    img = Image.open(io.BytesIO(raw))
+    img = ImageOps.exif_transpose(img).convert("RGB")
+    img.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+
+    clean = Image.new("RGB", img.size)
+    clean.paste(img)
+    buf = io.BytesIO()
+    clean.save(buf, format="JPEG", quality=86)
+    return buf.getvalue()
