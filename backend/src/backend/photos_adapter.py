@@ -853,3 +853,102 @@ def pick_local_paths_dialog(*, mode: str = "files") -> tuple[str | None, list[st
     if mode == "folder":
         return lines[0], [], False
     return None, lines, False
+
+
+UPLOAD_PREVIEW_CACHE_DIR = CACHE_ROOT / "upload_thumbs"
+
+
+def _validate_local_media_file(raw_path: str) -> tuple[Path, str]:
+    """Validate that a local path exists and is a supported image or video file."""
+    if not raw_path or not raw_path.strip():
+        raise ValueError("Missing local file path.")
+    p = Path(raw_path.strip()).expanduser().resolve()
+    if not p.is_file():
+        raise FileNotFoundError(f"File not found: {p.name}")
+    ext = p.suffix.lower()
+    if ext in UPLOAD_IMAGE_EXTS:
+        return p, "photo"
+    if ext in UPLOAD_VIDEO_EXTS:
+        return p, "video"
+    raise ValueError(f"Unsupported media file type: {ext or 'none'}")
+
+
+def get_local_upload_preview_jpeg(raw_path: str, *, max_edge: int = 480) -> bytes:
+    """Return a cached JPEG thumbnail/poster for any local upload candidate photo or video."""
+    src, media_kind = _validate_local_media_file(raw_path)
+    UPLOAD_PREVIEW_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    stat = src.stat()
+    digest = hashlib.sha1(f"{src}:{stat.st_size}:{int(stat.st_mtime)}:{max_edge}".encode()).hexdigest()[:16]
+    cached_jpg = UPLOAD_PREVIEW_CACHE_DIR / f"{digest}.jpg"
+    if cached_jpg.is_file():
+        return cached_jpg.read_bytes()
+
+    if media_kind == "photo":
+        return _load_or_transcode_jpeg(
+            src,
+            digest,
+            max_edge=max_edge,
+            quality=86 if max_edge <= 640 else 90,
+            cache_dir=UPLOAD_PREVIEW_CACHE_DIR,
+        )
+
+    # Video: extract upright frame with macOS AVFoundation.
+    try:
+        import AVFoundation
+        import CoreMedia
+        import Foundation
+        import Quartz
+
+        url = Foundation.NSURL.fileURLWithPath_(str(src))
+        asset = AVFoundation.AVURLAsset.assetWithURL_(url)
+        duration_sec = float(CoreMedia.CMTimeGetSeconds(asset.duration()))
+        sec = max(0.05, min(duration_sec * 0.2, 2.0)) if duration_sec > 0 else 0.0
+
+        generator = AVFoundation.AVAssetImageGenerator.assetImageGeneratorWithAsset_(asset)
+        generator.setAppliesPreferredTrackTransform_(True)
+        generator.setMaximumSize_((max_edge, max_edge))
+        cm_time = CoreMedia.CMTimeMakeWithSeconds(sec, 600)
+        cg_img, _, _ = generator.copyCGImageAtTime_actualTime_error_(cm_time, None, None)
+        if cg_img is not None:
+            data = Foundation.NSMutableData.data()
+            dest = Quartz.CGImageDestinationCreateWithData(data, "public.jpeg", 1, None)
+            if dest is not None:
+                Quartz.CGImageDestinationAddImage(dest, cg_img, None)
+                Quartz.CGImageDestinationFinalize(dest)
+                raw_bytes = bytes(data)
+                if raw_bytes:
+                    cached_jpg.write_bytes(raw_bytes)
+                    return raw_bytes
+    except Exception:
+        pass
+
+    # Clean fallback poster for videos whose frame could not be decoded.
+    img = Image.new("RGB", (480, 360), (20, 22, 28))
+    draw = ImageDraw.Draw(img)
+    size_mb = stat.st_size / (1024 * 1024)
+    draw.text((28, 138), src.name[:34], fill=(242, 244, 248))
+    draw.text((28, 170), f"VIDEO • {size_mb:.1f} MB", fill=(160, 168, 184))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=82)
+    return buf.getvalue()
+
+
+def get_local_upload_media_response(raw_path: str) -> tuple[str, Path | bytes, str, str]:
+    """Resolve local upload media for full preview (zoomable image or streamable video).
+
+    Returns (kind, path_or_bytes, media_type, filename) where kind is 'file' or 'bytes'.
+    """
+    src, media_kind = _validate_local_media_file(raw_path)
+    if media_kind == "video":
+        mime, _ = mimetypes.guess_type(str(src))
+        if src.suffix.lower() in {".mov", ".qt"}:
+            mime = "video/mp4" if mime is None else mime
+        return "file", src, mime or "video/mp4", src.name
+
+    # Browser-native photo formats can stream directly; HEIC/RAW transcode to high-res JPEG.
+    if src.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}:
+        mime, _ = mimetypes.guess_type(str(src))
+        return "file", src, mime or "image/jpeg", src.name
+
+    jpeg_bytes = get_local_upload_preview_jpeg(str(src), max_edge=2400)
+    return "bytes", jpeg_bytes, "image/jpeg", f"{src.stem}.jpg"

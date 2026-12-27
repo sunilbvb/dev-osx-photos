@@ -400,6 +400,16 @@ Opens the native macOS Finder dialog (`osascript`) so users can select photos/vi
 - **Request:** `{ "mode": "files" }` (`"files"` or `"folder"`)
 - **Response (`200 OK`):** `{ "mode": "files", "cancelled": false, "folder_path": null, "file_paths": ["/Users/you/Downloads/clip.mov"] }`
 
+### `GET /api/upload/preview`
+Generates and caches a JPEG thumbnail/poster for a local upload candidate photo or video (`AVFoundation` upright frame for videos). Only accepts supported image/video extensions.
+- **Query Params:** `path` (URL-encoded absolute local path), `max_edge` (`120..2400`, default `480`)
+- **Response Headers:** `Content-Type: image/jpeg`, `Cache-Control: public, max-age=3600`
+
+### `GET /api/upload/media`
+Streams a local upload candidate photo (high-res JPEG for HEIC/RAW) or video (`206 Partial Content` range requests supported) for the clickable preview modal.
+- **Query Params:** `path` (URL-encoded absolute local path)
+- **Response Headers:** `Content-Type: image/jpeg | video/mp4 | video/quicktime`
+
 ### `POST /api/upload/check`
 Scans a local folder/file list and flags duplicates against the scanned library before upload.
 - **Headers:** `Content-Type: application/json`

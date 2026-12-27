@@ -143,6 +143,8 @@ from backend.photos_adapter import (
     discover_photos_libraries,
     export_live_photo_still,
     get_full_image_jpeg,
+    get_local_upload_media_response,
+    get_local_upload_preview_jpeg,
     get_thumbnail_jpeg,
     get_video_file_path,
     import_files_to_photos,
@@ -579,6 +581,35 @@ def create_app(
             folder_path=folder_path,
             file_paths=file_paths,
         )
+
+    @app.get("/api/upload/preview")
+    def upload_preview(
+        path: str = Query(...),
+        max_edge: int = Query(default=480, ge=120, le=2400),
+    ) -> Response:
+        try:
+            jpeg_bytes = get_local_upload_preview_jpeg(path, max_edge=max_edge)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return Response(
+            content=jpeg_bytes,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+
+    @app.get("/api/upload/media")
+    def upload_media(path: str = Query(...)) -> Response:
+        try:
+            kind, payload, media_type, filename = get_local_upload_media_response(path)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if kind == "file":
+            return FileResponse(path=payload, media_type=media_type, filename=filename)
+        return Response(content=payload, media_type=media_type)
 
     @app.post("/api/upload/check", response_model=UploadCheckResponse)
     def upload_check(request: UploadCheckRequest) -> UploadCheckResponse:

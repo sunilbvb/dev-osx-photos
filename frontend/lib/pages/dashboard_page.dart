@@ -2021,6 +2021,8 @@ class _DashboardPageState extends State<DashboardPage> {
           deleteLocalAfterImport: deleteLocalAfterImport,
         ),
         thumbnailUrlBuilder: _api.thumbnailUrl,
+        uploadPreviewUrlBuilder: _api.uploadPreviewUrl,
+        uploadMediaUrlBuilder: _api.uploadMediaUrl,
       );
     }
 

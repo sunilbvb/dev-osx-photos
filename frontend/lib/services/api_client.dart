@@ -50,6 +50,12 @@ class PhotosApiClient {
 
   String storyboardUrl(String uuid) => '$baseUrl/api/photos/$uuid/storyboard';
 
+  String uploadPreviewUrl(String filePath, {int maxEdge = 480}) =>
+      '$baseUrl/api/upload/preview?path=${Uri.encodeQueryComponent(filePath)}&max_edge=$maxEdge';
+
+  String uploadMediaUrl(String filePath) =>
+      '$baseUrl/api/upload/media?path=${Uri.encodeQueryComponent(filePath)}';
+
   Future<LibrarySummary> getSummary() async {
     final json = await _requestJson('GET', '/api/summary');
     return LibrarySummary.fromJson(json);

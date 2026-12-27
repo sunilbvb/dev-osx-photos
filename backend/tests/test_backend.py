@@ -1123,6 +1123,31 @@ class ApiAndCacheTests(unittest.TestCase):
             self.assertTrue(res_cancel.cancelled)
             self.assertEqual(res_cancel.file_paths, [])
 
+    def test_upload_preview_and_media_endpoints(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = create_app(cache_path=tmp_path / "prev.db")
+            preview_fn = _route_endpoint(app, "/api/upload/preview", "GET")
+            media_fn = _route_endpoint(app, "/api/upload/media", "GET")
+
+            from PIL import Image
+            img_path = tmp_path / "sample.jpg"
+            Image.new("RGB", (320, 240), (40, 120, 200)).save(img_path, format="JPEG")
+
+            prev_resp = preview_fn(path=str(img_path), max_edge=240)
+            self.assertEqual(prev_resp.media_type, "image/jpeg")
+            self.assertGreater(len(prev_resp.body), 300)
+
+            media_resp = media_fn(path=str(img_path))
+            self.assertEqual(media_resp.media_type, "image/jpeg")
+
+            from fastapi import HTTPException
+            bad_path = tmp_path / "secret.txt"
+            bad_path.write_text("not media")
+            with self.assertRaises(HTTPException) as ctx:
+                preview_fn(path=str(bad_path), max_edge=240)
+            self.assertEqual(ctx.exception.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

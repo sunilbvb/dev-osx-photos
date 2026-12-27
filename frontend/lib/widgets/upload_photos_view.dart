@@ -2,6 +2,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/photo_models.dart';
+import 'video_player_view.dart';
 
 class UploadPhotosView extends StatefulWidget {
   final bool isDemo;
@@ -16,6 +17,8 @@ class UploadPhotosView extends StatefulWidget {
     bool deleteLocalAfterImport,
   }) onCommitUpload;
   final String Function(String uuid) thumbnailUrlBuilder;
+  final String Function(String filePath, {int maxEdge})? uploadPreviewUrlBuilder;
+  final String Function(String filePath)? uploadMediaUrlBuilder;
 
   const UploadPhotosView({
     required this.isDemo,
@@ -24,6 +27,8 @@ class UploadPhotosView extends StatefulWidget {
     this.onPickPaths,
     required this.onCommitUpload,
     required this.thumbnailUrlBuilder,
+    this.uploadPreviewUrlBuilder,
+    this.uploadMediaUrlBuilder,
     super.key,
   });
 
@@ -782,11 +787,37 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
     );
   }
 
+  void _openPreview(int initialIndex) {
+    final check = _check;
+    if (check == null || check.candidates.isEmpty) return;
+    showFDialog<void>(
+      context: context,
+      builder: (ctx, _, _) => _UploadPreviewDialog(
+        candidates: check.candidates,
+        initialIndex: initialIndex,
+        resolutions: _resolutions,
+        previewUrlBuilder: widget.uploadPreviewUrlBuilder,
+        mediaUrlBuilder: widget.uploadMediaUrlBuilder,
+        thumbnailUrlBuilder: widget.thumbnailUrlBuilder,
+        onSetResolution: (filePath, action) {
+          setState(() => _resolutions[filePath] = action);
+        },
+      ),
+    );
+  }
+
   Widget _buildCandidateRow(BuildContext context, UploadCandidate c) {
     final colors = context.theme.colors;
     final typography = context.theme.typography;
     final choice = _resolutions[c.filePath] ?? (c.isDuplicate ? 'skip' : 'keep_both');
     final accent = c.isDuplicate ? const Color(0xFFF59E0B) : const Color(0xFF10B981);
+    final idx = _check?.candidates.indexOf(c) ?? 0;
+
+    final thumbUrl = widget.uploadPreviewUrlBuilder != null
+        ? widget.uploadPreviewUrlBuilder!(c.filePath, maxEdge: 240)
+        : (c.duplicate != null && !c.duplicate!.uuid.startsWith('UPLOAD-')
+            ? widget.thumbnailUrlBuilder(c.duplicate!.uuid)
+            : '');
 
     return FCard(
       child: Padding(
@@ -797,82 +828,108 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
           alignment: .spaceBetween,
           crossAxisAlignment: .center,
           children: [
-            Row(
-              mainAxisSize: .min,
-              spacing: 10,
-              children: [
-                if (c.duplicate != null && !c.duplicate!.uuid.startsWith('UPLOAD-'))
+            FTappable(
+              onPress: () => _openPreview(idx),
+              child: Row(
+                mainAxisSize: .min,
+                spacing: 12,
+                children: [
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: BorderRadius.circular(8),
                     child: SizedBox(
-                      width: 48,
-                      height: 48,
-                      child: Image.network(
-                        widget.thumbnailUrlBuilder(c.duplicate!.uuid),
-                        fit: .cover,
-                        errorBuilder: (_, _, _) => ColoredBox(
-                          color: colors.muted,
-                          child: const Icon(FLucideIcons.image, size: 18),
-                        ),
-                      ),
-                    ),
-                  )
-                else
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: colors.muted,
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Icon(
-                      c.mediaType == 'video' ? FLucideIcons.video : FLucideIcons.image,
-                      size: 18,
-                      color: colors.mutedForeground,
-                    ),
-                  ),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 420),
-                  child: Column(
-                    crossAxisAlignment: .start,
-                    spacing: 3,
-                    children: [
-                      Wrap(
-                        spacing: 6,
-                        crossAxisAlignment: .center,
+                      width: 60,
+                      height: 60,
+                      child: Stack(
+                        fit: .expand,
                         children: [
-                          Text(
-                            c.filename,
-                            style: typography.body.sm.copyWith(fontWeight: .w600),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: accent.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              c.isDuplicate ? 'Already Exists' : 'New',
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                color: accent,
+                          if (thumbUrl.isNotEmpty)
+                            Image.network(
+                              thumbUrl,
+                              fit: .cover,
+                              errorBuilder: (_, _, _) => ColoredBox(
+                                color: colors.muted,
+                                child: Icon(
+                                  c.mediaType == 'video'
+                                      ? FLucideIcons.video
+                                      : FLucideIcons.image,
+                                  size: 20,
+                                  color: colors.mutedForeground,
+                                ),
+                              ),
+                            )
+                          else
+                            ColoredBox(
+                              color: colors.muted,
+                              child: Icon(
+                                c.mediaType == 'video'
+                                    ? FLucideIcons.video
+                                    : FLucideIcons.image,
+                                size: 20,
+                                color: colors.mutedForeground,
                               ),
                             ),
-                          ),
+                          if (c.mediaType == 'video')
+                            Center(
+                              child: Container(
+                                padding: const EdgeInsets.all(4),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.65),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.play_arrow,
+                                  size: 16,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
                         ],
                       ),
-                      Text(
-                        '${c.mediaType.toUpperCase()} • ${formatBytes(c.sizeBytes)}'
-                        '${c.duplicate != null ? ' • ${c.duplicate!.matchReason} (${formatShortDate(c.duplicate!.dateIso)})' : ''}',
-                        maxLines: 2,
-                        overflow: .ellipsis,
-                        style: typography.body.xs.copyWith(color: colors.mutedForeground),
-                      ),
-                    ],
+                    ),
                   ),
-                ),
-              ],
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: Column(
+                      crossAxisAlignment: .start,
+                      spacing: 3,
+                      children: [
+                        Wrap(
+                          spacing: 6,
+                          crossAxisAlignment: .center,
+                          children: [
+                            Text(
+                              c.filename,
+                              style: typography.body.sm.copyWith(fontWeight: .w600),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: accent.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                c.isDuplicate ? 'Already Exists' : 'New',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: accent,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          '${c.mediaType.toUpperCase()} • ${formatBytes(c.sizeBytes)}'
+                          '${c.duplicate != null ? ' • ${c.duplicate!.matchReason} (${formatShortDate(c.duplicate!.dateIso)})' : ' • Click to preview'}',
+                          maxLines: 2,
+                          overflow: .ellipsis,
+                          style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
             Wrap(
               spacing: 6,
@@ -902,6 +959,209 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
                     onPress: () => setState(() => _resolutions[c.filePath] = 'replace'),
                     child: const Text('Replace (Safe)'),
                   ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _UploadPreviewDialog extends StatefulWidget {
+  final List<UploadCandidate> candidates;
+  final int initialIndex;
+  final Map<String, String> resolutions;
+  final String Function(String filePath, {int maxEdge})? previewUrlBuilder;
+  final String Function(String filePath)? mediaUrlBuilder;
+  final String Function(String uuid) thumbnailUrlBuilder;
+  final void Function(String filePath, String action) onSetResolution;
+
+  const _UploadPreviewDialog({
+    required this.candidates,
+    required this.initialIndex,
+    required this.resolutions,
+    required this.previewUrlBuilder,
+    required this.mediaUrlBuilder,
+    required this.thumbnailUrlBuilder,
+    required this.onSetResolution,
+  });
+
+  @override
+  State<_UploadPreviewDialog> createState() => _UploadPreviewDialogState();
+}
+
+class _UploadPreviewDialogState extends State<_UploadPreviewDialog> {
+  late int _index = widget.initialIndex.clamp(0, widget.candidates.length - 1);
+
+  UploadCandidate get _current => widget.candidates[_index];
+
+  void _step(int delta) {
+    final next = _index + delta;
+    if (next >= 0 && next < widget.candidates.length) {
+      setState(() => _index = next);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _current;
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+    final choice = widget.resolutions[c.filePath] ?? (c.isDuplicate ? 'skip' : 'keep_both');
+    final canReplace =
+        c.isDuplicate && c.duplicate != null && !c.duplicate!.uuid.startsWith('UPLOAD-');
+    final mediaUrl = widget.mediaUrlBuilder?.call(c.filePath) ?? '';
+    final posterUrl = widget.previewUrlBuilder?.call(c.filePath, maxEdge: 960) ??
+        (c.duplicate != null && !c.duplicate!.uuid.startsWith('UPLOAD-')
+            ? widget.thumbnailUrlBuilder(c.duplicate!.uuid)
+            : '');
+
+    return FDialog(
+      constraints: const BoxConstraints(minWidth: 640, maxWidth: 980),
+      builder: (context, _) => Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: .min,
+          crossAxisAlignment: .stretch,
+          spacing: 12,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: .start,
+                    spacing: 2,
+                    children: [
+                      Text(
+                        c.filename,
+                        maxLines: 1,
+                        overflow: .ellipsis,
+                        style: typography.display.sm.copyWith(fontWeight: .w600),
+                      ),
+                      Text(
+                        '${c.mediaType.toUpperCase()} • ${formatBytes(c.sizeBytes)} • '
+                        '${_index + 1} of ${widget.candidates.length}'
+                        '${c.isDuplicate ? ' • Already Exists' : ' • New'}',
+                        style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                      ),
+                    ],
+                  ),
+                ),
+                FButton.icon(
+                  variant: .outline,
+                  size: .sm,
+                  semanticsLabel: 'Previous file',
+                  onPress: _index > 0 ? () => _step(-1) : null,
+                  child: const Icon(FLucideIcons.chevronLeft, size: 16),
+                ),
+                const SizedBox(width: 6),
+                FButton.icon(
+                  variant: .outline,
+                  size: .sm,
+                  semanticsLabel: 'Next file',
+                  onPress: _index < widget.candidates.length - 1 ? () => _step(1) : null,
+                  child: const Icon(FLucideIcons.chevronRight, size: 16),
+                ),
+                const SizedBox(width: 8),
+                FButton.icon(
+                  variant: .ghost,
+                  size: .sm,
+                  semanticsLabel: 'Close preview',
+                  onPress: () => Navigator.of(context).pop(),
+                  child: const Icon(FLucideIcons.x, size: 16),
+                ),
+              ],
+            ),
+            Container(
+              height: 440,
+              decoration: BoxDecoration(
+                color: const Color(0xFF09090B),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: colors.border),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: c.mediaType == 'video' && mediaUrl.isNotEmpty
+                    ? VideoPlayerView(videoUrl: mediaUrl, posterUrl: posterUrl)
+                    : (mediaUrl.isNotEmpty || posterUrl.isNotEmpty)
+                        ? InteractiveViewer(
+                            minScale: 1.0,
+                            maxScale: 6.0,
+                            child: Image.network(
+                              mediaUrl.isNotEmpty ? mediaUrl : posterUrl,
+                              key: ValueKey(mediaUrl.isNotEmpty ? mediaUrl : posterUrl),
+                              fit: .contain,
+                              loadingBuilder: (ctx, child, progress) => progress == null
+                                  ? child
+                                  : const Center(
+                                      child: CircularProgressIndicator(
+                                        color: Colors.white,
+                                        strokeWidth: 2.5,
+                                      ),
+                                    ),
+                              errorBuilder: (_, _, _) => Center(
+                                child: Text(
+                                  'Preview unavailable',
+                                  style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                                ),
+                              ),
+                            ),
+                          )
+                        : Center(
+                            child: Icon(
+                              c.mediaType == 'video' ? FLucideIcons.video : FLucideIcons.image,
+                              size: 40,
+                              color: colors.mutedForeground,
+                            ),
+                          ),
+              ),
+            ),
+            Row(
+              mainAxisAlignment: .spaceBetween,
+              children: [
+                Text(
+                  c.mediaType == 'video'
+                      ? 'Playing local video clip directly from disk'
+                      : 'Pinch or scroll to zoom • Previewing local file before upload',
+                  style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                ),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    FButton(
+                      variant: choice == 'skip' ? .secondary : .outline,
+                      size: .sm,
+                      mainAxisSize: .min,
+                      onPress: () {
+                        widget.onSetResolution(c.filePath, 'skip');
+                        setState(() {});
+                      },
+                      child: const Text('Skip'),
+                    ),
+                    FButton(
+                      variant: choice == 'keep_both' ? .primary : .outline,
+                      size: .sm,
+                      mainAxisSize: .min,
+                      onPress: () {
+                        widget.onSetResolution(c.filePath, 'keep_both');
+                        setState(() {});
+                      },
+                      child: Text(c.isDuplicate ? 'Import as Copy' : 'Upload'),
+                    ),
+                    if (canReplace)
+                      FButton(
+                        variant: choice == 'replace' ? .destructive : .outline,
+                        size: .sm,
+                        mainAxisSize: .min,
+                        onPress: () {
+                          widget.onSetResolution(c.filePath, 'replace');
+                          setState(() {});
+                        },
+                        child: const Text('Replace (Safe)'),
+                      ),
+                  ],
+                ),
               ],
             ),
           ],

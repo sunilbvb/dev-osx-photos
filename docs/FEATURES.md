@@ -127,12 +127,13 @@ Every read operation keeps `Photos.sqlite` strictly **read-only**. Destructive o
 - **Where:** Left sidebar → **Upload to iCloud**.
 - **How it works:**
   1. Click **`Choose Files...`** or **`Choose Folder...`** to open the **native macOS Finder dialog** (zero path typing, zero browser copying even for multi-GB videos), or type/click a quick folder (`Desktop`, `Downloads`, `Pictures`).
-  2. Checks every file against your scanned library (`Exact match` by filename + size, or `Same filename` with different size).
-  3. Choose per-file or bulk actions: **`Skip`** *(recommended)*, **`Import as Copy`**, or **`Replace (Safe)`** (imports new copy & moves old copy to *Recently Deleted*).
-  4. Optionally assign a **Target Album** and check **"Move local source files to macOS Trash after verified upload"**.
-  5. Imports via native **PhotoKit** so macOS automatically syncs everything to **iCloud Photos**.
+  2. Preview **real photo & video thumbnails** right in each row (powered by `AVFoundation` upright video frames), and **click any item** to open a zoomable photo preview or playable local video clip before uploading.
+  3. Checks every file against your scanned library (`Exact match` by filename + size, or `Same filename` with different size).
+  4. Choose per-file or bulk actions: **`Skip`** *(recommended)*, **`Import as Copy`**, or **`Replace (Safe)`** (imports new copy & moves old copy to *Recently Deleted*).
+  5. Optionally assign a **Target Album** and check **"Move local source files to macOS Trash after verified upload"**.
+  6. Imports via native **PhotoKit** so macOS automatically syncs everything to **iCloud Photos**, recording imports in `upload_log` for instant duplicate detection on re-check.
 - **EXIF Date Check & Fixer:** Inspect `DateTimeOriginal` and stamp corrected capture dates onto clean JPEG copies without modifying source files.
-- **Endpoints:** `POST /api/upload/pick`, `POST /api/upload/check`, `POST /api/upload/commit`, `POST /api/upload/exif-check`, `POST /api/upload/exif-fix`
+- **Endpoints:** `POST /api/upload/pick`, `GET /api/upload/preview`, `GET /api/upload/media`, `POST /api/upload/check`, `POST /api/upload/commit`, `POST /api/upload/exif-check`, `POST /api/upload/exif-fix`
 
 ---
 
