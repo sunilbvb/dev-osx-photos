@@ -840,6 +840,14 @@ class ApiAndCacheTests(unittest.TestCase):
             self.assertEqual(committed.replaced_count, 1)
             self.assertIn("Uploaded Test", committed.message)
 
+            # Re-checking immediately (without a full Photos rescan) flags BRAND_NEW_UPLOAD.JPG as duplicate!
+            rechecked = check_fn(UploadCheckRequest(folder_path=str(upload_dir)))
+            self.assertEqual(rechecked.new_count, 0)
+            self.assertEqual(rechecked.duplicate_count, 2)
+            brand_dup = next(c for c in rechecked.candidates if c.filename == "BRAND_NEW_UPLOAD.JPG")
+            self.assertEqual(brand_dup.status, "duplicate")
+            self.assertIn("Already uploaded via dev-osx-photos", brand_dup.duplicate.match_reason)
+
     def test_phase8_discover_backup_vault_forecast_and_zip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

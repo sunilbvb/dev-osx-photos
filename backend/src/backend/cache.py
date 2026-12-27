@@ -186,6 +186,15 @@ class LibraryCache:
                     size_bytes INTEGER NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS upload_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    filename TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    file_path TEXT NOT NULL,
+                    target_album TEXT NOT NULL DEFAULT '',
+                    uploaded_at TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS person_prefs (
                     name TEXT PRIMARY KEY,
                     visibility TEXT NOT NULL DEFAULT 'visible',
@@ -899,7 +908,64 @@ class LibraryCache:
                     size_bytes=int(same_name["size_bytes"] or 0),
                     match_reason="Same filename (different file size)",
                 )
+            uploaded_exact = conn.execute(
+                """
+                SELECT id, filename, uploaded_at, size_bytes, target_album FROM upload_log
+                WHERE LOWER(filename) = ? AND size_bytes = ?
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                (clean_name, size_bytes),
+            ).fetchone()
+            if uploaded_exact is not None:
+                album_note = f" → {uploaded_exact['target_album']}" if uploaded_exact["target_album"] else ""
+                return UploadDuplicateMatch(
+                    uuid=f"UPLOAD-{uploaded_exact['id']}",
+                    filename=str(uploaded_exact["filename"]),
+                    date_iso=str(uploaded_exact["uploaded_at"] or ""),
+                    size_bytes=int(uploaded_exact["size_bytes"] or 0),
+                    match_reason=f"Already uploaded via dev-osx-photos{album_note}",
+                )
+            uploaded_name = conn.execute(
+                """
+                SELECT id, filename, uploaded_at, size_bytes, target_album FROM upload_log
+                WHERE LOWER(filename) = ?
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                (clean_name,),
+            ).fetchone()
+            if uploaded_name is not None:
+                album_note = f" → {uploaded_name['target_album']}" if uploaded_name["target_album"] else ""
+                return UploadDuplicateMatch(
+                    uuid=f"UPLOAD-{uploaded_name['id']}",
+                    filename=str(uploaded_name["filename"]),
+                    date_iso=str(uploaded_name["uploaded_at"] or ""),
+                    size_bytes=int(uploaded_name["size_bytes"] or 0),
+                    match_reason=f"Previously uploaded filename{album_note} (different size)",
+                )
         return None
+
+    def record_uploaded_files(
+        self,
+        *,
+        entries: list[tuple[str, int, str]],
+        target_album: str = "",
+    ) -> None:
+        """Persist imported (filename, size_bytes, file_path) so immediate re-checks catch duplicates."""
+        if not entries:
+            return
+        now = datetime.now(timezone.utc).isoformat()
+        clean_album = target_album.strip()
+        with self._connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO upload_log (filename, size_bytes, file_path, target_album, uploaded_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                [(name, sz, fp, clean_album, now) for name, sz, fp in entries],
+            )
+            conn.commit()
 
     def get_on_this_day(self, *, month_day: str | None = None) -> OnThisDayResponse:
         """Return photos taken on today's MM-DD across previous years."""

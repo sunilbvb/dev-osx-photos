@@ -633,6 +633,18 @@ def create_app(
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
+        if imported > 0:
+            recorded: list[tuple[str, int, str]] = []
+            for act in request.actions:
+                if act.action == "skip":
+                    continue
+                p = Path(act.file_path).expanduser()
+                if p.is_file():
+                    recorded.append((p.name, p.stat().st_size, str(p)))
+            cache.record_uploaded_files(
+                entries=recorded,
+                target_album=request.target_album or "",
+            )
         return UploadCommitResponse(
             imported_count=imported,
             skipped_count=skipped,
