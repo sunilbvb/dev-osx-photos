@@ -2012,6 +2012,8 @@ class _DashboardPageState extends State<DashboardPage> {
       return UploadPhotosView(
         isDemo: _summary.sourceMode == 'demo',
         onCheckFolder: _api.checkUploadFolder,
+        onCheckFiles: _api.checkUploadFiles,
+        onPickPaths: _api.pickUploadPaths,
         onCommitUpload: ({required actions, targetAlbum, deleteLocalAfterImport = false}) =>
             _api.commitUpload(
           actions: actions,

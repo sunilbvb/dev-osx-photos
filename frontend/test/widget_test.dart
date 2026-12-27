@@ -306,6 +306,25 @@ void main() {
         home: FScaffold(
           child: UploadPhotosView(
             isDemo: true,
+            onPickPaths: (mode) async => (
+              cancelled: false,
+              folderPath: mode == 'folder' ? '/tmp/test' : null,
+              filePaths: mode == 'files' ? const ['/tmp/test/new.jpg'] : const <String>[],
+            ),
+            onCheckFiles: (_) async => const UploadCheckOutcome(
+              sourceDir: null,
+              newCount: 1,
+              duplicateCount: 0,
+              candidates: [
+                UploadCandidate(
+                  filePath: '/tmp/test/new.jpg',
+                  filename: 'new.jpg',
+                  sizeBytes: 102400,
+                  mediaType: 'photo',
+                  status: 'new',
+                ),
+              ],
+            ),
             onCheckFolder: (_) async => const UploadCheckOutcome(
               sourceDir: '/tmp/test',
               newCount: 1,
@@ -343,9 +362,13 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Upload to iCloud Photos'), findsOneWidget);
+    expect(find.text('Choose Files...'), findsOneWidget);
+    expect(find.text('Choose Folder...'), findsOneWidget);
     expect(find.text('Scan & Check Duplicates'), findsOneWidget);
 
     await tester.tap(find.text('Scan & Check Duplicates'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -350));
     await tester.pumpAndSettle();
     expect(find.text('1 item(s) already exist in your library'), findsOneWidget);
     expect(find.text('Skip All'), findsOneWidget);

@@ -6,6 +6,10 @@ import '../models/photo_models.dart';
 class UploadPhotosView extends StatefulWidget {
   final bool isDemo;
   final Future<UploadCheckOutcome> Function(String folderPath) onCheckFolder;
+  final Future<UploadCheckOutcome> Function(List<String> filePaths)? onCheckFiles;
+  final Future<({bool cancelled, String? folderPath, List<String> filePaths})> Function(
+    String mode,
+  )? onPickPaths;
   final Future<UploadCommitOutcome> Function({
     required List<Map<String, dynamic>> actions,
     String? targetAlbum,
@@ -16,6 +20,8 @@ class UploadPhotosView extends StatefulWidget {
   const UploadPhotosView({
     required this.isDemo,
     required this.onCheckFolder,
+    this.onCheckFiles,
+    this.onPickPaths,
     required this.onCommitUpload,
     required this.thumbnailUrlBuilder,
     super.key,
@@ -34,6 +40,7 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
   UploadCommitOutcome? _lastResult;
   final Map<String, String> _resolutions = {}; // filePath -> 'skip' | 'keep_both' | 'replace'
   bool _checking = false;
+  bool _picking = false;
   bool _uploading = false;
   bool _deleteLocalAfterImport = false;
   String? _error;
@@ -43,6 +50,57 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
     _folderController.dispose();
     _albumController.dispose();
     super.dispose();
+  }
+
+  void _applyOutcome(UploadCheckOutcome outcome) {
+    final map = <String, String>{};
+    for (final c in outcome.candidates) {
+      map[c.filePath] = c.isDuplicate ? 'skip' : 'keep_both';
+    }
+    setState(() {
+      _check = outcome;
+      _resolutions
+        ..clear()
+        ..addAll(map);
+      _checking = false;
+    });
+  }
+
+  Future<void> _pickNative(String mode) async {
+    final picker = widget.onPickPaths;
+    if (picker == null || _picking || _checking) return;
+
+    setState(() {
+      _picking = true;
+      _error = null;
+      _lastResult = null;
+    });
+    try {
+      final picked = await picker(mode);
+      if (!mounted) return;
+      setState(() => _picking = false);
+      if (picked.cancelled) return;
+
+      if (mode == 'folder' && picked.folderPath != null && picked.folderPath!.isNotEmpty) {
+        _folderController.text = picked.folderPath!;
+        await _scanFolder();
+      } else if (picked.filePaths.isNotEmpty) {
+        setState(() => _checking = true);
+        final checkFiles = widget.onCheckFiles;
+        final outcome = checkFiles != null
+            ? await checkFiles(picked.filePaths)
+            : await widget.onCheckFolder(_folderController.text.trim());
+        if (!mounted) return;
+        _applyOutcome(outcome);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _picking = false;
+        _checking = false;
+      });
+    }
   }
 
   Future<void> _scanFolder([String? preset]) async {
@@ -60,17 +118,7 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
     try {
       final outcome = await widget.onCheckFolder(path);
       if (!mounted) return;
-      final map = <String, String>{};
-      for (final c in outcome.candidates) {
-        map[c.filePath] = c.isDuplicate ? 'skip' : 'keep_both';
-      }
-      setState(() {
-        _check = outcome;
-        _resolutions
-          ..clear()
-          ..addAll(map);
-        _checking = false;
-      });
+      _applyOutcome(outcome);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -294,6 +342,59 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
                 ),
               ],
             ),
+            if (widget.onPickPaths != null)
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: colors.muted.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: colors.border),
+                ),
+                child: Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  crossAxisAlignment: .center,
+                  alignment: .spaceBetween,
+                  children: [
+                    Column(
+                      crossAxisAlignment: .start,
+                      spacing: 2,
+                      children: [
+                        Text(
+                          'Pick directly from Finder',
+                          style: typography.body.sm.copyWith(fontWeight: .w600),
+                        ),
+                        Text(
+                          'Select photos or multi-GB videos with zero browser copying.',
+                          style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                        ),
+                      ],
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        FButton(
+                          variant: .primary,
+                          size: .sm,
+                          mainAxisSize: .min,
+                          prefix: const Icon(FLucideIcons.image, size: 14),
+                          onPress: (_picking || _checking) ? null : () => _pickNative('files'),
+                          child: Text(_picking ? 'Opening Finder...' : 'Choose Files...'),
+                        ),
+                        FButton(
+                          variant: .secondary,
+                          size: .sm,
+                          mainAxisSize: .min,
+                          prefix: const Icon(FLucideIcons.folder, size: 14),
+                          onPress: (_picking || _checking) ? null : () => _pickNative('folder'),
+                          child: const Text('Choose Folder...'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             Wrap(
               spacing: 10,
               runSpacing: 10,
@@ -303,7 +404,7 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
                   width: 340,
                   child: FTextField(
                     size: .sm,
-                    label: const Text('Local Folder Path'),
+                    label: const Text('Or enter a local folder path'),
                     control: .managed(controller: _folderController),
                     hint: '~/Desktop/MyPhotos',
                     prefixBuilder: (ctx, style, variants) => FTextField.prefixIconBuilder(
@@ -324,11 +425,11 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
                   ),
                 ),
                 FButton(
-                  variant: .primary,
+                  variant: widget.onPickPaths != null ? .outline : .primary,
                   size: .sm,
                   mainAxisSize: .min,
                   prefix: const Icon(FLucideIcons.search, size: 14),
-                  onPress: _checking ? null : () => _scanFolder(),
+                  onPress: (_checking || _picking) ? null : () => _scanFolder(),
                   child: Text(_checking ? 'Checking...' : 'Scan & Check Duplicates'),
                 ),
               ],

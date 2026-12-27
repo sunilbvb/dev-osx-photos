@@ -1075,6 +1075,46 @@ class ApiAndCacheTests(unittest.TestCase):
             self.assertIn("attachment; filename=", resp.headers.get("content-disposition", ""))
             self.assertGreater(len(resp.body), 500)
 
+    def test_upload_pick_dialog_files_folder_and_cancel(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = create_app(cache_path=Path(tmp) / "pick.db")
+            pick_fn = _route_endpoint(app, "/api/upload/pick", "POST")
+            from backend.models import UploadPickRequest
+
+            # Multiple files selected
+            with patch(
+                "backend.photos_adapter.subprocess.run",
+                return_value=subprocess.CompletedProcess(
+                    ["osascript"], 0, stdout="/tmp/a.jpg\n/tmp/b.mov\n", stderr=""
+                ),
+            ):
+                res_files = pick_fn(UploadPickRequest(mode="files"))
+            self.assertFalse(res_files.cancelled)
+            self.assertEqual(res_files.file_paths, ["/tmp/a.jpg", "/tmp/b.mov"])
+            self.assertIsNone(res_files.folder_path)
+
+            # Folder selected
+            with patch(
+                "backend.photos_adapter.subprocess.run",
+                return_value=subprocess.CompletedProcess(
+                    ["osascript"], 0, stdout="/tmp/TripFolder/\n", stderr=""
+                ),
+            ):
+                res_dir = pick_fn(UploadPickRequest(mode="folder"))
+            self.assertFalse(res_dir.cancelled)
+            self.assertEqual(res_dir.folder_path, "/tmp/TripFolder/")
+
+            # User cancelled (-128)
+            with patch(
+                "backend.photos_adapter.subprocess.run",
+                return_value=subprocess.CompletedProcess(
+                    ["osascript"], 1, stdout="", stderr="execution error: User canceled. (-128)"
+                ),
+            ):
+                res_cancel = pick_fn(UploadPickRequest(mode="files"))
+            self.assertTrue(res_cancel.cancelled)
+            self.assertEqual(res_cancel.file_paths, [])
+
 
 if __name__ == "__main__":
     unittest.main()

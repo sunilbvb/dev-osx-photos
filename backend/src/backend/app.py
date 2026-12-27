@@ -112,6 +112,8 @@ from backend.models import (
     UploadCheckResponse,
     UploadCommitRequest,
     UploadCommitResponse,
+    UploadPickRequest,
+    UploadPickResponse,
     VaultDocsResponse,
     VideoTrimRequest,
     VideoTrimResponse,
@@ -145,6 +147,7 @@ from backend.photos_adapter import (
     get_video_file_path,
     import_files_to_photos,
     open_in_photos_app,
+    pick_local_paths_dialog,
     read_file_exif_date,
     scan_local_upload_files,
     scan_photos_library,
@@ -562,6 +565,19 @@ def create_app(
             duration_sec=request.duration_sec,
             simulated=simulated,
             message=msg,
+        )
+
+    @app.post("/api/upload/pick", response_model=UploadPickResponse)
+    def upload_pick(request: UploadPickRequest) -> UploadPickResponse:
+        try:
+            folder_path, file_paths, cancelled = pick_local_paths_dialog(mode=request.mode)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        return UploadPickResponse(
+            mode=request.mode,
+            cancelled=cancelled,
+            folder_path=folder_path,
+            file_paths=file_paths,
         )
 
     @app.post("/api/upload/check", response_model=UploadCheckResponse)

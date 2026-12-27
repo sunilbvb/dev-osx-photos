@@ -491,11 +491,35 @@ class PhotosApiClient {
     return StorageBreakdown.fromJson(json);
   }
 
+  Future<({bool cancelled, String? folderPath, List<String> filePaths})> pickUploadPaths(
+    String mode,
+  ) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/upload/pick',
+      body: {'mode': mode},
+    );
+    return (
+      cancelled: json['cancelled'] as bool? ?? false,
+      folderPath: json['folder_path'] as String?,
+      filePaths: (json['file_paths'] as List? ?? const []).map((e) => e.toString()).toList(),
+    );
+  }
+
   Future<UploadCheckOutcome> checkUploadFolder(String folderPath) async {
     final json = await _requestJson(
       'POST',
       '/api/upload/check',
       body: {'folder_path': folderPath},
+    );
+    return UploadCheckOutcome.fromJson(json);
+  }
+
+  Future<UploadCheckOutcome> checkUploadFiles(List<String> filePaths) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/upload/check',
+      body: {'file_paths': filePaths},
     );
     return UploadCheckOutcome.fromJson(json);
   }

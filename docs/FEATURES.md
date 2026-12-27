@@ -126,13 +126,13 @@ Every read operation keeps `Photos.sqlite` strictly **read-only**. Destructive o
 
 - **Where:** Left sidebar → **Upload to iCloud**.
 - **How it works:**
-  1. Scan any local folder (`Desktop`, `Downloads`, `Pictures`, or custom path) for supported photos/videos.
+  1. Click **`Choose Files...`** or **`Choose Folder...`** to open the **native macOS Finder dialog** (zero path typing, zero browser copying even for multi-GB videos), or type/click a quick folder (`Desktop`, `Downloads`, `Pictures`).
   2. Checks every file against your scanned library (`Exact match` by filename + size, or `Same filename` with different size).
   3. Choose per-file or bulk actions: **`Skip`** *(recommended)*, **`Import as Copy`**, or **`Replace (Safe)`** (imports new copy & moves old copy to *Recently Deleted*).
   4. Optionally assign a **Target Album** and check **"Move local source files to macOS Trash after verified upload"**.
   5. Imports via native **PhotoKit** so macOS automatically syncs everything to **iCloud Photos**.
 - **EXIF Date Check & Fixer:** Inspect `DateTimeOriginal` and stamp corrected capture dates onto clean JPEG copies without modifying source files.
-- **Endpoints:** `POST /api/upload/check`, `POST /api/upload/commit`, `POST /api/upload/exif-check`, `POST /api/upload/exif-fix`
+- **Endpoints:** `POST /api/upload/pick`, `POST /api/upload/check`, `POST /api/upload/commit`, `POST /api/upload/exif-check`, `POST /api/upload/exif-fix`
 
 ---
 

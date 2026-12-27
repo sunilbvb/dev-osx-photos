@@ -797,3 +797,56 @@ def discover_photos_libraries() -> list[tuple[str, str, bool]]:
         return found
     except OSError:
         return []
+
+
+def pick_local_paths_dialog(*, mode: str = "files") -> tuple[str | None, list[str], bool]:
+    """Open the native macOS Finder picker via osascript and return POSIX path(s).
+
+    Returns (folder_path, file_paths, cancelled).
+    """
+    if mode == "folder":
+        script = (
+            'tell application "System Events"\n'
+            "    activate\n"
+            '    set chosen to choose folder with prompt "Select a folder to upload to iCloud Photos"\n'
+            "    return POSIX path of chosen\n"
+            "end tell"
+        )
+    else:
+        script = (
+            'tell application "System Events"\n'
+            "    activate\n"
+            '    set chosen to choose file with prompt "Select photos or videos to upload to iCloud Photos" '
+            'of type {"public.image", "public.movie"} with multiple selections allowed\n'
+            "    set out to {}\n"
+            "    repeat with f in chosen\n"
+            "        set end of out to POSIX path of f\n"
+            "    end repeat\n"
+            "    set AppleScript's text item delimiters to linefeed\n"
+            "    return out as text\n"
+            "end tell"
+        )
+
+    try:
+        res = subprocess.run(
+            ["osascript", "-e", script],
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+    except subprocess.TimeoutExpired:
+        return None, [], True
+
+    if res.returncode != 0:
+        err = (res.stderr or "").strip()
+        if "-128" in err or "User canceled" in err or "cancelled" in err.lower():
+            return None, [], True
+        raise RuntimeError(err or "Could not open macOS Finder picker.")
+
+    lines = [line.strip() for line in (res.stdout or "").splitlines() if line.strip()]
+    if not lines:
+        return None, [], True
+
+    if mode == "folder":
+        return lines[0], [], False
+    return None, lines, False

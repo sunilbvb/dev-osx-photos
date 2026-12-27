@@ -711,6 +711,21 @@ class UploadCheckRequest(BaseModel):
     file_paths: list[str] = Field(default_factory=list)
 
 
+class UploadPickRequest(BaseModel):
+    """Open the native macOS Finder dialog to choose files or a folder for upload."""
+
+    mode: Literal["files", "folder"] = "files"
+
+
+class UploadPickResponse(BaseModel):
+    """Result returned by the native macOS Finder file/folder picker."""
+
+    mode: Literal["files", "folder"]
+    cancelled: bool = False
+    folder_path: str | None = None
+    file_paths: list[str] = Field(default_factory=list)
+
+
 class UploadCheckResponse(BaseModel):
     """Pre-upload dry-run summary showing new vs already-existing items."""
 

@@ -394,6 +394,12 @@ Returns photos taken on today's `MM-DD` (or supplied `month_day`) across previou
 
 ## 7. Upload to iCloud Photos & EXIF Tools
 
+### `POST /api/upload/pick`
+Opens the native macOS Finder dialog (`osascript`) so users can select photos/videos or a folder directly with zero path typing and zero browser copying.
+- **Headers:** `Content-Type: application/json`
+- **Request:** `{ "mode": "files" }` (`"files"` or `"folder"`)
+- **Response (`200 OK`):** `{ "mode": "files", "cancelled": false, "folder_path": null, "file_paths": ["/Users/you/Downloads/clip.mov"] }`
+
 ### `POST /api/upload/check`
 Scans a local folder/file list and flags duplicates against the scanned library before upload.
 - **Headers:** `Content-Type: application/json`
