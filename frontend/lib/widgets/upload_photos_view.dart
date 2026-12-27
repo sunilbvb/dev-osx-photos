@@ -146,13 +146,39 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
   void _applyToAllDuplicates(String action) {
     final check = _check;
     if (check == null) return;
+    var updated = 0;
     setState(() {
       for (final c in check.candidates) {
-        if (c.isDuplicate) {
-          _resolutions[c.filePath] = action;
-        }
+        if (!c.isDuplicate) continue;
+        final isUploadOnly = c.duplicate?.uuid.startsWith('UPLOAD-') ?? false;
+        final resolved = (action == 'replace' && isUploadOnly) ? 'skip' : action;
+        _resolutions[c.filePath] = resolved;
+        updated++;
       }
     });
+    final label = switch (action) {
+      'skip' => 'All $updated duplicate(s) set to Skip',
+      'keep_both' => 'All $updated duplicate(s) set to Import as Copy',
+      'replace' => 'Duplicates set to Replace (Safe)',
+      _ => 'Updated $updated duplicate(s)',
+    };
+    showFToast(
+      context: context,
+      icon: Icon(action == 'skip' ? FLucideIcons.check : FLucideIcons.layers),
+      title: Text(label),
+      description: action == 'skip'
+          ? const Text('Skipped items will not be uploaded. Click "Clear List" to dismiss them.')
+          : null,
+    );
+  }
+
+  void _clearList() {
+    setState(() {
+      _check = null;
+      _resolutions.clear();
+      _error = null;
+    });
+    _scrollToTop();
   }
 
   Future<void> _commit() async {
@@ -164,7 +190,9 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
         {
           'file_path': c.filePath,
           'action': _resolutions[c.filePath] ?? (c.isDuplicate ? 'skip' : 'keep_both'),
-          if ((_resolutions[c.filePath] ?? 'skip') == 'replace' && c.duplicate != null)
+          if ((_resolutions[c.filePath] ?? 'skip') == 'replace' &&
+              c.duplicate != null &&
+              !c.duplicate!.uuid.startsWith('UPLOAD-'))
             'replace_uuid': c.duplicate!.uuid,
         },
     ];
@@ -630,17 +658,33 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
               ),
           ],
         ),
-        FButton(
-          variant: readyToImport > 0 ? .primary : .outline,
-          size: .sm,
-          mainAxisSize: .min,
-          prefix: const Icon(FLucideIcons.upload, size: 14),
-          onPress: (_uploading || readyToImport == 0) ? null : _commit,
-          child: Text(
-            _uploading
-                ? 'Uploading...'
-                : 'Upload $readyToImport Item(s) ($skippedCount skipped)',
-          ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            FButton(
+              variant: .ghost,
+              size: .sm,
+              mainAxisSize: .min,
+              prefix: const Icon(FLucideIcons.x, size: 14),
+              onPress: _uploading ? null : _clearList,
+              child: const Text('Clear List'),
+            ),
+            FButton(
+              variant: readyToImport > 0 ? .primary : .outline,
+              size: .sm,
+              mainAxisSize: .min,
+              prefix: const Icon(FLucideIcons.upload, size: 14),
+              onPress: (_uploading || readyToImport == 0) ? null : _commit,
+              child: Text(
+                _uploading
+                    ? 'Uploading...'
+                    : readyToImport == 0
+                        ? 'All Skipped (0 to Upload)'
+                        : 'Upload $readyToImport Item(s) ($skippedCount skipped)',
+              ),
+            ),
+          ],
         ),
       ],
     );
@@ -723,6 +767,13 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
                   onPress: () => _applyToAllDuplicates('replace'),
                   child: const Text('Replace All (Safe)'),
                 ),
+                FButton(
+                  variant: .ghost,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  onPress: _clearList,
+                  child: const Text('Clear List'),
+                ),
               ],
             ),
           ],
@@ -750,7 +801,7 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
               mainAxisSize: .min,
               spacing: 10,
               children: [
-                if (c.duplicate != null)
+                if (c.duplicate != null && !c.duplicate!.uuid.startsWith('UPLOAD-'))
                   ClipRRect(
                     borderRadius: BorderRadius.circular(6),
                     child: SizedBox(
@@ -841,7 +892,9 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
                   onPress: () => setState(() => _resolutions[c.filePath] = 'keep_both'),
                   child: Text(c.isDuplicate ? 'Import as Copy' : 'Upload'),
                 ),
-                if (c.isDuplicate)
+                if (c.isDuplicate &&
+                    c.duplicate != null &&
+                    !c.duplicate!.uuid.startsWith('UPLOAD-'))
                   FButton(
                     variant: choice == 'replace' ? .destructive : .outline,
                     size: .xs,
