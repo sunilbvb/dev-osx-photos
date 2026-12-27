@@ -44,6 +44,7 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
   bool _uploading = false;
   bool _deleteLocalAfterImport = false;
   String? _error;
+  String _errorTitle = 'Upload error';
 
   @override
   void dispose() {
@@ -96,6 +97,7 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
+        _errorTitle = 'Could not open Finder picker';
         _error = e.toString();
         _picking = false;
         _checking = false;
@@ -122,6 +124,7 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
+        _errorTitle = 'Could not check folder';
         _error = e.toString();
         _checking = false;
       });
@@ -172,6 +175,7 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
+        _errorTitle = 'Upload failed';
         _error = e.toString();
         _uploading = false;
       });
@@ -214,7 +218,7 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
               padding: const EdgeInsets.only(bottom: 12),
               child: FAlert(
                 variant: .destructive,
-                title: const Text('Could not process folder'),
+                title: Text(_errorTitle),
                 subtitle: Text(_error!),
               ),
             ),

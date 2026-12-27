@@ -652,8 +652,11 @@ def import_files_to_photos(
 
     if not wait_for_photokit_authorization():
         raise PermissionError(
-            "Photos permission is required to import files. "
-            "Allow Photos access for Terminal in System Settings → Privacy & Security → Photos."
+            "Photos permission is denied for the process running the backend. "
+            "Allow Photos access for Terminal (or your launcher app) in "
+            "System Settings → Privacy & Security → Photos, then restart the server "
+            "from Terminal.app (`./scripts/dev_osx_photos.sh restart`) or double-click "
+            "`Start dev-osx-photos.command`."
         )
 
     to_import: list[tuple[Path, str, str | None]] = []
