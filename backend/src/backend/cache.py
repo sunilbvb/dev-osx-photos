@@ -82,12 +82,14 @@ class LibraryCache:
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path, timeout=15.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 10000")
         return conn
 
     def _init_schema(self) -> None:
         with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS scan_meta (
@@ -247,6 +249,9 @@ class LibraryCache:
                 self._backfill_quality_tiers(conn)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_tier ON photos(quality_tier)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_date ON photos(date_iso)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_size ON photos(size_bytes DESC)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_live ON photos(is_live_photo)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_non_camera ON photos(is_non_camera)")
             self._seed_default_recipes(conn)
 
     @staticmethod

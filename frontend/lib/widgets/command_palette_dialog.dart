@@ -63,6 +63,11 @@ class _CommandPaletteDialogState extends State<CommandPaletteDialog> {
                 onChange: (v) => setState(() => _query = v.text),
               ),
               hint: 'Jump to a person, album, view, or action...',
+              onSubmit: (_) {
+                if (filtered.isEmpty) return;
+                Navigator.of(context).pop();
+                filtered.first.onRun();
+              },
               prefixBuilder: (ctx, style, variants) => FTextField.prefixIconBuilder(
                 ctx,
                 style,

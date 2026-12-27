@@ -414,7 +414,7 @@ def create_app(
 
     @app.get("/api/videos/duplicates", response_model=ClusterListResponse)
     def duplicate_videos() -> ClusterListResponse:
-        items, _ = cache.list_photos(bucket="all", media_type="video", sort="largest", limit=500)
+        items, _ = cache.list_photos(bucket="all", media_type="video", sort="size", limit=500)
         clusters = build_duplicate_video_clusters(items)
         return ClusterListResponse(
             clusters=clusters,

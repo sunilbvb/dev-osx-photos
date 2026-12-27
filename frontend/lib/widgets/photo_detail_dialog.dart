@@ -70,6 +70,7 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
   bool _fetchOriginal = false;
   bool _analyzing = false;
   bool _loadingTwins = false;
+  int _lastPreloadedIndex = -1;
   PinchZoomCancel? _cancelPinchZoom;
 
   @override
@@ -117,6 +118,8 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
 
   void _preloadNext() {
     if (_index + 1 >= widget.items.length) return;
+    if (_lastPreloadedIndex == _index + 1) return;
+    _lastPreloadedIndex = _index + 1;
     final nextItem = widget.items[_index + 1];
     final nextUrl = nextItem.mediaType == 'video'
         ? widget.storyboardUrlBuilder(nextItem.uuid)
@@ -212,6 +215,15 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
       setState(() {
         widget.items[_index] = updated;
       });
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        icon: const Icon(FLucideIcons.circleAlert),
+        title: const Text('AI / OCR analysis failed'),
+        description: Text(e.toString()),
+      );
     } finally {
       if (mounted) setState(() => _analyzing = false);
     }
@@ -245,6 +257,15 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
           onSetTriage: widget.onSetTriage,
           onDeleteItem: widget.onDeleteItem,
         ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        icon: const Icon(FLucideIcons.circleAlert),
+        title: const Text('Could not compare twins'),
+        description: Text(e.toString()),
       );
     } finally {
       if (mounted) setState(() => _loadingTwins = false);
@@ -296,6 +317,19 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
     }
     if (key == LogicalKeyboardKey.keyO) {
       widget.onOpenInPhotos(_current.uuid);
+      return .handled;
+    }
+    if (key == LogicalKeyboardKey.keyS && widget.onDownloadItem != null) {
+      widget.onDownloadItem!(_current);
+      return .handled;
+    }
+    if (key == LogicalKeyboardKey.keyF && _current.mediaType == 'photo') {
+      setState(() => _fetchOriginal = !_fetchOriginal);
+      return .handled;
+    }
+    if ((key == LogicalKeyboardKey.space || key == LogicalKeyboardKey.keyV) &&
+        _current.mediaType == 'video') {
+      setState(() => _playingVideo = !_playingVideo);
       return .handled;
     }
     if (key == LogicalKeyboardKey.equal || key == LogicalKeyboardKey.add) {
@@ -410,13 +444,24 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                         size: .xs,
                         mainAxisSize: .min,
                         onPress: () async {
-                          final msg = await widget.onExportLiveStill!(item.uuid);
-                          if (!context.mounted) return;
-                          showFToast(
-                            context: context,
-                            icon: const Icon(FLucideIcons.check),
-                            title: Text(msg),
-                          );
+                          try {
+                            final msg = await widget.onExportLiveStill!(item.uuid);
+                            if (!context.mounted) return;
+                            showFToast(
+                              context: context,
+                              icon: const Icon(FLucideIcons.check),
+                              title: Text(msg),
+                            );
+                          } catch (e) {
+                            if (!context.mounted) return;
+                            showFToast(
+                              context: context,
+                              variant: .destructive,
+                              icon: const Icon(FLucideIcons.circleAlert),
+                              title: const Text('Could not export still'),
+                              description: Text(e.toString()),
+                            );
+                          }
                         },
                         child: const Text('Save Still'),
                       ),
@@ -669,8 +714,8 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                   Expanded(
                     child: Text(
                       item.mediaType == 'photo'
-                          ? 'Double-click to zoom • O=Open in Photos • K=Keep • D=Trash • P=Protect • ←/→=Next'
-                          : '6-frame storyboard preview • O=Play in Photos.app • K=Keep • D=Trash • ←/→=Next',
+                          ? 'Double-click/pinch to zoom • F=HD • S=Download • O=Open in Photos • K=Keep • D=Trash • P=Protect • ←/→=Next'
+                          : 'Space/V=Play Video • S=Download • O=Open in Photos • K=Keep • D=Trash • ←/→=Next',
                       style: typography.body.xs.copyWith(color: colors.mutedForeground),
                     ),
                   ),

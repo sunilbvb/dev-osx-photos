@@ -9,6 +9,7 @@ import 'package:dev_osx_photos/services/api_client.dart';
 import 'package:dev_osx_photos/widgets/analytics_goal_view.dart';
 import 'package:dev_osx_photos/widgets/best_moments_view.dart';
 import 'package:dev_osx_photos/widgets/clusters_view.dart';
+import 'package:dev_osx_photos/widgets/command_palette_dialog.dart';
 import 'package:dev_osx_photos/widgets/discover_backup_view.dart';
 import 'package:dev_osx_photos/widgets/people_faces_view.dart';
 import 'package:dev_osx_photos/widgets/photo_card.dart';
@@ -526,5 +527,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Old Contact'), findsOneWidget);
     expect(find.text('Unhide / Restore'), findsOneWidget);
+  });
+
+  testWidgets('CommandPaletteDialog runs top match on Enter submit', (tester) async {
+    String? ran;
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: FScaffold(
+          child: CommandPaletteDialog(
+            actions: [
+              CommandAction(
+                label: 'Open Best Moments',
+                subtitle: 'Rank top picks per person',
+                icon: FLucideIcons.sparkles,
+                onRun: () => ran = 'best',
+              ),
+              CommandAction(
+                label: 'Open Upload to iCloud',
+                subtitle: 'Import local media safely',
+                icon: FLucideIcons.upload,
+                onRun: () => ran = 'upload',
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText).first, 'upload');
+    await tester.pump();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(ran, 'upload');
   });
 }

@@ -87,6 +87,7 @@ class PhotoCard extends StatelessWidget {
                         : Image.network(
                             thumbnailUrl,
                             fit: .cover,
+                            cacheWidth: 480,
                             errorBuilder: (_, _, _) => Center(
                               child: Icon(
                                 item.mediaType == 'video' ? FLucideIcons.video : FLucideIcons.image,

@@ -116,6 +116,9 @@ class _DashboardPageState extends State<DashboardPage> {
   bool _peopleLoading = false;
 
   bool _loading = true;
+  bool _loadingMore = false;
+  int _fetchPhotosSeq = 0;
+  static const int _pageSize = 120;
   bool _scanning = false;
   bool _analyzingBatch = false;
   bool _indexingLibrary = false;
@@ -181,18 +184,27 @@ class _DashboardPageState extends State<DashboardPage> {
     } catch (_) {}
   }
 
-  Future<void> _fetchPhotos() async {
-    setState(() => _loading = true);
+  Future<void> _fetchPhotos({bool append = false}) async {
+    final seq = ++_fetchPhotosSeq;
+    final offset = append ? _items.length : 0;
+    setState(() {
+      if (append) {
+        _loadingMore = true;
+      } else {
+        _loading = true;
+      }
+    });
     try {
       if (_nlSearchActive && _searchQuery.trim().isNotEmpty) {
-        final nl = await _api.searchNaturalLanguage(_searchQuery.trim(), limit: 120);
-        if (!mounted) return;
+        final nl = await _api.searchNaturalLanguage(_searchQuery.trim(), limit: _pageSize);
+        if (!mounted || seq != _fetchPhotosSeq) return;
         setState(() {
           _items = nl.items;
           _totalFiltered = nl.total;
           _nlInterpreted = nl.interpretedFilters;
           _selectedUuids.removeWhere((u) => !_items.any((i) => i.uuid == u));
           _loading = false;
+          _loadingMore = false;
           _connectionError = null;
         });
         return;
@@ -213,21 +225,33 @@ class _DashboardPageState extends State<DashboardPage> {
         triageStatus: _triageFilter,
         search: _searchQuery,
         sort: _sort,
-        limit: 120,
+        offset: offset,
+        limit: _pageSize,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _fetchPhotosSeq) return;
       setState(() {
-        _items = page.items;
+        if (append) {
+          final existing = _items.map((e) => e.uuid).toSet();
+          final merged = [
+            ..._items,
+            ...page.items.where((e) => !existing.contains(e.uuid)),
+          ];
+          _items = merged;
+        } else {
+          _items = page.items;
+        }
         _totalFiltered = page.total;
         _nlInterpreted = const [];
         _selectedUuids.removeWhere((u) => !_items.any((i) => i.uuid == u));
         _loading = false;
+        _loadingMore = false;
         _connectionError = null;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _fetchPhotosSeq) return;
       setState(() {
         _loading = false;
+        _loadingMore = false;
         _connectionError = e.toString();
       });
     }
@@ -1469,67 +1493,61 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   void _openDateFilterDialog() {
-    final startCtrl = TextEditingController(text: _startDateFilter ?? '');
-    final endCtrl = TextEditingController(text: _endDateFilter ?? '');
     showFDialog<void>(
       context: context,
-      builder: (ctx, _, _) => FDialog(
-        constraints: const BoxConstraints(minWidth: 360, maxWidth: 460),
-        builder: (context, _) => Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: .min,
-            crossAxisAlignment: .stretch,
-            spacing: 12,
-            children: [
-              Text('Filter by Date Range', style: context.theme.typography.display.sm.copyWith(fontWeight: .w600)),
-              FTextField(
-                control: .managed(controller: startCtrl),
-                label: const Text('From Date (YYYY-MM-DD)'),
-                hint: '2025-01-01',
-              ),
-              FTextField(
-                control: .managed(controller: endCtrl),
-                label: const Text('To Date (YYYY-MM-DD)'),
-                hint: '2025-01-31',
-              ),
-              Row(
-                mainAxisAlignment: .end,
-                spacing: 8,
-                children: [
-                  FButton(
-                    variant: .outline,
-                    size: .sm,
-                    mainAxisSize: .min,
-                    onPress: () {
-                      Navigator.of(ctx).pop();
-                      _selectFilter(clearDates: true);
-                    },
-                    child: const Text('Clear'),
-                  ),
-                  FButton(
-                    variant: .primary,
-                    size: .sm,
-                    mainAxisSize: .min,
-                    onPress: () {
-                      final s = startCtrl.text.trim();
-                      final e = endCtrl.text.trim();
-                      Navigator.of(ctx).pop();
-                      _selectFilter(
-                        startDate: s.isEmpty ? null : s,
-                        endDate: e.isEmpty ? null : e,
-                        clearDates: s.isEmpty && e.isEmpty,
-                      );
-                    },
-                    child: const Text('Apply Date Filter'),
-                  ),
-                ],
-              ),
-            ],
-          ),
+      builder: (ctx, _, _) => _DateFilterDialog(
+        initialStart: _startDateFilter ?? '',
+        initialEnd: _endDateFilter ?? '',
+        onClear: () => _selectFilter(clearDates: true),
+        onApply: (start, end) => _selectFilter(
+          startDate: start,
+          endDate: end,
+          clearDates: start == null && end == null,
         ),
       ),
     );
+  }
+
+  bool get _hasActiveFilters =>
+      _bucket != 'all' ||
+      _qualityTier != 'all' ||
+      _mediaType != 'all' ||
+      _selectedAlbum != 'all' ||
+      _selectedPerson != 'all' ||
+      _selectedYear != 'all' ||
+      _startDateFilter != null ||
+      _endDateFilter != null ||
+      _liveOnly ||
+      _nonCameraOnly ||
+      _activeTrip != null ||
+      _triageFilter != 'all' ||
+      _nlSearchActive ||
+      _searchQuery.trim().isNotEmpty ||
+      _sort != 'roi';
+
+  void _resetAllFilters() {
+    _searchDebounce?.cancel();
+    _searchController.clear();
+    setState(() {
+      _activeSection = 'triage';
+      _bucket = 'all';
+      _qualityTier = 'all';
+      _mediaType = 'all';
+      _selectedAlbum = 'all';
+      _selectedPerson = 'all';
+      _selectedYear = 'all';
+      _startDateFilter = null;
+      _endDateFilter = null;
+      _liveOnly = false;
+      _nonCameraOnly = false;
+      _activeTrip = null;
+      _triageFilter = 'all';
+      _nlSearchActive = false;
+      _nlInterpreted = const [];
+      _searchQuery = '';
+      _sort = 'roi';
+    });
+    _fetchPhotos();
   }
 
   void _selectFilter({
@@ -1547,9 +1565,14 @@ class _DashboardPageState extends State<DashboardPage> {
     TripSummary? trip,
     bool clearTrip = false,
     String? triageFilter,
+    bool disableNlSearch = true,
   }) {
     setState(() {
       _activeSection = 'triage';
+      if (disableNlSearch) {
+        _nlSearchActive = false;
+        _nlInterpreted = const [];
+      }
       if (bucket != null) _bucket = bucket;
       if (qualityTier != null) _qualityTier = qualityTier;
       if (mediaType != null) _mediaType = mediaType;
@@ -1569,7 +1592,6 @@ class _DashboardPageState extends State<DashboardPage> {
                 (endDate != null && endDate.isNotEmpty)) &&
             bucket == null) {
           _bucket = 'all';
-          _nlSearchActive = false;
         }
       }
       if (liveOnly != null) _liveOnly = liveOnly;
@@ -1580,7 +1602,6 @@ class _DashboardPageState extends State<DashboardPage> {
         _activeTrip = trip;
         if (bucket == null) {
           _bucket = 'all';
-          _nlSearchActive = false;
         }
       }
       if (album != null) {
@@ -1603,15 +1624,53 @@ class _DashboardPageState extends State<DashboardPage> {
     _fetchPhotos();
   }
 
+  bool _isTextInputFocused() {
+    final primary = FocusManager.instance.primaryFocus;
+    final ctx = primary?.context;
+    if (ctx == null) return false;
+    return ctx.widget is EditableText ||
+        ctx.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  KeyEventResult _handleGlobalKey(FocusNode _, KeyEvent event) {
+    if (event is! KeyDownEvent) return .ignored;
+    final key = event.logicalKey;
+    final pressed = HardwareKeyboard.instance;
+    final isCmdOrCtrl = pressed.isMetaPressed || pressed.isControlPressed;
+
+    if (isCmdOrCtrl && key == LogicalKeyboardKey.keyK) {
+      _openCommandPalette();
+      return .handled;
+    }
+
+    if (_isTextInputFocused() || isCmdOrCtrl || pressed.isAltPressed) {
+      return .ignored;
+    }
+
+    if (key == LogicalKeyboardKey.keyZ) {
+      _undoLastTriage();
+      return .handled;
+    }
+    if (key == LogicalKeyboardKey.slash && pressed.isShiftPressed) {
+      _openShortcutsDialog();
+      return .handled;
+    }
+    return .ignored;
+  }
+
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final showSidebar = width >= 920;
 
-    return FScaffold(
-      sidebar: showSidebar ? _buildSidebar(context) : null,
-      header: _buildHeader(context),
-      child: _buildBody(context),
+    return Focus(
+      autofocus: true,
+      onKeyEvent: _handleGlobalKey,
+      child: FScaffold(
+        sidebar: showSidebar ? _buildSidebar(context) : null,
+        header: _buildHeader(context),
+        child: _buildBody(context),
+      ),
     );
   }
 
@@ -1870,6 +1929,13 @@ class _DashboardPageState extends State<DashboardPage> {
                   label: Text('${person.name} (${person.totalCount})'),
                   selected: _selectedPerson == person.name && _activeSection == 'triage',
                   onPress: () => _selectFilter(person: person.name),
+                ),
+              if (_facets.persons.length > 15)
+                FSidebarItem(
+                  icon: const Icon(FLucideIcons.user),
+                  label: Text('View all ${_facets.persons.length} people →'),
+                  selected: _activeSection == 'people',
+                  onPress: () => _switchSection('people'),
                 ),
             ],
           ),
@@ -2224,19 +2290,7 @@ class _DashboardPageState extends State<DashboardPage> {
                                 variant: .outline,
                                 size: .sm,
                                 mainAxisSize: .min,
-                                onPress: () => _selectFilter(
-                                  bucket: 'all',
-                                  qualityTier: 'all',
-                                  mediaType: 'all',
-                                  album: 'all',
-                                  person: 'all',
-                                  year: 'all',
-                                  clearDates: true,
-                                  liveOnly: false,
-                                  nonCameraOnly: false,
-                                  clearTrip: true,
-                                  triageFilter: 'all',
-                                ),
+                                onPress: _resetAllFilters,
                                 child: const Text('Reset Filters & Show All'),
                               ),
                             ],
@@ -2244,39 +2298,70 @@ class _DashboardPageState extends State<DashboardPage> {
                         ],
                       ),
                     )
-                  : LayoutBuilder(
-                      builder: (context, constraints) {
-                        final cols = (constraints.maxWidth / 250).floor().clamp(1, 5);
-                        return GridView.builder(
-                          itemCount: _items.length,
-                          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: cols,
-                            crossAxisSpacing: 12,
-                            mainAxisSpacing: 12,
-                            childAspectRatio: 0.78,
+                  : Column(
+                      crossAxisAlignment: .stretch,
+                      spacing: 10,
+                      children: [
+                        Expanded(
+                          child: LayoutBuilder(
+                            builder: (context, constraints) {
+                              final cols = (constraints.maxWidth / 250).floor().clamp(1, 5);
+                              return GridView.builder(
+                                itemCount: _items.length,
+                                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: cols,
+                                  crossAxisSpacing: 12,
+                                  mainAxisSpacing: 12,
+                                  childAspectRatio: 0.78,
+                                ),
+                                itemBuilder: (context, idx) {
+                                  final item = _items[idx];
+                                  final selected = _selectedUuids.contains(item.uuid);
+                                  return PhotoCard(
+                                    item: item,
+                                    thumbnailUrl: _api.thumbnailUrl(item.uuid),
+                                    selectMode: _selectMode,
+                                    isSelected: selected,
+                                    onToggleSelect: () => setState(() {
+                                      if (selected) {
+                                        _selectedUuids.remove(item.uuid);
+                                      } else {
+                                        _selectedUuids.add(item.uuid);
+                                      }
+                                    }),
+                                    onInspect: () => _openDetailForList(_items, idx),
+                                    onSetTriage: (status) => _setTriage(item.uuid, status),
+                                    onOpenInPhotos: () => _openInPhotos(item.uuid),
+                                  );
+                                },
+                              );
+                            },
                           ),
-                          itemBuilder: (context, idx) {
-                            final item = _items[idx];
-                            final selected = _selectedUuids.contains(item.uuid);
-                            return PhotoCard(
-                              item: item,
-                              thumbnailUrl: _api.thumbnailUrl(item.uuid),
-                              selectMode: _selectMode,
-                              isSelected: selected,
-                              onToggleSelect: () => setState(() {
-                                if (selected) {
-                                  _selectedUuids.remove(item.uuid);
-                                } else {
-                                  _selectedUuids.add(item.uuid);
-                                }
-                              }),
-                              onInspect: () => _openDetailForList(_items, idx),
-                              onSetTriage: (status) => _setTriage(item.uuid, status),
-                              onOpenInPhotos: () => _openInPhotos(item.uuid),
-                            );
-                          },
-                        );
-                      },
+                        ),
+                        if (_totalFiltered > 0 && (!_nlSearchActive || _items.length < _totalFiltered))
+                          Row(
+                            mainAxisAlignment: .center,
+                            spacing: 12,
+                            children: [
+                              Text(
+                                'Showing ${_items.length} of $_totalFiltered items',
+                                style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                              ),
+                              if (!_nlSearchActive && _items.length < _totalFiltered)
+                                FButton(
+                                  variant: .secondary,
+                                  size: .xs,
+                                  mainAxisSize: .min,
+                                  onPress: _loadingMore ? null : () => _fetchPhotos(append: true),
+                                  child: Text(
+                                    _loadingMore
+                                        ? 'Loading...'
+                                        : 'Load More (${(_totalFiltered - _items.length).clamp(1, _pageSize)})',
+                                  ),
+                                ),
+                            ],
+                          ),
+                      ],
                     ),
         ),
       ],
@@ -2371,18 +2456,24 @@ class _DashboardPageState extends State<DashboardPage> {
               style: typography.body.sm.copyWith(fontWeight: .w600),
             ),
             const SizedBox(width: 4),
-            _tierChip('all', 'All (${album.totalCount})'),
-            _tierChip('worst', 'Worst (${album.worstCount})'),
-            _tierChip('bad', 'Bad (${album.badCount})'),
-            _tierChip('average', 'Average (${album.averageCount})'),
-            _tierChip('best', 'Best (${album.bestCount})'),
-            if (album.unscoredCount > 0) _tierChip('unscored', 'Unscored (${album.unscoredCount})'),
+            _albumTierChip('all', 'All (${album.totalCount})'),
+            _albumTierChip('worst', 'Worst (${album.worstCount})'),
+            _albumTierChip('bad', 'Bad (${album.badCount})'),
+            _albumTierChip('average', 'Average (${album.averageCount})'),
+            _albumTierChip('best', 'Best (${album.bestCount})'),
+            if (album.unscoredCount > 0)
+              _albumTierChip('unscored', 'Unscored (${album.unscoredCount})'),
+            if (_mediaType != 'all' || _bucket != 'all')
+              FBadge(
+                variant: .secondary,
+                child: Text('Filtered: ${_mediaType == 'photo' ? 'Photos Only' : _mediaType == 'video' ? 'Videos Only' : bucketTitle(_bucket)}'),
+              ),
             FButton(
               variant: .ghost,
               size: .xs,
               mainAxisSize: .min,
               prefix: const Icon(FLucideIcons.x, size: 12),
-              onPress: () => _selectFilter(album: 'all', bucket: 'candidates', qualityTier: 'all'),
+              onPress: () => _selectFilter(album: 'all', bucket: 'all', qualityTier: 'all'),
               child: const Text('Clear Album'),
             ),
           ],
@@ -2630,6 +2721,15 @@ class _DashboardPageState extends State<DashboardPage> {
               onPress: () => _selectFilter(year: 'all'),
               child: Text('Year: $_selectedYear'),
             ),
+          if (_hasActiveFilters)
+            FButton(
+              variant: .ghost,
+              size: .xs,
+              mainAxisSize: .min,
+              prefix: const Icon(FLucideIcons.rotateCcw, size: 12),
+              onPress: _resetAllFilters,
+              child: const Text('Reset All'),
+            ),
         ],
       ),
       Wrap(
@@ -2734,6 +2834,14 @@ class _DashboardPageState extends State<DashboardPage> {
     child: Text(label),
   );
 
+  Widget _albumTierChip(String value, String label) => FButton(
+    variant: _qualityTier == value ? .primary : .outline,
+    size: .xs,
+    mainAxisSize: .min,
+    onPress: () => _selectFilter(qualityTier: value, bucket: 'all', mediaType: 'all'),
+    child: Text(label),
+  );
+
   Widget _tierChip(String value, String label) => FButton(
     variant: _qualityTier == value ? .primary : .outline,
     size: .xs,
@@ -2747,7 +2855,11 @@ class _DashboardPageState extends State<DashboardPage> {
     size: .xs,
     mainAxisSize: .min,
     onPress: () {
-      setState(() => _sort = value);
+      setState(() {
+        _sort = value;
+        _nlSearchActive = false;
+        _nlInterpreted = const [];
+      });
       _fetchPhotos();
     },
     child: Text(label),
@@ -2859,6 +2971,184 @@ class _DashboardPageState extends State<DashboardPage> {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DateFilterDialog extends StatefulWidget {
+  final String initialStart;
+  final String initialEnd;
+  final VoidCallback onClear;
+  final void Function(String? start, String? end) onApply;
+
+  const _DateFilterDialog({
+    required this.initialStart,
+    required this.initialEnd,
+    required this.onClear,
+    required this.onApply,
+  });
+
+  @override
+  State<_DateFilterDialog> createState() => _DateFilterDialogState();
+}
+
+class _DateFilterDialogState extends State<_DateFilterDialog> {
+  static final RegExp _isoDateRe = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+  late final TextEditingController _startCtrl = TextEditingController(text: widget.initialStart);
+  late final TextEditingController _endCtrl = TextEditingController(text: widget.initialEnd);
+  String? _error;
+
+  @override
+  void dispose() {
+    _startCtrl.dispose();
+    _endCtrl.dispose();
+    super.dispose();
+  }
+
+  String _fmt(DateTime dt) {
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  void _setPreset(DateTime start, DateTime end) {
+    setState(() {
+      _startCtrl.text = _fmt(start);
+      _endCtrl.text = _fmt(end);
+      _error = null;
+    });
+  }
+
+  void _apply() {
+    final s = _startCtrl.text.trim();
+    final e = _endCtrl.text.trim();
+    if (s.isNotEmpty && !_isoDateRe.hasMatch(s)) {
+      setState(() => _error = 'From Date must use YYYY-MM-DD format.');
+      return;
+    }
+    if (e.isNotEmpty && !_isoDateRe.hasMatch(e)) {
+      setState(() => _error = 'To Date must use YYYY-MM-DD format.');
+      return;
+    }
+    if (s.isNotEmpty && e.isNotEmpty && s.compareTo(e) > 0) {
+      setState(() => _error = 'From Date must be on or before To Date.');
+      return;
+    }
+    Navigator.of(context).pop();
+    widget.onApply(s.isEmpty ? null : s, e.isEmpty ? null : e);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+
+    return FDialog(
+      constraints: const BoxConstraints(minWidth: 380, maxWidth: 480),
+      builder: (context, _) => Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: .min,
+          crossAxisAlignment: .stretch,
+          spacing: 12,
+          children: [
+            Text(
+              'Filter by Date Range',
+              style: typography.display.sm.copyWith(fontWeight: .w600),
+            ),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                FButton(
+                  variant: .outline,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  onPress: () => _setPreset(now.subtract(const Duration(days: 6)), now),
+                  child: const Text('Last 7 Days'),
+                ),
+                FButton(
+                  variant: .outline,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  onPress: () => _setPreset(now.subtract(const Duration(days: 29)), now),
+                  child: const Text('Last 30 Days'),
+                ),
+                FButton(
+                  variant: .outline,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  onPress: () => _setPreset(DateTime(now.year, now.month, 1), now),
+                  child: const Text('This Month'),
+                ),
+                FButton(
+                  variant: .outline,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  onPress: () => _setPreset(DateTime(now.year, 1, 1), now),
+                  child: const Text('This Year'),
+                ),
+                FButton(
+                  variant: .outline,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  onPress: () => _setPreset(DateTime(2025, 1, 1), DateTime(2025, 12, 31)),
+                  child: const Text('2025'),
+                ),
+                FButton(
+                  variant: .outline,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  onPress: () => _setPreset(DateTime(2024, 1, 1), DateTime(2024, 12, 31)),
+                  child: const Text('2024'),
+                ),
+              ],
+            ),
+            FTextField(
+              control: .managed(controller: _startCtrl),
+              label: const Text('From Date (YYYY-MM-DD)'),
+              hint: '2025-01-01',
+              onSubmit: (_) => _apply(),
+            ),
+            FTextField(
+              control: .managed(controller: _endCtrl),
+              label: const Text('To Date (YYYY-MM-DD)'),
+              hint: '2025-01-31',
+              onSubmit: (_) => _apply(),
+            ),
+            if (_error != null)
+              Text(
+                _error!,
+                style: typography.body.xs.copyWith(color: colors.destructive),
+              ),
+            Row(
+              mainAxisAlignment: .end,
+              spacing: 8,
+              children: [
+                FButton(
+                  variant: .outline,
+                  size: .sm,
+                  mainAxisSize: .min,
+                  onPress: () {
+                    Navigator.of(context).pop();
+                    widget.onClear();
+                  },
+                  child: const Text('Clear'),
+                ),
+                FButton(
+                  variant: .primary,
+                  size: .sm,
+                  mainAxisSize: .min,
+                  onPress: _apply,
+                  child: const Text('Apply Date Filter'),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

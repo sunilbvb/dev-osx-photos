@@ -1148,6 +1148,37 @@ class ApiAndCacheTests(unittest.TestCase):
                 preview_fn(path=str(bad_path), max_edge=240)
             self.assertEqual(ctx.exception.status_code, 400)
 
+    def test_sqlite_wal_indexes_and_duplicate_videos_sort(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "wal.db"
+            cache = LibraryCache(db_path)
+            with cache._connect() as conn:
+                mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+                self.assertEqual(mode.lower(), "wal")
+                indexes = {
+                    row[1]
+                    for row in conn.execute("PRAGMA index_list(photos)").fetchall()
+                }
+                self.assertIn("idx_photos_size", indexes)
+                self.assertIn("idx_photos_live", indexes)
+                self.assertIn("idx_photos_non_camera", indexes)
+
+            app = create_app(cache_path=db_path)
+            dup_fn = _route_endpoint(app, "/api/videos/duplicates", "GET")
+            with patch.object(
+                LibraryCache,
+                "list_photos",
+                return_value=([], 0),
+            ) as mock_list:
+                res = dup_fn()
+                self.assertEqual(res.clusters, [])
+                mock_list.assert_called_once_with(
+                    bucket="all",
+                    media_type="video",
+                    sort="size",
+                    limit=500,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
