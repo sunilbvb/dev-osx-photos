@@ -1355,6 +1355,45 @@ class ApiAndCacheTests(unittest.TestCase):
             self.assertEqual(resp.media_type, "image/jpeg")
             self.assertGreater(len(resp.body), 200)
 
+    def test_album_suggestions_preview_dismiss_and_create(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "sugg.db"
+            app = create_app(cache_path=db_path)
+            scan_fn = _route_endpoint(app, "/api/scan", "POST")
+            scan_fn(ScanRequest(mode="demo"))
+
+            sugg_fn = _route_endpoint(app, "/api/albums/suggestions", "GET")
+            create_fn = _route_endpoint(app, "/api/albums/suggestions/create", "POST")
+            dismiss_fn = _route_endpoint(app, "/api/albums/suggestions/dismiss", "POST")
+            reset_fn = _route_endpoint(app, "/api/albums/suggestions/reset-dismissed", "POST")
+
+            res = sugg_fn(include_dismissed=False)
+            self.assertGreater(len(res.suggestions), 0)
+            first = res.suggestions[0]
+            self.assertTrue(first.category in {"trip", "event", "people", "situation", "favorites", "docs"})
+            self.assertTrue(len(first.sample_uuids) > 0)
+
+            from backend.models import CreateSuggestedAlbumRequest, DismissSuggestionRequest
+            dismiss_fn(DismissSuggestionRequest(suggestion_id=first.suggestion_id))
+            res_after = sugg_fn(include_dismissed=False)
+            self.assertEqual(res_after.dismissed_count, 1)
+            self.assertFalse(any(s.suggestion_id == first.suggestion_id for s in res_after.suggestions))
+
+            reset_fn()
+            res_restored = sugg_fn(include_dismissed=False)
+            self.assertEqual(res_restored.dismissed_count, 0)
+
+            created = create_fn(
+                CreateSuggestedAlbumRequest(
+                    suggestion_id=first.suggestion_id,
+                    album_name="Custom Approved Album",
+                    uuids=first.uuids[:2],
+                )
+            )
+            self.assertTrue(created.simulated)
+            self.assertEqual(created.album_name, "Custom Approved Album")
+            self.assertEqual(created.added_count, len(first.uuids[:2]))
+
 
 if __name__ == "__main__":
     unittest.main()

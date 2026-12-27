@@ -184,3 +184,11 @@ Every read operation keeps `Photos.sqlite` strictly **read-only**. Destructive o
 - **Privacy-Safe Share (`Share Clean (No GPS)`):** Downloads a resized (`1600px`) WhatsApp/social-ready JPEG with all GPS and camera EXIF metadata stripped (`GET /api/photos/{uuid}/share-clean`).
 - **Upcoming Birthdays Reminder:** Save friends/family birthdays inside **Easy Wins** and jump straight to their **Best Moments** for WhatsApp Status (`GET /api/people/birthdays`, `POST /api/people/birthday`, `DELETE /api/people/birthday/{name}`).
 - **Smart Album Management:** Delete any pinned Smart Album directly from the sidebar with one click.
+
+---
+
+## 10. Situation-Aware Album Suggestions (Approval-Based Creator)
+
+- **Never Auto-Creates:** Groups un-albumed photos into smart album proposals across **Trips & Places**, **Event Days**, **People Together**, **Situations** (*Celebrations & Parties*, *Food & Dining Out*, *Pets & Animals*, *Nature, Beaches & Hills*), **Favorites**, and **Receipts & Screenshots** (`GET /api/albums/suggestions`).
+- **Preview, Rename & Cherry-Pick:** Click **Review & Create** on any mosaic card to rename the album and check/uncheck individual photos before clicking **`Yes, Create Album`** — only then does native PhotoKit create the real album inside Apple Photos (`POST /api/albums/suggestions/create`).
+- **Dismiss & Restore:** Click **Not Now** to hide a suggestion permanently in SQLite (`dismissed_album_suggestions`), or **Restore Dismissed** anytime (`POST /api/albums/suggestions/dismiss`, `POST /api/albums/suggestions/reset-dismissed`).

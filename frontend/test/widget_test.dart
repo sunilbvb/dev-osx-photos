@@ -6,6 +6,7 @@ import 'package:dev_osx_photos/main.dart';
 import 'package:dev_osx_photos/models/photo_models.dart';
 import 'package:dev_osx_photos/pages/dashboard_page.dart';
 import 'package:dev_osx_photos/services/api_client.dart';
+import 'package:dev_osx_photos/widgets/album_suggestions_view.dart';
 import 'package:dev_osx_photos/widgets/analytics_goal_view.dart';
 import 'package:dev_osx_photos/widgets/best_moments_view.dart';
 import 'package:dev_osx_photos/widgets/clusters_view.dart';
@@ -927,5 +928,53 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.byType(SkeletonPhotoGrid), findsOneWidget);
+  });
+
+  testWidgets('AlbumSuggestionsView renders proposals and opens Review & Create dialog', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: FScaffold(
+          child: AlbumSuggestionsView(
+            outcome: const AlbumSuggestionsOutcome(
+              totalUnAlbumed: 12,
+              dismissedCount: 1,
+              suggestions: [
+                SuggestedAlbum(
+                  suggestionId: 'trip_goa',
+                  title: 'Goa (2025-01)',
+                  reason: 'Taken in Goa during 2025-01',
+                  category: 'trip',
+                  count: 6,
+                  totalBytes: 24000000,
+                  dateRange: '2025-01-10 → 2025-01-14',
+                  sampleUuids: [],
+                  uuids: ['U1', 'U2'],
+                ),
+              ],
+            ),
+            loading: false,
+            isDemo: true,
+            thumbnailUrlBuilder: (_) => '',
+            onCreateAlbum: ({required suggestionId, required albumName, required uuids}) async {},
+            onDismiss: (_) async {},
+            onResetDismissed: () {},
+            onRefresh: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Smart Album Suggestions (1)'), findsOneWidget);
+    expect(find.text('Goa (2025-01)'), findsOneWidget);
+    expect(find.text('Restore Dismissed (1)'), findsOneWidget);
+
+    await tester.tap(find.text('Review & Create'));
+    await tester.pumpAndSettle();
+    expect(find.text('Create Album in Apple Photos?'), findsOneWidget);
+    expect(find.text('Yes, Create Album (2)'), findsOneWidget);
   });
 }

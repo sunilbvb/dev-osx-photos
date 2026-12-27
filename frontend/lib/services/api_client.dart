@@ -620,9 +620,48 @@ class PhotosApiClient {
     return TogetherWithOutcome.fromJson(json);
   }
 
-  Future<AlbumSuggestionsOutcome> getAlbumSuggestions() async {
-    final json = await _requestJson('GET', '/api/albums/suggestions');
+  Future<AlbumSuggestionsOutcome> getAlbumSuggestions({bool includeDismissed = false}) async {
+    final json = await _requestJson(
+      'GET',
+      '/api/albums/suggestions${includeDismissed ? '?include_dismissed=true' : ''}',
+    );
     return AlbumSuggestionsOutcome.fromJson(json);
+  }
+
+  Future<({String albumName, int addedCount, bool simulated, String message})>
+      createSuggestedAlbum({
+    required String suggestionId,
+    required String albumName,
+    required List<String> uuids,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/albums/suggestions/create',
+      body: {
+        'suggestion_id': suggestionId,
+        'album_name': albumName,
+        'uuids': uuids,
+      },
+    );
+    return (
+      albumName: json['album_name'] as String? ?? albumName,
+      addedCount: (json['added_count'] as num?)?.toInt() ?? 0,
+      simulated: json['simulated'] as bool? ?? false,
+      message: json['message'] as String? ?? 'Album created.',
+    );
+  }
+
+  Future<void> dismissSuggestedAlbum(String suggestionId) async {
+    await _requestJson(
+      'POST',
+      '/api/albums/suggestions/dismiss',
+      body: {'suggestion_id': suggestionId},
+    );
+  }
+
+  Future<int> resetDismissedSuggestions() async {
+    final json = await _requestJson('POST', '/api/albums/suggestions/reset-dismissed');
+    return (json['restored'] as num?)?.toInt() ?? 0;
   }
 
   Future<MemoryStoryOutcome> createMemoryStory({

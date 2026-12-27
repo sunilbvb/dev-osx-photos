@@ -54,10 +54,13 @@ from backend.models import (
     ClusterBuildRequest,
     ClusterListResponse,
     CollageRequest,
+    CreateSuggestedAlbumRequest,
+    CreateSuggestedAlbumResponse,
     DeletePhotosRequest,
     DeletePhotosResponse,
     DeleteReadinessRequest,
     DeleteReadinessResponse,
+    DismissSuggestionRequest,
     EasyWinCard,
     EasyWinsResponse,
     EventPackRequest,
@@ -1577,8 +1580,35 @@ def create_app(
         return cache.find_together_photos(persons=names, limit=limit)
 
     @app.get("/api/albums/suggestions", response_model=AlbumSuggestionsResponse)
-    def album_suggestions() -> AlbumSuggestionsResponse:
-        return cache.suggest_albums_for_orphans()
+    def album_suggestions(include_dismissed: bool = Query(default=False)) -> AlbumSuggestionsResponse:
+        return cache.suggest_albums_for_orphans(include_dismissed=include_dismissed is True)
+
+    @app.post("/api/albums/suggestions/create", response_model=CreateSuggestedAlbumResponse)
+    def create_suggested_album(request: CreateSuggestedAlbumRequest) -> CreateSuggestedAlbumResponse:
+        name = request.album_name.strip()
+        added, simulated, msg = stage_uuids_to_album(
+            uuids=request.uuids,
+            album_name=name,
+            source_mode=cache.get_source_mode(),
+        )
+        if added > 0 and request.suggestion_id:
+            cache.dismiss_album_suggestion(request.suggestion_id)
+        return CreateSuggestedAlbumResponse(
+            album_name=name,
+            added_count=added,
+            simulated=simulated,
+            message=msg,
+        )
+
+    @app.post("/api/albums/suggestions/dismiss")
+    def dismiss_suggested_album(request: DismissSuggestionRequest) -> dict[str, object]:
+        cache.dismiss_album_suggestion(request.suggestion_id)
+        return {"dismissed": True, "suggestion_id": request.suggestion_id}
+
+    @app.post("/api/albums/suggestions/reset-dismissed")
+    def reset_dismissed_album_suggestions() -> dict[str, object]:
+        restored = cache.reset_dismissed_suggestions()
+        return {"restored": restored}
 
     @app.post("/api/memories/story", response_model=MemoryStoryResponse)
     def create_memory_story(request: MemoryStoryRequest) -> MemoryStoryResponse:

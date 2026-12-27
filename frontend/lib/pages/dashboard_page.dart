@@ -8,6 +8,7 @@ import '../models/photo_models.dart';
 import '../services/api_client.dart';
 import '../services/file_download.dart';
 import '../widgets/ai_settings_dialog.dart';
+import '../widgets/album_suggestions_view.dart';
 import '../widgets/analytics_goal_view.dart';
 import '../widgets/best_moments_view.dart';
 import '../widgets/clusters_view.dart';
@@ -1267,6 +1268,22 @@ class _DashboardPageState extends State<DashboardPage> {
       _fetchEasyWins();
     } else if (section == 'quick_clean' && _summary.sourceMode != 'unscanned') {
       _fetchQuickCleanQueue();
+    } else if (section == 'suggestions' && _summary.sourceMode != 'unscanned') {
+      _fetchAlbumSuggestions();
+    }
+  }
+
+  Future<void> _fetchAlbumSuggestions() async {
+    setState(() => _studioLoading = true);
+    try {
+      final res = await _api.getAlbumSuggestions();
+      if (!mounted) return;
+      setState(() {
+        _albumSuggestions = res;
+        _studioLoading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _studioLoading = false);
     }
   }
 
@@ -2248,6 +2265,12 @@ class _DashboardPageState extends State<DashboardPage> {
               onPress: () => _switchSection('quick_clean'),
             ),
             FSidebarItem(
+              icon: const Icon(FLucideIcons.folderPlus),
+              label: const Text('Album Suggestions'),
+              selected: _activeSection == 'suggestions',
+              onPress: () => _switchSection('suggestions'),
+            ),
+            FSidebarItem(
               icon: const Icon(FLucideIcons.image),
               label: const Text('Library Triage'),
               selected: _activeSection == 'triage',
@@ -2564,6 +2587,7 @@ class _DashboardPageState extends State<DashboardPage> {
       'map' => 'World Map',
       'easy' => 'Easy Wins & Library Health',
       'quick_clean' => 'Quick Clean Deck',
+      'suggestions' => 'Smart Album Suggestions',
       _ => _selectedAlbum == 'all'
           ? '${bucketTitle(_bucket)} ($_totalFiltered)'
           : '$_selectedAlbum — ${bucketTitle(_bucket)} ($_totalFiltered)',
@@ -2721,6 +2745,53 @@ class _DashboardPageState extends State<DashboardPage> {
           } else {
             _selectFilter(bucket: key);
           }
+        },
+      );
+    }
+
+    if (_activeSection == 'suggestions') {
+      return AlbumSuggestionsView(
+        outcome: _albumSuggestions,
+        loading: _studioLoading,
+        isDemo: _summary.sourceMode == 'demo',
+        thumbnailUrlBuilder: _api.thumbnailUrl,
+        onRefresh: _fetchAlbumSuggestions,
+        onCreateAlbum: ({required suggestionId, required albumName, required uuids}) async {
+          try {
+            final res = await _api.createSuggestedAlbum(
+              suggestionId: suggestionId,
+              albumName: albumName,
+              uuids: uuids,
+            );
+            if (!mounted) return;
+            showFToast(
+              context: this.context,
+              icon: const Icon(FLucideIcons.check),
+              title: Text(
+                res.simulated
+                    ? 'Simulated album "${res.albumName}" (${res.addedCount})'
+                    : 'Created "${res.albumName}" in Apple Photos (${res.addedCount})',
+              ),
+              description: Text(res.message),
+            );
+            await Future.wait([_fetchAlbumSuggestions(), _fetchAlbums()]);
+          } catch (e) {
+            if (!mounted) return;
+            showFToast(
+              context: this.context,
+              variant: .destructive,
+              title: const Text('Could not create album'),
+              description: Text(e.toString()),
+            );
+          }
+        },
+        onDismiss: (suggestionId) async {
+          await _api.dismissSuggestedAlbum(suggestionId);
+          await _fetchAlbumSuggestions();
+        },
+        onResetDismissed: () async {
+          await _api.resetDismissedSuggestions();
+          await _fetchAlbumSuggestions();
         },
       );
     }

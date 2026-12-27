@@ -602,3 +602,22 @@ Safely clears selected local cache directories (never touches Apple Photos).
 
 ### `DELETE /api/people/birthday/{name}`
 - **Response (`200 OK`):** `{ "deleted": true, "name": "Maya" }`
+
+---
+
+## Situation-Aware Album Suggestions (Approval-Based Creator)
+
+### `GET /api/albums/suggestions`
+- **Query:** `include_dismissed` (`bool`, default `false`)
+- **Response (`200 OK`):** `{ "total_un_albumed": 120, "dismissed_count": 2, "suggestions": [{ "suggestion_id": "trip_Goa_2025-01", "title": "Goa (2025-01)", "reason": "Taken in Goa during 2025-01", "category": "trip", "count": 14, "total_bytes": 54000000, "date_range": "2025-01-10 → 2025-01-14", "cover_uuid": "...", "sample_uuids": ["..."], "uuids": ["..."] }] }`
+
+### `POST /api/albums/suggestions/create`
+- **Request Body:** `{ "suggestion_id": "trip_Goa_2025-01", "album_name": "Goa Beach Trip", "uuids": ["..."] }`
+- **Response (`200 OK`):** `{ "album_name": "Goa Beach Trip", "added_count": 14, "simulated": false, "message": "..." }`
+
+### `POST /api/albums/suggestions/dismiss`
+- **Request Body:** `{ "suggestion_id": "trip_Goa_2025-01" }`
+- **Response (`200 OK`):** `{ "dismissed": true, "suggestion_id": "trip_Goa_2025-01" }`
+
+### `POST /api/albums/suggestions/reset-dismissed`
+- **Response (`200 OK`):** `{ "restored": 2 }`

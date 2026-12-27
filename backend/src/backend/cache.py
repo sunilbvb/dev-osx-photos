@@ -225,6 +225,11 @@ class LibraryCache:
                     updated_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS dismissed_album_suggestions (
+                    suggestion_id TEXT PRIMARY KEY,
+                    dismissed_at TEXT NOT NULL
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_photos_bucket ON photos(quality_bucket);
                 CREATE INDEX IF NOT EXISTS idx_photos_triage ON photos(triage_status);
                 CREATE INDEX IF NOT EXISTS idx_photos_roi ON photos(roi_score DESC);
@@ -1233,62 +1238,136 @@ class LibraryCache:
             picks=matched[:limit],
         )
 
-    def suggest_albums_for_orphans(self) -> AlbumSuggestionsResponse:
-        """Suggest smart albums for un-albumed photos (Auto-Organize Inbox)."""
+    def dismiss_album_suggestion(self, suggestion_id: str) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO dismissed_album_suggestions (suggestion_id, dismissed_at)
+                VALUES (?, ?)
+                ON CONFLICT(suggestion_id) DO UPDATE SET dismissed_at = excluded.dismissed_at
+                """,
+                (suggestion_id.strip(), now),
+            )
+
+    def reset_dismissed_suggestions(self) -> int:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM dismissed_album_suggestions")
+            return cur.rowcount
+
+    def _get_dismissed_suggestions(self) -> set[str]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT suggestion_id FROM dismissed_album_suggestions").fetchall()
+        return {str(r["suggestion_id"]) for r in rows}
+
+    def suggest_albums_for_orphans(self, *, include_dismissed: bool = False) -> AlbumSuggestionsResponse:
+        """Build situation-aware album proposals (trips, events, people, themes, docs) awaiting user approval."""
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM photos WHERE albums_json = '[]' AND triage_status != 'trash'"
+                "SELECT photos.*, COALESCE(user_notes.note, '') AS user_note FROM photos LEFT JOIN user_notes ON user_notes.uuid = photos.uuid WHERE photos.albums_json = '[]' AND photos.triage_status != 'trash' ORDER BY photos.date_iso DESC"
             ).fetchall()
 
         orphans = [self._row_to_item(r) for r in rows]
-        groups: dict[str, tuple[str, str, list[PhotoItem]]] = {}
+        dismissed = set() if include_dismissed else self._get_dismissed_suggestions()
+        hidden_people = self.get_hidden_person_names()
+
+        # key -> (title, reason, category, list[PhotoItem])
+        groups: dict[str, tuple[str, str, str, list[PhotoItem]]] = {}
+
+        def _add(key: str, title: str, reason: str, category: str, item: PhotoItem) -> None:
+            if key in dismissed:
+                return
+            entry = groups.setdefault(key, (title, reason, category, []))
+            entry[3].append(item)
+
+        situation_themes: list[tuple[str, str, str, set[str]]] = [
+            ("celebrations", "Celebrations & Parties", "Grouped by celebration/party labels", {"birthday", "cake", "wedding", "party", "celebration", "festival", "concert", "fireworks"}),
+            ("food_dining", "Food & Dining Out", "Grouped by food, restaurant & cafe moments", {"food", "dinner", "restaurant", "cafe", "lunch", "meal", "dessert", "coffee", "pizza", "drink"}),
+            ("pets_animals", "Pets & Animals", "Grouped by pet & animal scenes", {"dog", "cat", "puppy", "kitten", "pet", "animal", "bird"}),
+            ("nature_outdoors", "Nature, Beaches & Hills", "Grouped by outdoor & scenic landscape labels", {"beach", "ocean", "sea", "mountain", "sunset", "sunrise", "nature", "trail", "forest", "lake", "waterfall", "sky"}),
+        ]
+
+        day_buckets: dict[str, list[PhotoItem]] = {}
 
         for item in orphans:
-            if item.doc_category or (item.ocr_text and any(k in item.ocr_text.lower() for k in ("receipt", "invoice", "passport", "ticket"))):
-                key = "receipts_docs"
-                title = "Receipts & Important Docs"
-                reason = "OCR detected financial or ID document text"
-            elif item.is_screenshot:
-                key = "screenshots_inbox"
-                title = "Screenshots Inbox"
-                reason = "Un-albumed screenshots ready to organize or clean"
-            elif item.place_name and len(item.date_iso) >= 7:
-                ym = item.date_iso[:7]
-                key = f"trip_{item.place_name}_{ym}"
-                title = f"{item.place_name} ({ym})"
-                reason = f"Grouped by location ({item.place_name}) and month"
-            elif item.persons:
-                hidden = self.get_hidden_person_names()
-                named = [p for p in item.persons if p and p != "_UNKNOWN_" and p not in hidden]
-                if not named:
-                    continue
-                top_person = named[0]
-                key = f"person_{top_person}"
-                title = f"Best of {top_person}"
-                reason = f"Recognized face: {top_person}"
-            else:
+            labels_lower = {lbl.lower() for lbl in item.labels}
+            named = [p for p in item.persons if p and p != "_UNKNOWN_" and p not in hidden_people]
+
+            if item.doc_category and item.doc_category != "none":
+                _add("receipts_docs", "Receipts & Important Docs", "OCR detected receipt, ID, or document text", "docs", item)
                 continue
-            bucket = groups.setdefault(key, (title, reason, []))
-            bucket[2].append(item)
+            if item.ocr_text and any(k in item.ocr_text.lower() for k in ("receipt", "invoice", "passport", "ticket", "bill", "total")):
+                _add("receipts_docs", "Receipts & Important Docs", "OCR detected receipt, ticket, or billing text", "docs", item)
+                continue
+            if item.is_screenshot:
+                _add("screenshots_inbox", "Screenshots Inbox", "Un-albumed screenshots ready to organize or review", "docs", item)
+                continue
+
+            if item.is_favorite and len(item.date_iso) >= 4:
+                yr = item.date_iso[:4]
+                _add(f"favorites_{yr}", f"Favorites {yr}", f"Your favorited un-albumed highlights from {yr}", "favorites", item)
+
+            if item.place_name and len(item.date_iso) >= 7:
+                ym = item.date_iso[:7]
+                _add(f"trip_{item.place_name}_{ym}", f"{item.place_name} ({ym})", f"Taken in {item.place_name} during {ym}", "trip", item)
+
+            if len(named) >= 2:
+                pair = sorted(named[:2])
+                _add(f"together_{pair[0]}_{pair[1]}", f"{pair[0]} & {pair[1]}", "Shared un-albumed photos together", "people", item)
+            elif len(named) == 1:
+                p = named[0]
+                _add(f"person_{p}", f"Moments with {p}", f"Un-albumed photos featuring {p}", "people", item)
+
+            for tkey, ttitle, treason, twords in situation_themes:
+                if labels_lower & twords:
+                    _add(f"theme_{tkey}", ttitle, treason, "situation", item)
+                    break
+
+            if len(item.date_iso) >= 10:
+                day_buckets.setdefault(item.date_iso[:10], []).append(item)
+
+        for day_str, day_items in day_buckets.items():
+            if len(day_items) >= 2:
+                places = [i.place_name for i in day_items if i.place_name]
+                title = f"{places[0]} — {day_str}" if places else f"Day Highlights • {day_str}"
+                reason = f"{len(day_items)} un-albumed moments captured on {day_str}"
+                for it in day_items:
+                    _add(f"event_{day_str}", title, reason, "event", it)
 
         suggestions: list[SuggestedAlbum] = []
-        for sid, (title, reason, items) in groups.items():
-            if len(items) < 1:
+        for sid, (title, reason, category, items) in groups.items():
+            min_count = 1 if category in {"docs", "trip", "favorites"} else 2
+            if len(items) < min_count:
                 continue
+            unique_items = list({it.uuid: it for it in items}.values())
+            unique_items.sort(key=lambda x: (not x.is_favorite, -(x.scores.overall or 0.0), x.date_iso))
+            dates = sorted(it.date_iso[:10] for it in unique_items if len(it.date_iso) >= 10)
+            date_range = (
+                f"{dates[0]} → {dates[-1]}"
+                if len(dates) >= 2 and dates[0] != dates[-1]
+                else (dates[0] if dates else "")
+            )
             suggestions.append(
                 SuggestedAlbum(
                     suggestion_id=sid,
                     title=title,
                     reason=reason,
-                    count=len(items),
-                    total_bytes=sum(i.size_bytes for i in items),
-                    uuids=[i.uuid for i in items[:100]],
+                    category=category,
+                    count=len(unique_items),
+                    total_bytes=sum(i.size_bytes for i in unique_items),
+                    date_range=date_range,
+                    cover_uuid=unique_items[0].uuid if unique_items else None,
+                    sample_uuids=[i.uuid for i in unique_items[:6]],
+                    uuids=[i.uuid for i in unique_items[:200]],
                 )
             )
-        suggestions.sort(key=lambda s: s.count, reverse=True)
+
+        category_rank = {"trip": 0, "event": 1, "people": 2, "situation": 3, "favorites": 4, "docs": 5}
+        suggestions.sort(key=lambda s: (category_rank.get(s.category, 9), -s.count, -s.total_bytes))
         return AlbumSuggestionsResponse(
             total_un_albumed=len(orphans),
-            suggestions=suggestions[:15],
+            dismissed_count=len(self._get_dismissed_suggestions()),
+            suggestions=suggestions[:30],
         )
 
     def evaluate_delete_readiness(self, uuids: list[str]) -> DeleteReadinessResponse:

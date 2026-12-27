@@ -81,3 +81,8 @@
 - [x] **Searchable Personal Memory Notes:** Local `user_notes` table surviving re-scans and searchable from the main search bar (`POST /api/photos/{uuid}/note`)
 - [x] **Privacy-Safe Share (No GPS):** Downloads resized WhatsApp/social-ready JPEGs with all EXIF/GPS metadata stripped (`GET /api/photos/{uuid}/share-clean`)
 - [x] **Upcoming Birthdays Reminder:** Save birthdays and jump straight to Best Moments (`GET/POST/DELETE /api/people/birthday*`) + inline Smart Album delete buttons
+
+## Phase 14 — Situation-Aware Album Suggestions (Approval-Based Creator)
+- [x] **Smart Proposals (Never Auto-Creates):** Detects Trips, Event Days, People Together, Celebrations/Food/Pets/Nature situations, Yearly Favorites, and Docs/Screenshots (`GET /api/albums/suggestions`)
+- [x] **Review, Rename, Cherry-Pick & Confirm:** Mosaic preview cards + confirmation dialog where users rename and uncheck photos before clicking **`Yes, Create Album`** to create it via PhotoKit (`POST /api/albums/suggestions/create`)
+- [x] **Dismiss & Restore:** Persistent `dismissed_album_suggestions` table (`POST /api/albums/suggestions/dismiss`, `POST /api/albums/suggestions/reset-dismissed`)

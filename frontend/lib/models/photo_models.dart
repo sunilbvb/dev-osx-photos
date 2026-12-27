@@ -1514,16 +1514,24 @@ class SuggestedAlbum {
   final String suggestionId;
   final String title;
   final String reason;
+  final String category;
   final int count;
   final int totalBytes;
+  final String dateRange;
+  final String? coverUuid;
+  final List<String> sampleUuids;
   final List<String> uuids;
 
   const SuggestedAlbum({
     required this.suggestionId,
     required this.title,
     required this.reason,
+    this.category = 'situation',
     required this.count,
     required this.totalBytes,
+    this.dateRange = '',
+    this.coverUuid,
+    this.sampleUuids = const [],
     this.uuids = const [],
   });
 
@@ -1531,23 +1539,30 @@ class SuggestedAlbum {
     suggestionId: json['suggestion_id'] as String? ?? '',
     title: json['title'] as String? ?? '',
     reason: json['reason'] as String? ?? '',
+    category: json['category'] as String? ?? 'situation',
     count: (json['count'] as num?)?.toInt() ?? 0,
     totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+    dateRange: json['date_range'] as String? ?? '',
+    coverUuid: json['cover_uuid'] as String?,
+    sampleUuids: (json['sample_uuids'] as List? ?? const []).map((e) => e.toString()).toList(),
     uuids: (json['uuids'] as List? ?? const []).map((e) => e.toString()).toList(),
   );
 }
 
 class AlbumSuggestionsOutcome {
   final int totalUnAlbumed;
+  final int dismissedCount;
   final List<SuggestedAlbum> suggestions;
 
   const AlbumSuggestionsOutcome({
     this.totalUnAlbumed = 0,
+    this.dismissedCount = 0,
     this.suggestions = const [],
   });
 
   factory AlbumSuggestionsOutcome.fromJson(Map<String, dynamic> json) => AlbumSuggestionsOutcome(
     totalUnAlbumed: (json['total_un_albumed'] as num?)?.toInt() ?? 0,
+    dismissedCount: (json['dismissed_count'] as num?)?.toInt() ?? 0,
     suggestions: (json['suggestions'] as List? ?? const [])
         .map((e) => SuggestedAlbum.fromJson(e as Map<String, dynamic>))
         .toList(),

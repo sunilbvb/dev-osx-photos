@@ -883,13 +883,17 @@ class TogetherWithResponse(BaseModel):
 
 
 class SuggestedAlbum(BaseModel):
-    """Auto-suggested album for un-albumed photos."""
+    """Situation-aware album proposal awaiting user approval before creation."""
 
     suggestion_id: str
     title: str
     reason: str
+    category: str = "situation"  # trip | event | people | situation | favorites | docs
     count: int
     total_bytes: int
+    date_range: str = ""
+    cover_uuid: str | None = None
+    sample_uuids: list[str] = Field(default_factory=list)
     uuids: list[str] = Field(default_factory=list)
 
 
@@ -897,7 +901,31 @@ class AlbumSuggestionsResponse(BaseModel):
     """Auto-Organize Inbox suggestions for orphan (un-albumed) photos."""
 
     total_un_albumed: int = 0
+    dismissed_count: int = 0
     suggestions: list[SuggestedAlbum] = Field(default_factory=list)
+
+
+class CreateSuggestedAlbumRequest(BaseModel):
+    """User-confirmed request to create a suggested album in Apple Photos."""
+
+    suggestion_id: str = ""
+    album_name: str = Field(min_length=1, max_length=120)
+    uuids: list[str] = Field(min_length=1)
+
+
+class CreateSuggestedAlbumResponse(BaseModel):
+    """Outcome of creating an approved album via PhotoKit."""
+
+    album_name: str
+    added_count: int
+    simulated: bool
+    message: str
+
+
+class DismissSuggestionRequest(BaseModel):
+    """Hide a suggested album so it stops appearing."""
+
+    suggestion_id: str = Field(min_length=1, max_length=200)
 
 
 class MemoryStoryRequest(BaseModel):
