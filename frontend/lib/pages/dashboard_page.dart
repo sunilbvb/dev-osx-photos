@@ -1588,6 +1588,9 @@ class _DashboardPageState extends State<DashboardPage> {
         if (album != 'all' && bucket == null) {
           _bucket = 'all';
         }
+        if (album != 'all' && mediaType == null) {
+          _mediaType = 'all';
+        }
       }
       if (person != null) {
         _selectedPerson = person;
@@ -2188,17 +2191,30 @@ class _DashboardPageState extends State<DashboardPage> {
                           Text(
                             _bucket != 'all'
                                 ? 'No matching photos in "${bucketTitle(_bucket)}".'
-                                : 'No matching photos in this view.',
+                                : _mediaType == 'photo'
+                                    ? 'No matching photos (Photos Only is ON — videos are hidden).'
+                                    : _mediaType == 'video'
+                                        ? 'No matching videos (Videos Only is ON — photos are hidden).'
+                                        : 'No matching items in this view.',
                             style: typography.body.md,
+                            textAlign: TextAlign.center,
                           ),
                           Wrap(
                             spacing: 8,
                             runSpacing: 8,
                             alignment: .center,
                             children: [
-                              if (_bucket != 'all')
+                              if (_mediaType != 'all')
                                 FButton(
                                   variant: .primary,
+                                  size: .sm,
+                                  mainAxisSize: .min,
+                                  onPress: () => _selectFilter(mediaType: 'all'),
+                                  child: const Text('Show Photos + Videos'),
+                                ),
+                              if (_bucket != 'all')
+                                FButton(
+                                  variant: _mediaType == 'all' ? .primary : .secondary,
                                   size: .sm,
                                   mainAxisSize: .min,
                                   onPress: () => _selectFilter(bucket: 'all'),
@@ -2711,7 +2727,7 @@ class _DashboardPageState extends State<DashboardPage> {
   );
 
   Widget _mediaChip(String value, String label) => FButton(
-    variant: _mediaType == value ? .secondary : .outline,
+    variant: _mediaType == value ? .primary : .outline,
     size: .xs,
     mainAxisSize: .min,
     onPress: () => _selectFilter(mediaType: value),
