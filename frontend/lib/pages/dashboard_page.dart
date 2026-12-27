@@ -1553,13 +1553,24 @@ class _DashboardPageState extends State<DashboardPage> {
       if (bucket != null) _bucket = bucket;
       if (qualityTier != null) _qualityTier = qualityTier;
       if (mediaType != null) _mediaType = mediaType;
-      if (year != null) _selectedYear = year;
+      if (year != null) {
+        _selectedYear = year;
+        if (year != 'all' && bucket == null) {
+          _bucket = 'all';
+        }
+      }
       if (clearDates) {
         _startDateFilter = null;
         _endDateFilter = null;
       } else {
         if (startDate != null) _startDateFilter = startDate;
         if (endDate != null) _endDateFilter = endDate;
+        if (((startDate != null && startDate.isNotEmpty) ||
+                (endDate != null && endDate.isNotEmpty)) &&
+            bucket == null) {
+          _bucket = 'all';
+          _nlSearchActive = false;
+        }
       }
       if (liveOnly != null) _liveOnly = liveOnly;
       if (nonCameraOnly != null) _nonCameraOnly = nonCameraOnly;
@@ -1567,6 +1578,10 @@ class _DashboardPageState extends State<DashboardPage> {
         _activeTrip = null;
       } else if (trip != null) {
         _activeTrip = trip;
+        if (bucket == null) {
+          _bucket = 'all';
+          _nlSearchActive = false;
+        }
       }
       if (album != null) {
         _selectedAlbum = album;
@@ -2170,25 +2185,45 @@ class _DashboardPageState extends State<DashboardPage> {
                         spacing: 8,
                         children: [
                           Icon(FLucideIcons.image, size: 36, color: colors.mutedForeground),
-                          Text('No matching photos in this view.', style: typography.body.md),
-                          FButton(
-                            variant: .outline,
-                            size: .sm,
-                            mainAxisSize: .min,
-                            onPress: () => _selectFilter(
-                              bucket: 'all',
-                              qualityTier: 'all',
-                              mediaType: 'all',
-                              album: 'all',
-                              person: 'all',
-                              year: 'all',
-                              clearDates: true,
-                              liveOnly: false,
-                              nonCameraOnly: false,
-                              clearTrip: true,
-                              triageFilter: 'all',
-                            ),
-                            child: const Text('Reset Filters & Show All'),
+                          Text(
+                            _bucket != 'all'
+                                ? 'No matching photos in "${bucketTitle(_bucket)}".'
+                                : 'No matching photos in this view.',
+                            style: typography.body.md,
+                          ),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            alignment: .center,
+                            children: [
+                              if (_bucket != 'all')
+                                FButton(
+                                  variant: .primary,
+                                  size: .sm,
+                                  mainAxisSize: .min,
+                                  onPress: () => _selectFilter(bucket: 'all'),
+                                  child: const Text('Search All Media'),
+                                ),
+                              FButton(
+                                variant: .outline,
+                                size: .sm,
+                                mainAxisSize: .min,
+                                onPress: () => _selectFilter(
+                                  bucket: 'all',
+                                  qualityTier: 'all',
+                                  mediaType: 'all',
+                                  album: 'all',
+                                  person: 'all',
+                                  year: 'all',
+                                  clearDates: true,
+                                  liveOnly: false,
+                                  nonCameraOnly: false,
+                                  clearTrip: true,
+                                  triageFilter: 'all',
+                                ),
+                                child: const Text('Reset Filters & Show All'),
+                              ),
+                            ],
                           ),
                         ],
                       ),
