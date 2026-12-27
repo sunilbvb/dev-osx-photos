@@ -564,4 +564,68 @@ void main() {
     await tester.pumpAndSettle();
     expect(ran, 'upload');
   });
+
+  testWidgets('PhotoCard compact mode and PhotoListRow render cleanly', (tester) async {
+    const sample = PhotoItem(
+      uuid: 'UI-1',
+      filename: 'sunset_goa.heic',
+      mediaType: 'photo',
+      dateIso: '2025-01-12T18:10:00+00:00',
+      sizeBytes: 3400000,
+      isFavorite: true,
+      isScreenshot: false,
+      isBurst: false,
+      isLivePhoto: true,
+      placeName: 'Goa',
+      latitude: 15.49,
+      longitude: 73.82,
+      albums: ['Goa Trip'],
+      persons: ['Anjali Akka'],
+      labels: ['Sunset'],
+      scores: ScoreBreakdown(overall: 0.91),
+      qualityBucket: 'keeper',
+      qualityTier: 'best',
+      cleanupReasons: [],
+      protectedReasons: ['Favorite'],
+      roiScore: 0.0,
+      triageStatus: 'keep',
+      hasLocalPreview: true,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: FScaffold(
+          child: Column(
+            children: [
+              SizedBox(
+                width: 150,
+                height: 150,
+                child: PhotoCard(
+                  item: sample,
+                  thumbnailUrl: '',
+                  compact: true,
+                  onInspect: () {},
+                  onSetTriage: (_) {},
+                ),
+              ),
+              PhotoListRow(
+                item: sample,
+                thumbnailUrl: '',
+                onInspect: () {},
+                onSetTriage: (_) {},
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('sunset_goa.heic'), findsOneWidget);
+    expect(find.text('LIVE'), findsNWidgets(2));
+    expect(find.byIcon(Icons.favorite), findsNWidgets(2));
+  });
 }

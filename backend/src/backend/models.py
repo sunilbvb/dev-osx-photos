@@ -16,7 +16,7 @@ QualityBucket = Literal[
 QualityTier = Literal["best", "average", "bad", "worst", "unscored"]
 TriageStatus = Literal["pending", "keep", "trash", "protect"]
 ScanMode = Literal["auto", "photos", "demo"]
-SortOption = Literal["roi", "size", "worst_score", "best_score", "newest"]
+SortOption = Literal["roi", "size", "worst_score", "best_score", "newest", "oldest"]
 
 
 class ScoreBreakdown(BaseModel):
@@ -126,6 +126,9 @@ class LibrarySummary(BaseModel):
     live_photo_count: int = 0
     live_video_bytes: int = 0
     non_camera_count: int = 0
+    favorite_count: int = 0
+    video_count: int = 0
+    location_count: int = 0
     buckets: list[BucketStats]
     tiers: list[TierStats] = Field(default_factory=list)
 

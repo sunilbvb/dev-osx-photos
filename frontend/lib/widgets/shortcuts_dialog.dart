@@ -18,6 +18,7 @@ class ShortcutsDialog extends StatelessWidget {
       ('O', 'Open & highlight item directly in Photos.app'),
       ('S', 'Download original photo or video in viewer'),
       ('F', 'Toggle HD Original image in viewer'),
+      ('I', 'Show / hide Info inspector panel in viewer'),
       ('Space / V', 'Play or close video player in viewer'),
       ('+ / - / 0', 'Zoom in / zoom out / reset image zoom'),
       ('← / →', 'Previous / Next item in detail viewer'),

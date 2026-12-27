@@ -252,6 +252,7 @@ class LibraryCache:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_size ON photos(size_bytes DESC)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_live ON photos(is_live_photo)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_non_camera ON photos(is_non_camera)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_photos_fav ON photos(is_favorite)")
             self._seed_default_recipes(conn)
 
     @staticmethod
@@ -428,7 +429,10 @@ class LibraryCache:
                     COALESCE(SUM(CASE WHEN quality_bucket != 'keeper' AND triage_status = 'pending' THEN 1 ELSE 0 END), 0) AS pending_cleanup_count,
                     COALESCE(SUM(CASE WHEN is_live_photo = 1 THEN 1 ELSE 0 END), 0) AS live_photo_count,
                     COALESCE(SUM(CASE WHEN is_live_photo = 1 THEN live_video_bytes ELSE 0 END), 0) AS live_video_bytes,
-                    COALESCE(SUM(CASE WHEN is_non_camera = 1 THEN 1 ELSE 0 END), 0) AS non_camera_count
+                    COALESCE(SUM(CASE WHEN is_non_camera = 1 THEN 1 ELSE 0 END), 0) AS non_camera_count,
+                    COALESCE(SUM(CASE WHEN is_favorite = 1 THEN 1 ELSE 0 END), 0) AS favorite_count,
+                    COALESCE(SUM(CASE WHEN media_type = 'video' THEN 1 ELSE 0 END), 0) AS video_count,
+                    COALESCE(SUM(CASE WHEN (latitude IS NOT NULL AND longitude IS NOT NULL) OR (place_name IS NOT NULL AND place_name != '') THEN 1 ELSE 0 END), 0) AS location_count
                 FROM photos
                 """
             ).fetchone()
@@ -489,6 +493,9 @@ class LibraryCache:
             live_photo_count=totals["live_photo_count"],
             live_video_bytes=totals["live_video_bytes"],
             non_camera_count=totals["non_camera_count"],
+            favorite_count=totals["favorite_count"],
+            video_count=totals["video_count"],
+            location_count=totals["location_count"],
             buckets=buckets,
             tiers=tiers,
         )
@@ -557,6 +564,8 @@ class LibraryCache:
         year: str | None = None,
         live_only: bool = False,
         non_camera_only: bool = False,
+        favorites_only: bool = False,
+        has_location_only: bool = False,
         start_date: str | None = None,
         end_date: str | None = None,
         place: str | None = None,
@@ -603,6 +612,12 @@ class LibraryCache:
         if non_camera_only:
             where_clauses.append("is_non_camera = 1")
 
+        if favorites_only:
+            where_clauses.append("is_favorite = 1")
+
+        if has_location_only:
+            where_clauses.append("((latitude IS NOT NULL AND longitude IS NOT NULL) OR (place_name IS NOT NULL AND place_name != ''))")
+
         if start_date:
             where_clauses.append("substr(date_iso, 1, 10) >= ?")
             params.append(start_date[:10])
@@ -634,6 +649,7 @@ class LibraryCache:
             "worst_score": "COALESCE(json_extract(scores_json, '$.overall'), 1.0) ASC, size_bytes DESC",
             "best_score": "COALESCE(json_extract(scores_json, '$.overall'), -1.0) DESC, size_bytes DESC",
             "newest": "date_iso DESC",
+            "oldest": "date_iso ASC",
         }
         order_sql = order_map.get(sort, order_map["roi"])
 

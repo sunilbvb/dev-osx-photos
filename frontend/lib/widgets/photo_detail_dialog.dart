@@ -31,6 +31,8 @@ class PhotoDetailDialog extends StatefulWidget {
       onRescueVideo;
   final Future<TwinCompareOutcome> Function(String uuid)? onLoadTwins;
   final Future<String> Function(String uuid)? onExportLiveStill;
+  final ValueChanged<String>? onFilterAlbum;
+  final ValueChanged<String>? onFilterPerson;
 
   const PhotoDetailDialog({
     required this.items,
@@ -51,6 +53,8 @@ class PhotoDetailDialog extends StatefulWidget {
     required this.onRescueVideo,
     this.onLoadTwins,
     this.onExportLiveStill,
+    this.onFilterAlbum,
+    this.onFilterPerson,
     super.key,
   });
 
@@ -68,6 +72,7 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
   double _zoomScale = 1.0;
   bool _playingVideo = false;
   bool _fetchOriginal = false;
+  bool _showInfo = true;
   bool _analyzing = false;
   bool _loadingTwins = false;
   int _lastPreloadedIndex = -1;
@@ -327,6 +332,10 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
       setState(() => _fetchOriginal = !_fetchOriginal);
       return .handled;
     }
+    if (key == LogicalKeyboardKey.keyI) {
+      setState(() => _showInfo = !_showInfo);
+      return .handled;
+    }
     if ((key == LogicalKeyboardKey.space || key == LogicalKeyboardKey.keyV) &&
         _current.mediaType == 'video') {
       setState(() => _playingVideo = !_playingVideo);
@@ -357,20 +366,21 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
     final colors = context.theme.colors;
     final typography = context.theme.typography;
     final viewportHeight = MediaQuery.sizeOf(context).height;
-    final mediaHeight = (viewportHeight * 0.58).clamp(320.0, 620.0);
+    final hasFilmstrip = widget.items.length > 1;
+    final mediaHeight = (viewportHeight * (hasFilmstrip ? 0.50 : 0.58)).clamp(280.0, 560.0);
 
     return Focus(
       focusNode: _focusNode,
       autofocus: true,
       onKeyEvent: _handleKey,
       child: FDialog(
-        constraints: const BoxConstraints(minWidth: 680, maxWidth: 1160),
+        constraints: const BoxConstraints(minWidth: 680, maxWidth: 1200),
         builder: (context, _) => Padding(
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(18),
           child: Column(
             mainAxisSize: .min,
             crossAxisAlignment: .stretch,
-            spacing: 14,
+            spacing: 10,
             children: [
               Row(
                 children: [
@@ -379,7 +389,21 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                       crossAxisAlignment: .start,
                       spacing: 2,
                       children: [
-                        Text(item.filename, style: typography.display.sm.copyWith(fontWeight: .w600)),
+                        Row(
+                          spacing: 6,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                item.filename,
+                                maxLines: 1,
+                                overflow: .ellipsis,
+                                style: typography.display.sm.copyWith(fontWeight: .w600),
+                              ),
+                            ),
+                            if (item.isFavorite)
+                              const Icon(Icons.favorite, size: 16, color: Color(0xFFEF4444)),
+                          ],
+                        ),
                         Text(
                           '${item.mediaType.toUpperCase()}  •  ${qualityTierLabel(item.qualityTier)}  •  '
                           '${formatShortDate(item.dateIso)}  •  ${formatBytes(item.sizeBytes)}  •  '
@@ -408,8 +432,43 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                       child: const Text('Download'),
                     ),
                   ],
-                  const SizedBox(width: 8),
-                  if (widget.onLoadTwins != null) ...[
+                  const SizedBox(width: 6),
+                  FButton.icon(
+                    variant: _showInfo ? .secondary : .outline,
+                    size: .sm,
+                    semanticsLabel: 'Toggle info panel (I)',
+                    onPress: () => setState(() => _showInfo = !_showInfo),
+                    child: const Icon(FLucideIcons.info, size: 15),
+                  ),
+                  const SizedBox(width: 6),
+                  FButton.icon(
+                    variant: .outline,
+                    size: .sm,
+                    onPress: _index > 0 ? () => _step(-1) : null,
+                    child: const Icon(FLucideIcons.chevronLeft, size: 16),
+                  ),
+                  const SizedBox(width: 4),
+                  FButton.icon(
+                    variant: .outline,
+                    size: .sm,
+                    onPress: _index < widget.items.length - 1 ? () => _step(1) : null,
+                    child: const Icon(FLucideIcons.chevronRight, size: 16),
+                  ),
+                  const SizedBox(width: 6),
+                  FButton.icon(
+                    variant: .ghost,
+                    size: .sm,
+                    onPress: () => Navigator.of(context).pop(),
+                    child: const Icon(FLucideIcons.x, size: 16),
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: .center,
+                children: [
+                  if (widget.onLoadTwins != null)
                     FButton(
                       variant: .outline,
                       size: .xs,
@@ -418,10 +477,8 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                       onPress: _loadingTwins ? null : _openTwinCompare,
                       child: Text(_loadingTwins ? 'Finding Twins...' : 'Compare Twins'),
                     ),
-                    const SizedBox(width: 6),
-                  ],
                   if (item.mediaType == 'photo') ...[
-                    if (widget.statusCropUrlBuilder != null) ...[
+                    if (widget.statusCropUrlBuilder != null)
                       FButton(
                         variant: .outline,
                         size: .xs,
@@ -436,9 +493,7 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                         ),
                         child: const Text('Crop'),
                       ),
-                      const SizedBox(width: 6),
-                    ],
-                    if (item.isLivePhoto && widget.onExportLiveStill != null) ...[
+                    if (item.isLivePhoto && widget.onExportLiveStill != null)
                       FButton(
                         variant: .outline,
                         size: .xs,
@@ -465,8 +520,6 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                         },
                         child: const Text('Save Still'),
                       ),
-                      const SizedBox(width: 6),
-                    ],
                     FButton(
                       variant: .outline,
                       size: .xs,
@@ -475,25 +528,21 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                       onPress: _analyzing ? null : _analyzeCurrent,
                       child: Text(_analyzing ? 'Analyzing...' : 'AI / OCR'),
                     ),
-                    const SizedBox(width: 6),
-                    if (!_fetchOriginal) ...[
+                    if (!_fetchOriginal)
                       FButton(
                         variant: .outline,
                         size: .xs,
                         mainAxisSize: .min,
                         onPress: () => setState(() => _fetchOriginal = true),
-                        child: const Text('HD Original'),
+                        child: const Text('HD Original (F)'),
                       ),
-                      const SizedBox(width: 6),
-                    ],
                     FButton.icon(
                       variant: .outline,
-                      size: .sm,
+                      size: .xs,
                       semanticsLabel: 'Zoom out',
                       onPress: _zoomScale > 1.05 ? () => _setZoom(_zoomScale - 0.5) : null,
-                      child: const Icon(Icons.zoom_out, size: 16),
+                      child: const Icon(Icons.zoom_out, size: 15),
                     ),
-                    const SizedBox(width: 6),
                     FButton(
                       variant: .outline,
                       size: .xs,
@@ -501,61 +550,53 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                       onPress: _resetZoom,
                       child: Text('${(_zoomScale * 100).round()}%'),
                     ),
-                    const SizedBox(width: 6),
                     FButton.icon(
                       variant: .outline,
-                      size: .sm,
+                      size: .xs,
                       semanticsLabel: 'Zoom in',
                       onPress: _zoomScale < 7.5 ? () => _setZoom(_zoomScale + 0.5) : null,
-                      child: const Icon(Icons.zoom_in, size: 16),
+                      child: const Icon(Icons.zoom_in, size: 15),
                     ),
-                    const SizedBox(width: 10),
                   ] else ...[
                     FButton(
                       variant: .outline,
-                      size: .sm,
+                      size: .xs,
                       mainAxisSize: .min,
-                      prefix: const Icon(FLucideIcons.hardDrive, size: 14),
+                      prefix: const Icon(FLucideIcons.hardDrive, size: 13),
                       onPress: _openVideoRescue,
                       child: const Text('Archive / Shrink'),
                     ),
-                    const SizedBox(width: 6),
                     FButton(
                       variant: _playingVideo ? .secondary : .outline,
-                      size: .sm,
+                      size: .xs,
                       mainAxisSize: .min,
-                      prefix: Icon(_playingVideo ? FLucideIcons.image : Icons.play_arrow, size: 15),
+                      prefix: Icon(_playingVideo ? FLucideIcons.image : Icons.play_arrow, size: 14),
                       onPress: () => setState(() => _playingVideo = !_playingVideo),
-                      child: Text(_playingVideo ? 'Show Storyboard' : 'Play in Browser'),
+                      child: Text(_playingVideo ? 'Show Storyboard' : 'Play Video (Space)'),
                     ),
-                    const SizedBox(width: 10),
                   ],
-                  FButton.icon(
-                    variant: .outline,
-                    size: .sm,
-                    onPress: _index > 0 ? () => _step(-1) : null,
-                    child: const Icon(FLucideIcons.chevronLeft, size: 16),
-                  ),
-                  const SizedBox(width: 6),
-                  FButton.icon(
-                    variant: .outline,
-                    size: .sm,
-                    onPress: _index < widget.items.length - 1 ? () => _step(1) : null,
-                    child: const Icon(FLucideIcons.chevronRight, size: 16),
-                  ),
-                  const SizedBox(width: 8),
-                  FButton.icon(
+                  FButton(
                     variant: .ghost,
-                    size: .sm,
-                    onPress: () => Navigator.of(context).pop(),
-                    child: const Icon(FLucideIcons.x, size: 16),
+                    size: .xs,
+                    mainAxisSize: .min,
+                    prefix: const Icon(FLucideIcons.copy, size: 12),
+                    onPress: () async {
+                      await Clipboard.setData(ClipboardData(text: item.filename));
+                      if (!context.mounted) return;
+                      showFToast(
+                        context: context,
+                        icon: const Icon(FLucideIcons.check),
+                        title: Text('Copied ${item.filename}'),
+                      );
+                    },
+                    child: const Text('Copy Name'),
                   ),
                 ],
               ),
               SizedBox(
                 height: mediaHeight,
                 child: Row(
-                  spacing: 16,
+                  spacing: _showInfo ? 16 : 0,
                   crossAxisAlignment: .stretch,
                   children: [
                     Expanded(
@@ -571,6 +612,7 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                         ),
                       ),
                     ),
+                    if (_showInfo)
                     Expanded(
                       flex: 1,
                       child: SingleChildScrollView(
@@ -593,6 +635,27 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                               Text('Capture & Location', style: typography.body.sm.copyWith(fontWeight: .w600)),
                               if (item.placeName != null)
                                 Text('Place: ${item.placeName}', style: typography.body.xs),
+                              if (item.latitude != null && item.longitude != null)
+                                FTappable(
+                                  onPress: () async {
+                                    final url =
+                                        'https://maps.apple.com/?ll=${item.latitude!.toStringAsFixed(6)},${item.longitude!.toStringAsFixed(6)}';
+                                    await Clipboard.setData(ClipboardData(text: url));
+                                    if (!context.mounted) return;
+                                    showFToast(
+                                      context: context,
+                                      icon: const Icon(FLucideIcons.mapPin),
+                                      title: const Text('Copied Apple Maps link'),
+                                      description: Text(
+                                        '${item.latitude!.toStringAsFixed(4)}, ${item.longitude!.toStringAsFixed(4)}',
+                                      ),
+                                    );
+                                  },
+                                  child: Text(
+                                    'GPS: ${item.latitude!.toStringAsFixed(4)}, ${item.longitude!.toStringAsFixed(4)} (copy Maps link)',
+                                    style: typography.body.xs.copyWith(color: colors.primary),
+                                  ),
+                                ),
                               if (item.cameraModel != null || item.cameraMake != null)
                                 Text(
                                   'Camera: ${[item.cameraMake, item.cameraModel].whereType<String>().join(' ')}',
@@ -656,7 +719,19 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                                 spacing: 6,
                                 runSpacing: 6,
                                 children: [
-                                  for (final alb in item.albums) FBadge(variant: .outline, child: Text(alb)),
+                                  for (final alb in item.albums)
+                                    widget.onFilterAlbum != null
+                                        ? FButton(
+                                            variant: .outline,
+                                            size: .xs,
+                                            mainAxisSize: .min,
+                                            onPress: () {
+                                              Navigator.of(context).pop();
+                                              widget.onFilterAlbum!(alb);
+                                            },
+                                            child: Text(alb),
+                                          )
+                                        : FBadge(variant: .outline, child: Text(alb)),
                                 ],
                               ),
                             ],
@@ -667,10 +742,50 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                                 runSpacing: 6,
                                 children: [
                                   for (final person in item.persons)
-                                    FBadge(variant: .secondary, child: Text(person)),
+                                    widget.onFilterPerson != null
+                                        ? FButton(
+                                            variant: .secondary,
+                                            size: .xs,
+                                            mainAxisSize: .min,
+                                            onPress: () {
+                                              Navigator.of(context).pop();
+                                              widget.onFilterPerson!(person);
+                                            },
+                                            child: Text(person),
+                                          )
+                                        : FBadge(variant: .secondary, child: Text(person)),
                                 ],
                               ),
                             ],
+                            const FDivider(),
+                            Row(
+                              mainAxisAlignment: .spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'UUID: ${item.uuid}',
+                                    maxLines: 1,
+                                    overflow: .ellipsis,
+                                    style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                                  ),
+                                ),
+                                FButton.icon(
+                                  variant: .ghost,
+                                  size: .xs,
+                                  semanticsLabel: 'Copy UUID',
+                                  onPress: () async {
+                                    await Clipboard.setData(ClipboardData(text: item.uuid));
+                                    if (!context.mounted) return;
+                                    showFToast(
+                                      context: context,
+                                      icon: const Icon(FLucideIcons.check),
+                                      title: const Text('Copied photo UUID'),
+                                    );
+                                  },
+                                  child: const Icon(FLucideIcons.copy, size: 12),
+                                ),
+                              ],
+                            ),
                             if (item.visualTags.isNotEmpty || item.faceMetrics.isNotEmpty) ...[
                               Text('Visual & Expression Signals', style: typography.body.sm.copyWith(fontWeight: .w600)),
                               if (item.visualTags.isNotEmpty)
@@ -708,14 +823,15 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                   ],
                 ),
               ),
+              if (hasFilmstrip) _buildFilmstrip(context, colors),
               Row(
                 mainAxisAlignment: .spaceBetween,
                 children: [
                   Expanded(
                     child: Text(
                       item.mediaType == 'photo'
-                          ? 'Double-click/pinch to zoom • F=HD • S=Download • O=Open in Photos • K=Keep • D=Trash • P=Protect • ←/→=Next'
-                          : 'Space/V=Play Video • S=Download • O=Open in Photos • K=Keep • D=Trash • ←/→=Next',
+                          ? 'Double-click/pinch=Zoom • I=Info • F=HD • S=Download • O=Photos • K=Keep • D=Trash • P=Protect • ←/→=Next'
+                          : 'Space/V=Play • I=Info • S=Download • O=Photos • K=Keep • D=Trash • ←/→=Next',
                       style: typography.body.xs.copyWith(color: colors.mutedForeground),
                     ),
                   ),
@@ -827,6 +943,88 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildFilmstrip(BuildContext context, dynamic colors) {
+    const windowRadius = 10;
+    final start = (_index - windowRadius).clamp(0, widget.items.length);
+    final end = (_index + windowRadius + 1).clamp(0, widget.items.length);
+
+    return SizedBox(
+      height: 54,
+      child: Center(
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            mainAxisSize: .min,
+            spacing: 5,
+            children: [
+              for (int i = start; i < end; i++)
+                FTappable(
+                  onPress: () {
+                    if (i == _index) return;
+                    _resetZoom();
+                    setState(() {
+                      _index = i;
+                      _playingVideo = false;
+                      _fetchOriginal = false;
+                    });
+                    _preloadNext();
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 120),
+                    width: i == _index ? 52 : 42,
+                    height: i == _index ? 52 : 42,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: i == _index ? colors.primary : colors.border,
+                        width: i == _index ? 2.5 : 1,
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Stack(
+                      fit: .expand,
+                      children: [
+                        Image.network(
+                          widget.thumbnailUrlBuilder(widget.items[i].uuid),
+                          fit: .cover,
+                          cacheWidth: 120,
+                          errorBuilder: (_, _, _) => ColoredBox(
+                            color: colors.muted,
+                            child: Icon(
+                              widget.items[i].mediaType == 'video'
+                                  ? FLucideIcons.video
+                                  : FLucideIcons.image,
+                              size: 16,
+                              color: colors.mutedForeground,
+                            ),
+                          ),
+                        ),
+                        if (widget.items[i].mediaType == 'video')
+                          Positioned(
+                            right: 2,
+                            bottom: 2,
+                            child: Container(
+                              padding: const EdgeInsets.all(2),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.65),
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                              child: const Icon(Icons.play_arrow, size: 10, color: Colors.white),
+                            ),
+                          ),
+                        if (widget.items[i].triageStatus == 'trash')
+                          const ColoredBox(color: Color(0x55EF4444)),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

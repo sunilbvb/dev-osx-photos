@@ -1179,6 +1179,48 @@ class ApiAndCacheTests(unittest.TestCase):
                     limit=500,
                 )
 
+    def test_favorites_location_video_counts_and_oldest_sort(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "photos_ui.db"
+            cache = LibraryCache(db_path)
+            items = [
+                PhotoItem(
+                    uuid="U1",
+                    filename="fav_place.jpg",
+                    media_type="photo",
+                    date_iso="2023-05-01T10:00:00+00:00",
+                    size_bytes=1_000_000,
+                    is_favorite=True,
+                    latitude=15.49,
+                    longitude=73.82,
+                    place_name="Goa",
+                ),
+                PhotoItem(
+                    uuid="U2",
+                    filename="vid_plain.mov",
+                    media_type="video",
+                    date_iso="2025-02-01T12:00:00+00:00",
+                    size_bytes=5_000_000,
+                ),
+            ]
+            cache.replace_scan(items, source_mode="demo", library_path=None)
+
+            summary = cache.get_summary()
+            self.assertEqual(summary.favorite_count, 1)
+            self.assertEqual(summary.video_count, 1)
+            self.assertEqual(summary.location_count, 1)
+
+            favs, fav_total = cache.list_photos(bucket="all", favorites_only=True)
+            self.assertEqual(fav_total, 1)
+            self.assertEqual(favs[0].uuid, "U1")
+
+            located, loc_total = cache.list_photos(bucket="all", has_location_only=True)
+            self.assertEqual(loc_total, 1)
+            self.assertEqual(located[0].uuid, "U1")
+
+            oldest, _ = cache.list_photos(bucket="all", sort="oldest")
+            self.assertEqual([i.uuid for i in oldest], ["U1", "U2"])
+
 
 if __name__ == "__main__":
     unittest.main()

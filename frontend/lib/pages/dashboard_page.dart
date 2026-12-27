@@ -43,6 +43,8 @@ class DashboardPage extends StatefulWidget {
 class _DashboardPageState extends State<DashboardPage> {
   late final PhotosApiClient _api = widget.apiClient ?? const PhotosApiClient();
   final TextEditingController _searchController = TextEditingController();
+  final TextEditingController _albumSearchController = TextEditingController();
+  String _albumSearchQuery = '';
 
   LibrarySummary _summary = LibrarySummary.empty();
   List<AlbumSummary> _albums = const [];
@@ -61,6 +63,9 @@ class _DashboardPageState extends State<DashboardPage> {
   String? _endDateFilter;
   bool _liveOnly = false;
   bool _nonCameraOnly = false;
+  bool _favoritesOnly = false;
+  bool _hasLocationOnly = false;
+  String _viewMode = 'grid'; // grid | compact | list
   TripSummary? _activeTrip;
   bool _nlSearchActive = false;
   List<String> _nlInterpreted = const [];
@@ -138,6 +143,7 @@ class _DashboardPageState extends State<DashboardPage> {
     _searchDebounce?.cancel();
     _indexPollTimer?.cancel();
     _searchController.dispose();
+    _albumSearchController.dispose();
     super.dispose();
   }
 
@@ -219,6 +225,8 @@ class _DashboardPageState extends State<DashboardPage> {
         year: _selectedYear,
         liveOnly: _liveOnly,
         nonCameraOnly: _nonCameraOnly,
+        favoritesOnly: _favoritesOnly,
+        hasLocationOnly: _hasLocationOnly,
         startDate: _startDateFilter ?? _activeTrip?.startDate,
         endDate: _endDateFilter ?? _activeTrip?.endDate,
         place: _activeTrip?.placeName,
@@ -971,6 +979,8 @@ class _DashboardPageState extends State<DashboardPage> {
             _api.rescueVideo(uuid: item.uuid, destDir: destDir, compress1080p: compress),
         onLoadTwins: (uuid) => _api.getPhotoTwins(uuid),
         onExportLiveStill: _api.exportLiveStill,
+        onFilterAlbum: (album) => _selectFilter(album: album, bucket: 'all', mediaType: 'all'),
+        onFilterPerson: (person) => _selectFilter(person: person, bucket: 'all'),
       ),
     );
   }
@@ -1519,6 +1529,8 @@ class _DashboardPageState extends State<DashboardPage> {
       _endDateFilter != null ||
       _liveOnly ||
       _nonCameraOnly ||
+      _favoritesOnly ||
+      _hasLocationOnly ||
       _activeTrip != null ||
       _triageFilter != 'all' ||
       _nlSearchActive ||
@@ -1540,6 +1552,8 @@ class _DashboardPageState extends State<DashboardPage> {
       _endDateFilter = null;
       _liveOnly = false;
       _nonCameraOnly = false;
+      _favoritesOnly = false;
+      _hasLocationOnly = false;
       _activeTrip = null;
       _triageFilter = 'all';
       _nlSearchActive = false;
@@ -1562,6 +1576,8 @@ class _DashboardPageState extends State<DashboardPage> {
     bool clearDates = false,
     bool? liveOnly,
     bool? nonCameraOnly,
+    bool? favoritesOnly,
+    bool? hasLocationOnly,
     TripSummary? trip,
     bool clearTrip = false,
     String? triageFilter,
@@ -1596,6 +1612,14 @@ class _DashboardPageState extends State<DashboardPage> {
       }
       if (liveOnly != null) _liveOnly = liveOnly;
       if (nonCameraOnly != null) _nonCameraOnly = nonCameraOnly;
+      if (favoritesOnly != null) {
+        _favoritesOnly = favoritesOnly;
+        if (favoritesOnly && bucket == null) _bucket = 'all';
+      }
+      if (hasLocationOnly != null) {
+        _hasLocationOnly = hasLocationOnly;
+        if (hasLocationOnly && bucket == null) _bucket = 'all';
+      }
       if (clearTrip) {
         _activeTrip = null;
       } else if (trip != null) {
@@ -1870,6 +1894,35 @@ class _DashboardPageState extends State<DashboardPage> {
           ],
         ),
         FSidebarGroup(
+          label: const Text('MEDIA TYPES'),
+          children: [
+            FSidebarItem(
+              icon: const Icon(Icons.favorite_border),
+              label: Text('Favorites (${_summary.favoriteCount})'),
+              selected: _activeSection == 'triage' && _favoritesOnly,
+              onPress: () => _selectFilter(favoritesOnly: !_favoritesOnly, bucket: 'all'),
+            ),
+            FSidebarItem(
+              icon: const Icon(FLucideIcons.video),
+              label: Text('Videos (${_summary.videoCount})'),
+              selected: _activeSection == 'triage' && _mediaType == 'video',
+              onPress: () => _selectFilter(mediaType: _mediaType == 'video' ? 'all' : 'video', bucket: 'all'),
+            ),
+            FSidebarItem(
+              icon: const Icon(FLucideIcons.camera),
+              label: Text('Live Photos (${_summary.livePhotoCount})'),
+              selected: _activeSection == 'triage' && _liveOnly,
+              onPress: () => _selectFilter(liveOnly: !_liveOnly, bucket: 'all'),
+            ),
+            FSidebarItem(
+              icon: const Icon(FLucideIcons.mapPin),
+              label: Text('Places / GPS (${_summary.locationCount})'),
+              selected: _activeSection == 'triage' && _hasLocationOnly,
+              onPress: () => _selectFilter(hasLocationOnly: !_hasLocationOnly, bucket: 'all'),
+            ),
+          ],
+        ),
+        FSidebarGroup(
           label: const Text('TRIAGE STATUS'),
           children: [
             _sidebarTriageItem(
@@ -1898,13 +1951,28 @@ class _DashboardPageState extends State<DashboardPage> {
           FSidebarGroup(
             label: Text('APPLE PHOTOS ALBUMS (${_albums.length})'),
             children: [
+              if (_albums.length > 6)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
+                  child: FTextField(
+                    size: .sm,
+                    control: .managed(
+                      controller: _albumSearchController,
+                      onChange: (v) => setState(() => _albumSearchQuery = v.text),
+                    ),
+                    hint: 'Filter albums...',
+                    clearable: (v) => v.text.isNotEmpty,
+                  ),
+                ),
               FSidebarItem(
                 icon: const Icon(FLucideIcons.layers),
                 label: const Text('All Albums'),
                 selected: _selectedAlbum == 'all' && _activeSection == 'triage',
                 onPress: () => _selectFilter(album: 'all'),
               ),
-              for (final alb in _albums)
+              for (final alb in _albums.where((a) =>
+                  _albumSearchQuery.trim().isEmpty ||
+                  a.name.toLowerCase().contains(_albumSearchQuery.trim().toLowerCase())))
                 FSidebarItem(
                   icon: const Icon(FLucideIcons.folder),
                   label: Text('${alb.name} (${alb.totalCount})'),
@@ -2303,40 +2371,69 @@ class _DashboardPageState extends State<DashboardPage> {
                       spacing: 10,
                       children: [
                         Expanded(
-                          child: LayoutBuilder(
-                            builder: (context, constraints) {
-                              final cols = (constraints.maxWidth / 250).floor().clamp(1, 5);
-                              return GridView.builder(
-                                itemCount: _items.length,
-                                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: cols,
-                                  crossAxisSpacing: 12,
-                                  mainAxisSpacing: 12,
-                                  childAspectRatio: 0.78,
+                          child: _viewMode == 'list'
+                              ? ListView.separated(
+                                  itemCount: _items.length,
+                                  separatorBuilder: (_, _) => const SizedBox(height: 6),
+                                  itemBuilder: (context, idx) {
+                                    final item = _items[idx];
+                                    final selected = _selectedUuids.contains(item.uuid);
+                                    return PhotoListRow(
+                                      item: item,
+                                      thumbnailUrl: _api.thumbnailUrl(item.uuid),
+                                      isSelected: selected,
+                                      onToggleSelect: () => setState(() {
+                                        if (selected) {
+                                          _selectedUuids.remove(item.uuid);
+                                        } else {
+                                          _selectedUuids.add(item.uuid);
+                                        }
+                                      }),
+                                      onInspect: () => _openDetailForList(_items, idx),
+                                      onSetTriage: (status) => _setTriage(item.uuid, status),
+                                      onOpenInPhotos: () => _openInPhotos(item.uuid),
+                                    );
+                                  },
+                                )
+                              : LayoutBuilder(
+                                  builder: (context, constraints) {
+                                    final isCompact = _viewMode == 'compact';
+                                    final targetWidth = isCompact ? 148 : 250;
+                                    final cols = (constraints.maxWidth / targetWidth)
+                                        .floor()
+                                        .clamp(isCompact ? 3 : 1, isCompact ? 10 : 5);
+                                    return GridView.builder(
+                                      itemCount: _items.length,
+                                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                                        crossAxisCount: cols,
+                                        crossAxisSpacing: isCompact ? 4 : 12,
+                                        mainAxisSpacing: isCompact ? 4 : 12,
+                                        childAspectRatio: isCompact ? 1.0 : 0.78,
+                                      ),
+                                      itemBuilder: (context, idx) {
+                                        final item = _items[idx];
+                                        final selected = _selectedUuids.contains(item.uuid);
+                                        return PhotoCard(
+                                          item: item,
+                                          thumbnailUrl: _api.thumbnailUrl(item.uuid),
+                                          compact: isCompact,
+                                          selectMode: _selectMode,
+                                          isSelected: selected,
+                                          onToggleSelect: () => setState(() {
+                                            if (selected) {
+                                              _selectedUuids.remove(item.uuid);
+                                            } else {
+                                              _selectedUuids.add(item.uuid);
+                                            }
+                                          }),
+                                          onInspect: () => _openDetailForList(_items, idx),
+                                          onSetTriage: (status) => _setTriage(item.uuid, status),
+                                          onOpenInPhotos: () => _openInPhotos(item.uuid),
+                                        );
+                                      },
+                                    );
+                                  },
                                 ),
-                                itemBuilder: (context, idx) {
-                                  final item = _items[idx];
-                                  final selected = _selectedUuids.contains(item.uuid);
-                                  return PhotoCard(
-                                    item: item,
-                                    thumbnailUrl: _api.thumbnailUrl(item.uuid),
-                                    selectMode: _selectMode,
-                                    isSelected: selected,
-                                    onToggleSelect: () => setState(() {
-                                      if (selected) {
-                                        _selectedUuids.remove(item.uuid);
-                                      } else {
-                                        _selectedUuids.add(item.uuid);
-                                      }
-                                    }),
-                                    onInspect: () => _openDetailForList(_items, idx),
-                                    onSetTriage: (status) => _setTriage(item.uuid, status),
-                                    onOpenInPhotos: () => _openInPhotos(item.uuid),
-                                  );
-                                },
-                              );
-                            },
-                          ),
                         ),
                         if (_totalFiltered > 0 && (!_nlSearchActive || _items.length < _totalFiltered))
                           Row(
@@ -2657,11 +2754,31 @@ class _DashboardPageState extends State<DashboardPage> {
           _mediaChip('photo', 'Photos Only'),
           _mediaChip('video', 'Videos Only'),
           FButton(
+            variant: _favoritesOnly ? .primary : .outline,
+            size: .xs,
+            mainAxisSize: .min,
+            prefix: Icon(
+              _favoritesOnly ? Icons.favorite : Icons.favorite_border,
+              size: 12,
+              color: _favoritesOnly ? null : const Color(0xFFEF4444),
+            ),
+            onPress: () => _selectFilter(favoritesOnly: !_favoritesOnly),
+            child: Text('Favs (${_summary.favoriteCount})'),
+          ),
+          FButton(
             variant: _liveOnly ? .primary : .outline,
             size: .xs,
             mainAxisSize: .min,
             onPress: () => _selectFilter(liveOnly: !_liveOnly),
             child: Text('Live (${_summary.livePhotoCount})'),
+          ),
+          FButton(
+            variant: _hasLocationOnly ? .primary : .outline,
+            size: .xs,
+            mainAxisSize: .min,
+            prefix: const Icon(FLucideIcons.mapPin, size: 12),
+            onPress: () => _selectFilter(hasLocationOnly: !_hasLocationOnly),
+            child: Text('Places (${_summary.locationCount})'),
           ),
           FButton(
             variant: _nonCameraOnly ? .primary : .outline,
@@ -2810,6 +2927,29 @@ class _DashboardPageState extends State<DashboardPage> {
           _sortChip('worst_score', 'Worst First'),
           _sortChip('best_score', 'Best First'),
           _sortChip('newest', 'Newest'),
+          _sortChip('oldest', 'Oldest'),
+          const SizedBox(width: 8),
+          FButton.icon(
+            variant: _viewMode == 'grid' ? .primary : .outline,
+            size: .xs,
+            semanticsLabel: 'Comfortable Grid',
+            onPress: () => setState(() => _viewMode = 'grid'),
+            child: const Icon(Icons.grid_view, size: 14),
+          ),
+          FButton.icon(
+            variant: _viewMode == 'compact' ? .primary : .outline,
+            size: .xs,
+            semanticsLabel: 'Compact Photos Wall',
+            onPress: () => setState(() => _viewMode = 'compact'),
+            child: const Icon(Icons.apps, size: 14),
+          ),
+          FButton.icon(
+            variant: _viewMode == 'list' ? .primary : .outline,
+            size: .xs,
+            semanticsLabel: 'List View',
+            onPress: () => setState(() => _viewMode = 'list'),
+            child: const Icon(Icons.view_list, size: 14),
+          ),
           if (_qualityTier == 'worst' && _items.isNotEmpty)
             FButton(
               variant: .destructive,
@@ -2823,8 +2963,100 @@ class _DashboardPageState extends State<DashboardPage> {
             ),
         ],
       ),
+      if (_hasActiveFilters) _buildActiveFilterChips(context),
     ],
   );
+
+  Widget _buildActiveFilterChips(BuildContext context) {
+    final chips = <Widget>[];
+    void addChip(String label, VoidCallback onRemove) {
+      chips.add(
+        FButton(
+          variant: .secondary,
+          size: .xs,
+          mainAxisSize: .min,
+          prefix: const Icon(FLucideIcons.x, size: 11),
+          onPress: onRemove,
+          child: Text(label),
+        ),
+      );
+    }
+
+    if (_bucket != 'all') {
+      addChip('Queue: ${bucketTitle(_bucket)}', () => _selectFilter(bucket: 'all'));
+    }
+    if (_qualityTier != 'all') {
+      addChip('Tier: ${qualityTierLabel(_qualityTier)}', () => _selectFilter(qualityTier: 'all'));
+    }
+    if (_mediaType != 'all') {
+      addChip(_mediaType == 'photo' ? 'Photos Only' : 'Videos Only', () => _selectFilter(mediaType: 'all'));
+    }
+    if (_favoritesOnly) {
+      addChip('Favorites', () => _selectFilter(favoritesOnly: false));
+    }
+    if (_liveOnly) {
+      addChip('Live Photos', () => _selectFilter(liveOnly: false));
+    }
+    if (_hasLocationOnly) {
+      addChip('Has Location', () => _selectFilter(hasLocationOnly: false));
+    }
+    if (_nonCameraOnly) {
+      addChip('No EXIF', () => _selectFilter(nonCameraOnly: false));
+    }
+    if (_selectedAlbum != 'all') {
+      addChip('Album: $_selectedAlbum', () => _selectFilter(album: 'all'));
+    }
+    if (_selectedPerson != 'all') {
+      addChip('Person: $_selectedPerson', () => _selectFilter(person: 'all'));
+    }
+    if (_selectedYear != 'all') {
+      addChip('Year: $_selectedYear', () => _selectFilter(year: 'all'));
+    }
+    if (_startDateFilter != null || _endDateFilter != null) {
+      addChip('Date: ${_startDateFilter ?? '..'}→${_endDateFilter ?? '..'}', () => _selectFilter(clearDates: true));
+    }
+    if (_activeTrip != null) {
+      addChip('Trip: ${_activeTrip!.title}', () => _selectFilter(clearTrip: true));
+    }
+    if (_triageFilter != 'all') {
+      addChip('Status: $_triageFilter', () => _selectFilter(triageFilter: 'all'));
+    }
+    if (_searchQuery.trim().isNotEmpty) {
+      addChip('Search: "${_searchQuery.trim()}"', () {
+        _searchController.clear();
+        setState(() {
+          _searchQuery = '';
+          _nlSearchActive = false;
+          _nlInterpreted = const [];
+        });
+        _fetchPhotos();
+      });
+    }
+    if (_sort != 'roi') {
+      addChip('Sort: $_sort', () {
+        setState(() => _sort = 'roi');
+        _fetchPhotos();
+      });
+    }
+
+    if (chips.isEmpty) return const SizedBox.shrink();
+
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      crossAxisAlignment: .center,
+      children: [
+        Text(
+          'Active:',
+          style: context.theme.typography.body.xs.copyWith(
+            color: context.theme.colors.mutedForeground,
+            fontWeight: .w600,
+          ),
+        ),
+        ...chips,
+      ],
+    );
+  }
 
   Widget _mediaChip(String value, String label) => FButton(
     variant: _mediaType == value ? .primary : .outline,

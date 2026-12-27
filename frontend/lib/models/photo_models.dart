@@ -40,6 +40,8 @@ class PhotoItem {
   final String? cameraMake;
   final String? cameraModel;
   final String? placeName;
+  final double? latitude;
+  final double? longitude;
   final List<String> albums;
   final List<String> persons;
   final List<String> labels;
@@ -75,6 +77,8 @@ class PhotoItem {
     this.cameraMake,
     this.cameraModel,
     this.placeName,
+    this.latitude,
+    this.longitude,
     required this.albums,
     required this.persons,
     required this.labels,
@@ -111,6 +115,8 @@ class PhotoItem {
     cameraMake: json['camera_make'] as String?,
     cameraModel: json['camera_model'] as String?,
     placeName: json['place_name'] as String?,
+    latitude: (json['latitude'] as num?)?.toDouble(),
+    longitude: (json['longitude'] as num?)?.toDouble(),
     albums: _stringList(json['albums']),
     persons: _stringList(json['persons']),
     labels: _stringList(json['labels']),
@@ -157,6 +163,8 @@ class PhotoItem {
     cameraMake: cameraMake,
     cameraModel: cameraModel,
     placeName: placeName,
+    latitude: latitude,
+    longitude: longitude,
     albums: albums,
     persons: persons,
     labels: labels,
@@ -282,6 +290,9 @@ class LibrarySummary {
   final int livePhotoCount;
   final int liveVideoBytes;
   final int nonCameraCount;
+  final int favoriteCount;
+  final int videoCount;
+  final int locationCount;
   final List<BucketStats> buckets;
   final List<TierStats> tiers;
 
@@ -300,6 +311,9 @@ class LibrarySummary {
     this.livePhotoCount = 0,
     this.liveVideoBytes = 0,
     this.nonCameraCount = 0,
+    this.favoriteCount = 0,
+    this.videoCount = 0,
+    this.locationCount = 0,
     required this.buckets,
     this.tiers = const [],
   });
@@ -332,6 +346,9 @@ class LibrarySummary {
     livePhotoCount: (json['live_photo_count'] as num?)?.toInt() ?? 0,
     liveVideoBytes: (json['live_video_bytes'] as num?)?.toInt() ?? 0,
     nonCameraCount: (json['non_camera_count'] as num?)?.toInt() ?? 0,
+    favoriteCount: (json['favorite_count'] as num?)?.toInt() ?? 0,
+    videoCount: (json['video_count'] as num?)?.toInt() ?? 0,
+    locationCount: (json['location_count'] as num?)?.toInt() ?? 0,
     buckets: (json['buckets'] as List? ?? const [])
         .map((e) => BucketStats.fromJson(e as Map<String, dynamic>))
         .toList(),
