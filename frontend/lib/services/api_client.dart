@@ -101,6 +101,10 @@ class PhotosApiClient {
     bool nonCameraOnly = false,
     bool favoritesOnly = false,
     bool hasLocationOnly = false,
+    bool missingLocationOnly = false,
+    bool unAlbumedOnly = false,
+    bool noPeopleOnly = false,
+    bool noDateOnly = false,
     String? startDate,
     String? endDate,
     String? place,
@@ -121,6 +125,10 @@ class PhotosApiClient {
       if (nonCameraOnly) 'non_camera_only': 'true',
       if (favoritesOnly) 'favorites_only': 'true',
       if (hasLocationOnly) 'has_location_only': 'true',
+      if (missingLocationOnly) 'missing_location_only': 'true',
+      if (unAlbumedOnly) 'un_albumed_only': 'true',
+      if (noPeopleOnly) 'no_people_only': 'true',
+      if (noDateOnly) 'no_date_only': 'true',
       if (startDate != null && startDate.isNotEmpty) 'start_date': startDate,
       if (endDate != null && endDate.isNotEmpty) 'end_date': endDate,
       if (place != null && place.isNotEmpty) 'place': place,
@@ -742,6 +750,107 @@ class PhotosApiClient {
       },
     );
     return VisualIndexOutcome.fromJson(json);
+  }
+
+  String videoFrameUrl(String uuid, double timestampSec) =>
+      '$baseUrl/api/photos/$uuid/frame?timestamp_sec=${timestampSec.toStringAsFixed(2)}';
+
+  Future<AppPreferences> getPreferences() async {
+    final json = await _requestJson('GET', '/api/settings');
+    return AppPreferences.fromJson(json);
+  }
+
+  Future<AppPreferences> updatePreferences({
+    bool? skipDeleteConfirm,
+    String? viewMode,
+    String? defaultSort,
+    bool? showInfoPanel,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/settings',
+      body: {
+        'skip_delete_confirm': ?skipDeleteConfirm,
+        'view_mode': ?viewMode,
+        'default_sort': ?defaultSort,
+        'show_info_panel': ?showInfoPanel,
+      },
+    );
+    return AppPreferences.fromJson(json);
+  }
+
+  Future<List<SmartAlbum>> listSmartAlbums() async {
+    final json = await _requestJson('GET', '/api/smart-albums');
+    return (json['albums'] as List? ?? const [])
+        .map((e) => SmartAlbum.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<SmartAlbum> createSmartAlbum({
+    required String name,
+    required Map<String, dynamic> filters,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/smart-albums',
+      body: {'name': name, 'filters': filters},
+    );
+    return SmartAlbum.fromJson(json);
+  }
+
+  Future<void> deleteSmartAlbum(int id) async {
+    await _requestJson('DELETE', '/api/smart-albums/$id');
+  }
+
+  Future<SpaceImpactOutcome> getDeleteImpact({List<String> uuids = const []}) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/delete/impact',
+      body: {'uuids': uuids},
+    );
+    return SpaceImpactOutcome.fromJson(json);
+  }
+
+  Future<MapClustersOutcome> getMapClusters({int limit = 80}) async {
+    final json = await _requestJson('GET', '/api/places/map?limit=$limit');
+    return MapClustersOutcome.fromJson(json);
+  }
+
+  Future<PhotoAdjustOutcome> adjustPhoto({
+    required String uuid,
+    required String action,
+    double angleDeg = 0.0,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/photos/$uuid/adjust',
+      body: {'action': action, 'angle_deg': angleDeg},
+    );
+    return PhotoAdjustOutcome.fromJson(json);
+  }
+
+  Future<VideoFrameOutcome> grabVideoFrame({
+    required String uuid,
+    required double timestampSec,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/photos/$uuid/grab-frame',
+      body: {'timestamp_sec': timestampSec},
+    );
+    return VideoFrameOutcome.fromJson(json);
+  }
+
+  Future<void> downloadSelectedZip(List<String> uuids) async {
+    final res = await sendHttpRequest(
+      method: 'POST',
+      url: '$baseUrl/api/export/zip',
+      headers: const {'Content-Type': 'application/json'},
+      body: jsonEncode({'uuids': uuids, 'limit': uuids.length.clamp(1, 200)}),
+    );
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw ApiException('ZIP export failed (${res.statusCode})');
+    }
   }
 
   Future<Map<String, dynamic>> _requestJson(

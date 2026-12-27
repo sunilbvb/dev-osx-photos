@@ -6,8 +6,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/photo_models.dart';
 import '../services/pinch_zoom_bridge.dart';
+import 'slideshow_dialog.dart';
 import 'status_crop_dialog.dart';
 import 'twin_compare_dialog.dart';
+import 'video_frame_dialog.dart';
 import 'video_player_view.dart';
 import 'video_rescue_dialog.dart';
 
@@ -31,8 +33,13 @@ class PhotoDetailDialog extends StatefulWidget {
       onRescueVideo;
   final Future<TwinCompareOutcome> Function(String uuid)? onLoadTwins;
   final Future<String> Function(String uuid)? onExportLiveStill;
+  final Future<PhotoAdjustOutcome> Function(String uuid, String action)? onAdjustPhoto;
+  final String Function(String uuid, double timestampSec)? framePreviewUrlBuilder;
+  final Future<VideoFrameOutcome> Function(String uuid, double timestampSec)? onGrabVideoFrame;
   final ValueChanged<String>? onFilterAlbum;
   final ValueChanged<String>? onFilterPerson;
+  final bool initialShowInfo;
+  final ValueChanged<bool>? onToggleShowInfo;
 
   const PhotoDetailDialog({
     required this.items,
@@ -53,8 +60,13 @@ class PhotoDetailDialog extends StatefulWidget {
     required this.onRescueVideo,
     this.onLoadTwins,
     this.onExportLiveStill,
+    this.onAdjustPhoto,
+    this.framePreviewUrlBuilder,
+    this.onGrabVideoFrame,
     this.onFilterAlbum,
     this.onFilterPerson,
+    this.initialShowInfo = true,
+    this.onToggleShowInfo,
     super.key,
   });
 
@@ -72,7 +84,7 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
   double _zoomScale = 1.0;
   bool _playingVideo = false;
   bool _fetchOriginal = false;
-  bool _showInfo = true;
+  late bool _showInfo = widget.initialShowInfo;
   bool _analyzing = false;
   bool _loadingTwins = false;
   int _lastPreloadedIndex = -1;
@@ -334,6 +346,7 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
     }
     if (key == LogicalKeyboardKey.keyI) {
       setState(() => _showInfo = !_showInfo);
+      widget.onToggleShowInfo?.call(_showInfo);
       return .handled;
     }
     if ((key == LogicalKeyboardKey.space || key == LogicalKeyboardKey.keyV) &&
@@ -437,7 +450,10 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                     variant: _showInfo ? .secondary : .outline,
                     size: .sm,
                     semanticsLabel: 'Toggle info panel (I)',
-                    onPress: () => setState(() => _showInfo = !_showInfo),
+                    onPress: () {
+                      setState(() => _showInfo = !_showInfo);
+                      widget.onToggleShowInfo?.call(_showInfo);
+                    },
                     child: const Icon(FLucideIcons.info, size: 15),
                   ),
                   const SizedBox(width: 6),
@@ -557,6 +573,30 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                       onPress: _zoomScale < 7.5 ? () => _setZoom(_zoomScale + 0.5) : null,
                       child: const Icon(Icons.zoom_in, size: 15),
                     ),
+                    if (widget.onAdjustPhoto != null) ...[
+                      FButton.icon(
+                        variant: .outline,
+                        size: .xs,
+                        semanticsLabel: 'Rotate left 90°',
+                        onPress: () => _runAdjust(context, item.uuid, 'rotate_left'),
+                        child: const Icon(Icons.rotate_left, size: 14),
+                      ),
+                      FButton.icon(
+                        variant: .outline,
+                        size: .xs,
+                        semanticsLabel: 'Rotate right 90°',
+                        onPress: () => _runAdjust(context, item.uuid, 'rotate_right'),
+                        child: const Icon(Icons.rotate_right, size: 14),
+                      ),
+                      FButton(
+                        variant: .outline,
+                        size: .xs,
+                        mainAxisSize: .min,
+                        prefix: const Icon(FLucideIcons.wandSparkles, size: 12),
+                        onPress: () => _runAdjust(context, item.uuid, 'auto_enhance'),
+                        child: const Text('Enhance Copy'),
+                      ),
+                    ],
                   ] else ...[
                     FButton(
                       variant: .outline,
@@ -566,6 +606,22 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                       onPress: _openVideoRescue,
                       child: const Text('Archive / Shrink'),
                     ),
+                    if (widget.framePreviewUrlBuilder != null && widget.onGrabVideoFrame != null)
+                      FButton(
+                        variant: .outline,
+                        size: .xs,
+                        mainAxisSize: .min,
+                        prefix: const Icon(FLucideIcons.camera, size: 13),
+                        onPress: () => showFDialog<void>(
+                          context: context,
+                          builder: (ctx, _, _) => VideoFrameDialog(
+                            item: item,
+                            framePreviewUrlBuilder: widget.framePreviewUrlBuilder!,
+                            onGrabFrame: (sec) => widget.onGrabVideoFrame!(item.uuid, sec),
+                          ),
+                        ),
+                        child: const Text('Grab Frame'),
+                      ),
                     FButton(
                       variant: _playingVideo ? .secondary : .outline,
                       size: .xs,
@@ -575,6 +631,23 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                       child: Text(_playingVideo ? 'Show Storyboard' : 'Play Video (Space)'),
                     ),
                   ],
+                  FButton(
+                    variant: .ghost,
+                    size: .xs,
+                    mainAxisSize: .min,
+                    prefix: const Icon(Icons.slideshow, size: 14),
+                    onPress: () => showFDialog<void>(
+                      context: context,
+                      builder: (ctx, _, _) => SlideshowDialog(
+                        items: widget.items,
+                        initialIndex: _index,
+                        title: 'Current View',
+                        fullImageUrlBuilder: widget.fullImageUrlBuilder,
+                        thumbnailUrlBuilder: widget.thumbnailUrlBuilder,
+                      ),
+                    ),
+                    child: const Text('Slideshow'),
+                  ),
                   FButton(
                     variant: .ghost,
                     size: .xs,
@@ -1026,6 +1099,28 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
         ),
       ),
     );
+  }
+
+  Future<void> _runAdjust(BuildContext context, String uuid, String action) async {
+    try {
+      final res = await widget.onAdjustPhoto!(uuid, action);
+      if (!context.mounted) return;
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.check),
+        title: const Text('Saved adjusted copy'),
+        description: Text(res.message),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        icon: const Icon(FLucideIcons.circleAlert),
+        title: const Text('Adjustment failed'),
+        description: Text(e.toString()),
+      );
+    }
   }
 
   Widget _scoreRow(BuildContext context, String label, double? value) {

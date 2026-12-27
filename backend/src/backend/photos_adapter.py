@@ -952,3 +952,52 @@ def get_local_upload_media_response(raw_path: str) -> tuple[str, Path | bytes, s
 
     jpeg_bytes = get_local_upload_preview_jpeg(str(src), max_edge=2400)
     return "bytes", jpeg_bytes, "image/jpeg", f"{src.stem}.jpg"
+
+
+def adjust_photo_copy(
+    item: PhotoItem,
+    *,
+    source_mode: str,
+    action: str,
+    angle_deg: float = 0.0,
+    dest_dir: Path | None = None,
+) -> tuple[str, int, int, str]:
+    """Apply a non-destructive edit (rotate, straighten, auto-enhance) to a saved JPEG copy."""
+    from PIL import ImageEnhance, ImageOps
+
+    raw = get_full_image_jpeg(item, source_mode, download=False)
+    img = Image.open(io.BytesIO(raw))
+    img = ImageOps.exif_transpose(img).convert("RGB")
+
+    if action == "rotate_left":
+        img = img.rotate(90, expand=True)
+        suffix = "rotL"
+        label = "Rotated 90° left"
+    elif action == "rotate_right":
+        img = img.rotate(-90, expand=True)
+        suffix = "rotR"
+        label = "Rotated 90° right"
+    elif action == "straighten":
+        img = img.rotate(angle_deg, resample=Image.Resampling.BICUBIC, expand=False)
+        suffix = f"straight_{int(round(angle_deg))}"
+        label = f"Straightened ({angle_deg:+.1f}°)"
+    elif action == "auto_enhance":
+        img = ImageOps.autocontrast(img, cutoff=1)
+        img = ImageEnhance.Color(img).enhance(1.08)
+        img = ImageEnhance.Sharpness(img).enhance(1.15)
+        suffix = "enhanced"
+        label = "Auto-enhanced (contrast, color & sharpness)"
+    else:
+        raise ValueError(f"Unsupported adjustment action: {action}")
+
+    target_dir = dest_dir or (Path.home() / "Downloads" / "dev-osx-photos-adjusted")
+    target_dir.mkdir(parents=True, exist_ok=True)
+    stem = Path(item.filename).stem
+    out_path = target_dir / f"{stem}_{suffix}.jpg"
+    idx = 1
+    while out_path.exists():
+        out_path = target_dir / f"{stem}_{suffix}_{idx}.jpg"
+        idx += 1
+
+    img.save(out_path, format="JPEG", quality=92)
+    return str(out_path), img.width, img.height, f"{label} → saved to {out_path}"

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -588,6 +589,22 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
                     onPress: _checking ? null : () => _scanFolder(preset.$2),
                     child: Text(preset.$1),
                   ),
+                FButton(
+                  variant: .secondary,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  prefix: const Icon(FLucideIcons.clipboardPaste, size: 12),
+                  onPress: _checking
+                      ? null
+                      : () async {
+                          final data = await Clipboard.getData('text/plain');
+                          final pasted = data?.text?.trim() ?? '';
+                          if (pasted.isEmpty) return;
+                          _folderController.text = pasted;
+                          _scanFolder(pasted);
+                        },
+                  child: const Text('Paste Path'),
+                ),
               ],
             ),
             FTappable(

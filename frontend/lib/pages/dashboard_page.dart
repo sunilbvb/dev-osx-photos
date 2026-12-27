@@ -14,15 +14,18 @@ import '../widgets/clusters_view.dart';
 import '../widgets/command_palette_dialog.dart';
 import '../widgets/delete_photos_dialog.dart';
 import '../widgets/discover_backup_view.dart';
+import '../widgets/multi_compare_dialog.dart';
 import '../widgets/people_faces_view.dart';
 import '../widgets/photo_card.dart';
 import '../widgets/photo_detail_dialog.dart';
 import '../widgets/shortcuts_dialog.dart';
+import '../widgets/slideshow_dialog.dart';
 import '../widgets/stage_album_dialog.dart';
 import '../widgets/status_crop_dialog.dart';
 import '../widgets/studio_view.dart';
 import '../widgets/thresholds_dialog.dart';
 import '../widgets/upload_photos_view.dart';
+import '../widgets/world_map_view.dart';
 
 class DashboardPage extends StatefulWidget {
   final ThemeMode themeMode;
@@ -65,7 +68,20 @@ class _DashboardPageState extends State<DashboardPage> {
   bool _nonCameraOnly = false;
   bool _favoritesOnly = false;
   bool _hasLocationOnly = false;
+  bool _missingLocationOnly = false;
+  bool _unAlbumedOnly = false;
+  bool _noPeopleOnly = false;
+  bool _noDateOnly = false;
   String _viewMode = 'grid'; // grid | compact | list
+  bool _showInfoPanel = true;
+  int? _lastSelectedIndex;
+  int _sessionReviewedCount = 0;
+  int _sessionTrashBytes = 0;
+  List<SmartAlbum> _smartAlbums = const [];
+  MapClustersOutcome? _mapData;
+  bool _mapLoading = false;
+  SpaceImpactOutcome? _spaceImpact;
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   TripSummary? _activeTrip;
   bool _nlSearchActive = false;
   List<String> _nlInterpreted = const [];
@@ -157,7 +173,18 @@ class _DashboardPageState extends State<DashboardPage> {
       if (!mounted) return;
       _summary = summary;
       try {
-        _skipDeleteConfirm = await _api.getSkipDeleteConfirm();
+        final prefs = await _api.getPreferences();
+        _skipDeleteConfirm = prefs.skipDeleteConfirm;
+        if (prefs.viewMode == 'grid' ||
+            prefs.viewMode == 'compact' ||
+            prefs.viewMode == 'list') {
+          _viewMode = prefs.viewMode;
+        }
+        _sort = prefs.defaultSort;
+        _showInfoPanel = prefs.showInfoPanel;
+      } catch (_) {}
+      try {
+        _smartAlbums = await _api.listSmartAlbums();
       } catch (_) {}
       if (!mounted) return;
       if (summary.sourceMode != 'unscanned') {
@@ -227,6 +254,10 @@ class _DashboardPageState extends State<DashboardPage> {
         nonCameraOnly: _nonCameraOnly,
         favoritesOnly: _favoritesOnly,
         hasLocationOnly: _hasLocationOnly,
+        missingLocationOnly: _missingLocationOnly,
+        unAlbumedOnly: _unAlbumedOnly,
+        noPeopleOnly: _noPeopleOnly,
+        noDateOnly: _noDateOnly,
         startDate: _startDateFilter ?? _activeTrip?.startDate,
         endDate: _endDateFilter ?? _activeTrip?.endDate,
         place: _activeTrip?.placeName,
@@ -680,6 +711,14 @@ class _DashboardPageState extends State<DashboardPage> {
       final changed = uuids.toSet();
       setState(() {
         _summary = updatedSummary;
+        _sessionReviewedCount += uuids.length;
+        if (status == 'trash') {
+          for (final it in _items) {
+            if (changed.contains(it.uuid) && it.triageStatus != 'trash') {
+              _sessionTrashBytes += it.sizeBytes;
+            }
+          }
+        }
         _items = _items
             .map((item) => changed.contains(item.uuid) ? item.copyWith(triageStatus: status) : item)
             .toList();
@@ -979,6 +1018,14 @@ class _DashboardPageState extends State<DashboardPage> {
             _api.rescueVideo(uuid: item.uuid, destDir: destDir, compress1080p: compress),
         onLoadTwins: (uuid) => _api.getPhotoTwins(uuid),
         onExportLiveStill: _api.exportLiveStill,
+        onAdjustPhoto: (uuid, action) => _api.adjustPhoto(uuid: uuid, action: action),
+        framePreviewUrlBuilder: _api.videoFrameUrl,
+        onGrabVideoFrame: (uuid, sec) => _api.grabVideoFrame(uuid: uuid, timestampSec: sec),
+        initialShowInfo: _showInfoPanel,
+        onToggleShowInfo: (val) {
+          _showInfoPanel = val;
+          _api.updatePreferences(showInfoPanel: val).catchError((_) => const AppPreferences());
+        },
         onFilterAlbum: (album) => _selectFilter(album: album, bucket: 'all', mediaType: 'all'),
         onFilterPerson: (person) => _selectFilter(person: person, bucket: 'all'),
       ),
@@ -1186,7 +1233,214 @@ class _DashboardPageState extends State<DashboardPage> {
       _fetchStudioData();
     } else if (section == 'people' && _summary.sourceMode != 'unscanned') {
       _fetchPeopleGallery();
+    } else if (section == 'map' && _summary.sourceMode != 'unscanned') {
+      _fetchMapData();
     }
+  }
+
+  Future<void> _fetchMapData() async {
+    setState(() => _mapLoading = true);
+    try {
+      final res = await _api.getMapClusters(limit: 120);
+      if (!mounted) return;
+      setState(() {
+        _mapData = res;
+        _mapLoading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _mapLoading = false);
+    }
+  }
+
+  Future<void> _refreshSpaceImpact() async {
+    final selected = _selectedUuids.toList();
+    if (selected.isEmpty) {
+      if (_spaceImpact != null) setState(() => _spaceImpact = null);
+      return;
+    }
+    try {
+      final impact = await _api.getDeleteImpact(uuids: selected);
+      if (!mounted) return;
+      setState(() => _spaceImpact = impact);
+    } catch (_) {}
+  }
+
+  void _toggleSelectionAt(int idx) {
+    final item = _items[idx];
+    final pressed = HardwareKeyboard.instance;
+    final isShift = pressed.isShiftPressed;
+    setState(() {
+      if (isShift && _lastSelectedIndex != null) {
+        final lo = _lastSelectedIndex! < idx ? _lastSelectedIndex! : idx;
+        final hi = _lastSelectedIndex! > idx ? _lastSelectedIndex! : idx;
+        for (int i = lo; i <= hi; i++) {
+          _selectedUuids.add(_items[i].uuid);
+        }
+      } else if (_selectedUuids.contains(item.uuid)) {
+        _selectedUuids.remove(item.uuid);
+      } else {
+        _selectedUuids.add(item.uuid);
+      }
+      _lastSelectedIndex = idx;
+    });
+    _refreshSpaceImpact();
+  }
+
+  Map<String, dynamic> _currentFiltersMap() => {
+    'bucket': _bucket,
+    'quality_tier': _qualityTier,
+    'media_type': _mediaType,
+    'album': _selectedAlbum,
+    'person': _selectedPerson,
+    'year': _selectedYear,
+    'live_only': _liveOnly,
+    'non_camera_only': _nonCameraOnly,
+    'favorites_only': _favoritesOnly,
+    'has_location_only': _hasLocationOnly,
+    'missing_location_only': _missingLocationOnly,
+    'un_albumed_only': _unAlbumedOnly,
+    'no_people_only': _noPeopleOnly,
+    'no_date_only': _noDateOnly,
+    'triage_status': _triageFilter,
+    'sort': _sort,
+    if (_startDateFilter != null) 'start_date': _startDateFilter,
+    if (_endDateFilter != null) 'end_date': _endDateFilter,
+    if (_searchQuery.trim().isNotEmpty) 'search': _searchQuery.trim(),
+  };
+
+  void _applySmartAlbum(SmartAlbum alb) {
+    final f = alb.filters;
+    _searchController.text = (f['search'] as String?) ?? '';
+    setState(() {
+      _activeSection = 'triage';
+      _bucket = (f['bucket'] as String?) ?? 'all';
+      _qualityTier = (f['quality_tier'] as String?) ?? 'all';
+      _mediaType = (f['media_type'] as String?) ?? 'all';
+      _selectedAlbum = (f['album'] as String?) ?? 'all';
+      _selectedPerson = (f['person'] as String?) ?? 'all';
+      _selectedYear = (f['year'] as String?) ?? 'all';
+      _liveOnly = f['live_only'] as bool? ?? false;
+      _nonCameraOnly = f['non_camera_only'] as bool? ?? false;
+      _favoritesOnly = f['favorites_only'] as bool? ?? false;
+      _hasLocationOnly = f['has_location_only'] as bool? ?? false;
+      _missingLocationOnly = f['missing_location_only'] as bool? ?? false;
+      _unAlbumedOnly = f['un_albumed_only'] as bool? ?? false;
+      _noPeopleOnly = f['no_people_only'] as bool? ?? false;
+      _noDateOnly = f['no_date_only'] as bool? ?? false;
+      _triageFilter = (f['triage_status'] as String?) ?? 'all';
+      _sort = (f['sort'] as String?) ?? 'roi';
+      _startDateFilter = f['start_date'] as String?;
+      _endDateFilter = f['end_date'] as String?;
+      _searchQuery = (f['search'] as String?) ?? '';
+      _nlSearchActive = false;
+      _nlInterpreted = const [];
+    });
+    _fetchPhotos();
+  }
+
+  Future<void> _saveCurrentAsSmartAlbum() async {
+    final ctrl = TextEditingController();
+    showFDialog<void>(
+      context: context,
+      builder: (ctx, _, _) => FDialog(
+        constraints: const BoxConstraints(minWidth: 360, maxWidth: 460),
+        builder: (context, _) => Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: .min,
+            crossAxisAlignment: .stretch,
+            spacing: 12,
+            children: [
+              Text('Save as Smart Album', style: context.theme.typography.display.sm.copyWith(fontWeight: .w600)),
+              FTextField(
+                control: .managed(controller: ctrl),
+                label: const Text('Smart Album Name'),
+                hint: 'e.g. Heavy Videos > 100 MB',
+              ),
+              Row(
+                mainAxisAlignment: .end,
+                spacing: 8,
+                children: [
+                  FButton(
+                    variant: .outline,
+                    size: .sm,
+                    mainAxisSize: .min,
+                    onPress: () => Navigator.of(ctx).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                  FButton(
+                    variant: .primary,
+                    size: .sm,
+                    mainAxisSize: .min,
+                    onPress: () async {
+                      final name = ctrl.text.trim();
+                      if (name.isEmpty) return;
+                      Navigator.of(ctx).pop();
+                      try {
+                        final created = await _api.createSmartAlbum(
+                          name: name,
+                          filters: _currentFiltersMap(),
+                        );
+                        if (!mounted) return;
+                        setState(() => _smartAlbums = [created, ..._smartAlbums]);
+                        showFToast(
+                          context: this.context,
+                          icon: const Icon(FLucideIcons.bookmarkPlus),
+                          title: Text('Pinned Smart Album "${created.name}"'),
+                        );
+                      } catch (e) {
+                        if (!mounted) return;
+                        showFToast(
+                          context: this.context,
+                          variant: .destructive,
+                          title: const Text('Could not save Smart Album'),
+                          description: Text(e.toString()),
+                        );
+                      }
+                    },
+                    child: const Text('Pin Smart Album'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openMultiCompare() {
+    final selected = _items.where((i) => _selectedUuids.contains(i.uuid)).take(4).toList();
+    if (selected.length < 2) {
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.info),
+        title: const Text('Select 2 to 4 items to compare side by side'),
+      );
+      return;
+    }
+    showFDialog<void>(
+      context: context,
+      builder: (ctx, _, _) => MultiCompareDialog(
+        items: selected,
+        fullImageUrlBuilder: _api.fullImageUrl,
+        thumbnailUrlBuilder: _api.thumbnailUrl,
+        onSetTriage: _setTriage,
+      ),
+    );
+  }
+
+  void _openSlideshow() {
+    if (_items.isEmpty) return;
+    showFDialog<void>(
+      context: context,
+      builder: (ctx, _, _) => SlideshowDialog(
+        items: _items,
+        title: _selectedAlbum != 'all' ? _selectedAlbum : bucketTitle(_bucket),
+        fullImageUrlBuilder: _api.fullImageUrl,
+        thumbnailUrlBuilder: _api.thumbnailUrl,
+      ),
+    );
   }
 
   Future<void> _fetchPeopleGallery({bool? includeUnknown}) async {
@@ -1531,6 +1785,10 @@ class _DashboardPageState extends State<DashboardPage> {
       _nonCameraOnly ||
       _favoritesOnly ||
       _hasLocationOnly ||
+      _missingLocationOnly ||
+      _unAlbumedOnly ||
+      _noPeopleOnly ||
+      _noDateOnly ||
       _activeTrip != null ||
       _triageFilter != 'all' ||
       _nlSearchActive ||
@@ -1554,6 +1812,10 @@ class _DashboardPageState extends State<DashboardPage> {
       _nonCameraOnly = false;
       _favoritesOnly = false;
       _hasLocationOnly = false;
+      _missingLocationOnly = false;
+      _unAlbumedOnly = false;
+      _noPeopleOnly = false;
+      _noDateOnly = false;
       _activeTrip = null;
       _triageFilter = 'all';
       _nlSearchActive = false;
@@ -1578,6 +1840,10 @@ class _DashboardPageState extends State<DashboardPage> {
     bool? nonCameraOnly,
     bool? favoritesOnly,
     bool? hasLocationOnly,
+    bool? missingLocationOnly,
+    bool? unAlbumedOnly,
+    bool? noPeopleOnly,
+    bool? noDateOnly,
     TripSummary? trip,
     bool clearTrip = false,
     String? triageFilter,
@@ -1619,6 +1885,22 @@ class _DashboardPageState extends State<DashboardPage> {
       if (hasLocationOnly != null) {
         _hasLocationOnly = hasLocationOnly;
         if (hasLocationOnly && bucket == null) _bucket = 'all';
+      }
+      if (missingLocationOnly != null) {
+        _missingLocationOnly = missingLocationOnly;
+        if (missingLocationOnly && bucket == null) _bucket = 'all';
+      }
+      if (unAlbumedOnly != null) {
+        _unAlbumedOnly = unAlbumedOnly;
+        if (unAlbumedOnly && bucket == null) _bucket = 'all';
+      }
+      if (noPeopleOnly != null) {
+        _noPeopleOnly = noPeopleOnly;
+        if (noPeopleOnly && bucket == null) _bucket = 'all';
+      }
+      if (noDateOnly != null) {
+        _noDateOnly = noDateOnly;
+        if (noDateOnly && bucket == null) _bucket = 'all';
       }
       if (clearTrip) {
         _activeTrip = null;
@@ -1686,14 +1968,66 @@ class _DashboardPageState extends State<DashboardPage> {
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
     final showSidebar = width >= 920;
+    final hasActiveJob = _scanning ||
+        _analyzingBatch ||
+        _indexingLibrary ||
+        _clustersBuilding ||
+        (_indexJob?.running ?? false);
 
     return Focus(
       autofocus: true,
       onKeyEvent: _handleGlobalKey,
-      child: FScaffold(
-        sidebar: showSidebar ? _buildSidebar(context) : null,
-        header: _buildHeader(context),
-        child: _buildBody(context),
+      child: Scaffold(
+        key: _scaffoldKey,
+        drawer: showSidebar ? null : Drawer(child: SafeArea(child: _buildSidebar(context))),
+        body: Stack(
+          children: [
+            FScaffold(
+              sidebar: showSidebar ? _buildSidebar(context) : null,
+              header: _buildHeader(context, showDrawerButton: !showSidebar),
+              child: _buildBody(context),
+            ),
+            if (hasActiveJob)
+              Positioned(
+                right: 16,
+                bottom: 16,
+                child: _buildTaskTray(context),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTaskTray(BuildContext context) {
+    final label = _scanning
+        ? 'Scanning Apple Photos...'
+        : (_indexJob?.running ?? false)
+            ? 'Visual Indexer: ${_indexJob!.processed}/${_indexJob!.total}'
+            : _clustersBuilding
+                ? 'Clustering similar shots...'
+                : _analyzingBatch
+                    ? 'Running AI / OCR...'
+                    : 'Indexing visuals...';
+    return FCard(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(
+          mainAxisSize: .min,
+          spacing: 8,
+          children: [
+            const SizedBox(width: 14, height: 14, child: FCircularProgress()),
+            Text(label, style: context.theme.typography.body.xs.copyWith(fontWeight: .w600)),
+            if (_indexJob?.running ?? false)
+              FButton(
+                variant: .ghost,
+                size: .xs,
+                mainAxisSize: .min,
+                onPress: _stopIndexJob,
+                child: const Text('Stop'),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -1920,8 +2254,56 @@ class _DashboardPageState extends State<DashboardPage> {
               selected: _activeSection == 'triage' && _hasLocationOnly,
               onPress: () => _selectFilter(hasLocationOnly: !_hasLocationOnly, bucket: 'all'),
             ),
+            FSidebarItem(
+              icon: const Icon(Icons.public),
+              label: const Text('World Map'),
+              selected: _activeSection == 'map',
+              onPress: () => _switchSection('map'),
+            ),
           ],
         ),
+        FSidebarGroup(
+          label: const Text('UTILITIES'),
+          children: [
+            FSidebarItem(
+              icon: const Icon(Icons.location_off_outlined),
+              label: Text('No Location (${_summary.missingLocationCount})'),
+              selected: _activeSection == 'triage' && _missingLocationOnly,
+              onPress: () => _selectFilter(missingLocationOnly: !_missingLocationOnly, bucket: 'all'),
+            ),
+            FSidebarItem(
+              icon: const Icon(FLucideIcons.folder),
+              label: Text('Un-albumed (${_summary.unAlbumedCount})'),
+              selected: _activeSection == 'triage' && _unAlbumedOnly,
+              onPress: () => _selectFilter(unAlbumedOnly: !_unAlbumedOnly, bucket: 'all'),
+            ),
+            FSidebarItem(
+              icon: const Icon(Icons.person_off_outlined),
+              label: Text('No People (${_summary.noPeopleCount})'),
+              selected: _activeSection == 'triage' && _noPeopleOnly,
+              onPress: () => _selectFilter(noPeopleOnly: !_noPeopleOnly, bucket: 'all'),
+            ),
+            if (_summary.noDateCount > 0)
+              FSidebarItem(
+                icon: const Icon(Icons.event_busy_outlined),
+                label: Text('No Date (${_summary.noDateCount})'),
+                selected: _activeSection == 'triage' && _noDateOnly,
+                onPress: () => _selectFilter(noDateOnly: !_noDateOnly, bucket: 'all'),
+              ),
+          ],
+        ),
+        if (_smartAlbums.isNotEmpty)
+          FSidebarGroup(
+            label: Text('SMART ALBUMS (${_smartAlbums.length})'),
+            children: [
+              for (final sa in _smartAlbums)
+                FSidebarItem(
+                  icon: const Icon(FLucideIcons.bookmark),
+                  label: Text(sa.name),
+                  onPress: () => _applySmartAlbum(sa),
+                ),
+            ],
+          ),
         FSidebarGroup(
           label: const Text('TRIAGE STATUS'),
           children: [
@@ -2033,7 +2415,7 @@ class _DashboardPageState extends State<DashboardPage> {
     onPress: () => _selectFilter(triageFilter: status),
   );
 
-  Widget _buildHeader(BuildContext context) {
+  Widget _buildHeader(BuildContext context, {bool showDrawerButton = false}) {
     final themeIcon = switch (widget.themeMode) {
       ThemeMode.light => FLucideIcons.sun,
       ThemeMode.dark => FLucideIcons.moon,
@@ -2050,6 +2432,7 @@ class _DashboardPageState extends State<DashboardPage> {
       'discover' => 'Discover, Vault & Backup',
       'studio' => 'Studio, Stories & Smart Tools',
       'people' => 'People & Faces Gallery',
+      'map' => 'World Map',
       _ => _selectedAlbum == 'all'
           ? '${bucketTitle(_bucket)} ($_totalFiltered)'
           : '$_selectedAlbum — ${bucketTitle(_bucket)} ($_totalFiltered)',
@@ -2057,16 +2440,48 @@ class _DashboardPageState extends State<DashboardPage> {
 
     return FHeader(
       style: .delta(padding: .value(const EdgeInsets.fromLTRB(16, 14, 16, 10))),
-      title: Text(baseTitle),
+      title: Text(baseTitle, maxLines: 1, overflow: .ellipsis),
       suffixes: [
-        FButton(
-          variant: .outline,
-          size: .sm,
-          mainAxisSize: .min,
-          prefix: const Icon(FLucideIcons.search, size: 14),
-          onPress: _openCommandPalette,
-          child: const Text('⌘K'),
-        ),
+        if (showDrawerButton)
+          FButton.icon(
+            variant: .outline,
+            size: .sm,
+            semanticsLabel: 'Open navigation drawer',
+            onPress: () => _scaffoldKey.currentState?.openDrawer(),
+            child: const Icon(Icons.menu, size: 16),
+          ),
+        if (_sessionReviewedCount > 0 && !showDrawerButton)
+          FBadge(
+            variant: .secondary,
+            child: Text(
+              '$_sessionReviewedCount rev'
+              '${_sessionTrashBytes > 0 ? ' • ${formatBytes(_sessionTrashBytes)}' : ''}',
+            ),
+          ),
+        if (_activeSection == 'triage' && _items.isNotEmpty)
+          FButton.icon(
+            variant: .outline,
+            size: .sm,
+            semanticsLabel: 'Play slideshow',
+            onPress: _openSlideshow,
+            child: const Icon(Icons.slideshow, size: 16),
+          ),
+        showDrawerButton
+            ? FButton.icon(
+                variant: .outline,
+                size: .sm,
+                semanticsLabel: 'Command Palette',
+                onPress: _openCommandPalette,
+                child: const Icon(FLucideIcons.search, size: 15),
+              )
+            : FButton(
+                variant: .outline,
+                size: .sm,
+                mainAxisSize: .min,
+                prefix: const Icon(FLucideIcons.search, size: 14),
+                onPress: _openCommandPalette,
+                child: const Text('⌘K'),
+              ),
         FButton.icon(
           variant: .outline,
           size: .sm,
@@ -2074,13 +2489,14 @@ class _DashboardPageState extends State<DashboardPage> {
           onPress: _undoLastTriage,
           child: const Icon(FLucideIcons.rotateCcw, size: 15),
         ),
-        FButton.icon(
-          variant: .ghost,
-          size: .sm,
-          semanticsLabel: 'Keyboard shortcuts',
-          onPress: _openShortcutsDialog,
-          child: const Text('?', style: TextStyle(fontWeight: FontWeight.w700)),
-        ),
+        if (!showDrawerButton)
+          FButton.icon(
+            variant: .ghost,
+            size: .sm,
+            semanticsLabel: 'Keyboard shortcuts',
+            onPress: _openShortcutsDialog,
+            child: const Text('?', style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
         if (_activeSection == 'triage' && _items.isNotEmpty)
           FButton(
             variant: .outline,
@@ -2142,6 +2558,26 @@ class _DashboardPageState extends State<DashboardPage> {
     }
     if (_summary.sourceMode == 'unscanned') {
       return _buildUnscannedState(context);
+    }
+
+    if (_activeSection == 'map') {
+      return WorldMapView(
+        data: _mapData,
+        loading: _mapLoading,
+        thumbnailUrlBuilder: _api.thumbnailUrl,
+        onRefresh: _fetchMapData,
+        onSelectPin: (pin) {
+          _searchController.text = pin.label;
+          setState(() {
+            _activeSection = 'triage';
+            _bucket = 'all';
+            _hasLocationOnly = true;
+            _searchQuery = pin.label;
+            _nlSearchActive = false;
+          });
+          _fetchPhotos();
+        },
+      );
     }
 
     if (_activeSection == 'clusters') {
@@ -2372,26 +2808,43 @@ class _DashboardPageState extends State<DashboardPage> {
                       children: [
                         Expanded(
                           child: _viewMode == 'list'
-                              ? ListView.separated(
+                              ? ListView.builder(
                                   itemCount: _items.length,
-                                  separatorBuilder: (_, _) => const SizedBox(height: 6),
                                   itemBuilder: (context, idx) {
                                     final item = _items[idx];
                                     final selected = _selectedUuids.contains(item.uuid);
-                                    return PhotoListRow(
-                                      item: item,
-                                      thumbnailUrl: _api.thumbnailUrl(item.uuid),
-                                      isSelected: selected,
-                                      onToggleSelect: () => setState(() {
-                                        if (selected) {
-                                          _selectedUuids.remove(item.uuid);
-                                        } else {
-                                          _selectedUuids.add(item.uuid);
-                                        }
-                                      }),
-                                      onInspect: () => _openDetailForList(_items, idx),
-                                      onSetTriage: (status) => _setTriage(item.uuid, status),
-                                      onOpenInPhotos: () => _openInPhotos(item.uuid),
+                                    final showMonthHeader = (_sort == 'newest' || _sort == 'oldest') &&
+                                        (idx == 0 ||
+                                            formatMonthHeader(_items[idx - 1].dateIso) !=
+                                                formatMonthHeader(item.dateIso));
+                                    final row = Padding(
+                                      padding: const EdgeInsets.only(bottom: 6),
+                                      child: PhotoListRow(
+                                        item: item,
+                                        thumbnailUrl: _api.thumbnailUrl(item.uuid),
+                                        isSelected: selected,
+                                        onToggleSelect: () => _toggleSelectionAt(idx),
+                                        onInspect: () => _openDetailForList(_items, idx),
+                                        onSetTriage: (status) => _setTriage(item.uuid, status),
+                                        onOpenInPhotos: () => _openInPhotos(item.uuid),
+                                      ),
+                                    );
+                                    if (!showMonthHeader) return row;
+                                    return Column(
+                                      crossAxisAlignment: .start,
+                                      children: [
+                                        Padding(
+                                          padding: const EdgeInsets.fromLTRB(2, 10, 0, 6),
+                                          child: Text(
+                                            formatMonthHeader(item.dateIso),
+                                            style: typography.body.sm.copyWith(
+                                              fontWeight: .w700,
+                                              color: colors.primary,
+                                            ),
+                                          ),
+                                        ),
+                                        row,
+                                      ],
                                     );
                                   },
                                 )
@@ -2419,13 +2872,7 @@ class _DashboardPageState extends State<DashboardPage> {
                                           compact: isCompact,
                                           selectMode: _selectMode,
                                           isSelected: selected,
-                                          onToggleSelect: () => setState(() {
-                                            if (selected) {
-                                              _selectedUuids.remove(item.uuid);
-                                            } else {
-                                              _selectedUuids.add(item.uuid);
-                                            }
-                                          }),
+                                          onToggleSelect: () => _toggleSelectionAt(idx),
                                           onInspect: () => _openDetailForList(_items, idx),
                                           onSetTriage: (status) => _setTriage(item.uuid, status),
                                           onOpenInPhotos: () => _openInPhotos(item.uuid),
@@ -2470,65 +2917,157 @@ class _DashboardPageState extends State<DashboardPage> {
     return FCard(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          crossAxisAlignment: .center,
+        child: Column(
+          crossAxisAlignment: .start,
+          spacing: 6,
           children: [
-            Text(
-              '${selectedList.length} selected',
-              style: context.theme.typography.body.sm.copyWith(fontWeight: .w600),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: .center,
+              children: [
+                Text(
+                  '${selectedList.length} selected (Shift+Click range)',
+                  style: context.theme.typography.body.sm.copyWith(fontWeight: .w600),
+                ),
+                FButton(
+                  variant: .outline,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  onPress: () {
+                    setState(() => _selectedUuids.addAll(_items.map((i) => i.uuid)));
+                    _refreshSpaceImpact();
+                  },
+                  child: Text('Select All (${_items.length})'),
+                ),
+                FButton(
+                  variant: .outline,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  onPress: () {
+                    setState(() {
+                      for (final it in _items) {
+                        if (_selectedUuids.contains(it.uuid)) {
+                          _selectedUuids.remove(it.uuid);
+                        } else {
+                          _selectedUuids.add(it.uuid);
+                        }
+                      }
+                    });
+                    _refreshSpaceImpact();
+                  },
+                  child: const Text('Invert'),
+                ),
+                FButton(
+                  variant: .outline,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  onPress: () => setState(() {
+                    _selectedUuids.clear();
+                    _selectMode = false;
+                    _spaceImpact = null;
+                  }),
+                  child: const Text('Clear'),
+                ),
+                if (selectedList.length >= 2)
+                  FButton(
+                    variant: .secondary,
+                    size: .xs,
+                    mainAxisSize: .min,
+                    prefix: const Icon(FLucideIcons.layers, size: 12),
+                    onPress: _openMultiCompare,
+                    child: const Text('Compare (2–4)'),
+                  ),
+                FButton(
+                  variant: .outline,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  prefix: const Icon(FLucideIcons.copy, size: 12),
+                  onPress: selectedList.isEmpty
+                      ? null
+                      : () async {
+                          final names = _items
+                              .where((i) => _selectedUuids.contains(i.uuid))
+                              .map((i) => i.filename)
+                              .join('\n');
+                          await Clipboard.setData(ClipboardData(text: names));
+                          if (!context.mounted) return;
+                          showFToast(
+                            context: context,
+                            icon: const Icon(FLucideIcons.check),
+                            title: Text('Copied ${selectedList.length} filename(s)'),
+                          );
+                        },
+                  child: const Text('Copy Names'),
+                ),
+                FButton(
+                  variant: .outline,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  prefix: const Icon(FLucideIcons.download, size: 12),
+                  onPress: selectedList.isEmpty
+                      ? null
+                      : () async {
+                          try {
+                            await _api.downloadSelectedZip(selectedList);
+                            if (!context.mounted) return;
+                            showFToast(
+                              context: context,
+                              icon: const Icon(FLucideIcons.check),
+                              title: Text('ZIP ready for ${selectedList.length} item(s)'),
+                            );
+                          } catch (e) {
+                            if (!context.mounted) return;
+                            showFToast(
+                              context: context,
+                              variant: .destructive,
+                              title: const Text('ZIP export failed'),
+                              description: Text(e.toString()),
+                            );
+                          }
+                        },
+                  child: const Text('ZIP'),
+                ),
+                FButton(
+                  variant: .primary,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  onPress: selectedList.isEmpty ? null : () => _setBatchTriage(selectedList, 'keep'),
+                  child: const Text('Keep Selected'),
+                ),
+                FButton(
+                  variant: .secondary,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  onPress: selectedList.isEmpty ? null : () => _setBatchTriage(selectedList, 'trash'),
+                  child: const Text('Mark Trash'),
+                ),
+                FButton(
+                  variant: .outline,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  prefix: const Icon(FLucideIcons.sparkles, size: 12),
+                  onPress: selectedList.isEmpty || _analyzingBatch
+                      ? null
+                      : () => _analyzeBatch(uuids: selectedList),
+                  child: Text(_analyzingBatch ? 'Analyzing...' : 'AI / OCR'),
+                ),
+                FButton(
+                  variant: .destructive,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  onPress: selectedList.isEmpty
+                      ? null
+                      : () => _openBatchDeleteDialog(explicitUuids: selectedList),
+                  child: const Text('Delete Selected'),
+                ),
+              ],
             ),
-            FButton(
-              variant: .outline,
-              size: .xs,
-              mainAxisSize: .min,
-              onPress: () => setState(() => _selectedUuids.addAll(_items.map((i) => i.uuid))),
-              child: Text('Select All (${_items.length})'),
-            ),
-            FButton(
-              variant: .outline,
-              size: .xs,
-              mainAxisSize: .min,
-              onPress: () => setState(() {
-                _selectedUuids.clear();
-                _selectMode = false;
-              }),
-              child: const Text('Clear'),
-            ),
-            FButton(
-              variant: .primary,
-              size: .xs,
-              mainAxisSize: .min,
-              onPress: selectedList.isEmpty ? null : () => _setBatchTriage(selectedList, 'keep'),
-              child: const Text('Keep Selected'),
-            ),
-            FButton(
-              variant: .secondary,
-              size: .xs,
-              mainAxisSize: .min,
-              onPress: selectedList.isEmpty ? null : () => _setBatchTriage(selectedList, 'trash'),
-              child: const Text('Mark Trash'),
-            ),
-            FButton(
-              variant: .outline,
-              size: .xs,
-              mainAxisSize: .min,
-              prefix: const Icon(FLucideIcons.sparkles, size: 12),
-              onPress: selectedList.isEmpty || _analyzingBatch
-                  ? null
-                  : () => _analyzeBatch(uuids: selectedList),
-              child: Text(_analyzingBatch ? 'Analyzing...' : 'AI / OCR Selected'),
-            ),
-            FButton(
-              variant: .destructive,
-              size: .xs,
-              mainAxisSize: .min,
-              onPress: selectedList.isEmpty
-                  ? null
-                  : () => _openBatchDeleteDialog(explicitUuids: selectedList),
-              child: const Text('Delete Selected'),
-            ),
+            if (_spaceImpact != null && selectedList.isNotEmpty)
+              Text(
+                _spaceImpact!.summaryText,
+                style: context.theme.typography.body.xs.copyWith(color: context.theme.colors.primary),
+              ),
           ],
         ),
       ),
@@ -2933,21 +3472,30 @@ class _DashboardPageState extends State<DashboardPage> {
             variant: _viewMode == 'grid' ? .primary : .outline,
             size: .xs,
             semanticsLabel: 'Comfortable Grid',
-            onPress: () => setState(() => _viewMode = 'grid'),
+            onPress: () {
+              setState(() => _viewMode = 'grid');
+              _api.updatePreferences(viewMode: 'grid').catchError((_) => const AppPreferences());
+            },
             child: const Icon(Icons.grid_view, size: 14),
           ),
           FButton.icon(
             variant: _viewMode == 'compact' ? .primary : .outline,
             size: .xs,
             semanticsLabel: 'Compact Photos Wall',
-            onPress: () => setState(() => _viewMode = 'compact'),
+            onPress: () {
+              setState(() => _viewMode = 'compact');
+              _api.updatePreferences(viewMode: 'compact').catchError((_) => const AppPreferences());
+            },
             child: const Icon(Icons.apps, size: 14),
           ),
           FButton.icon(
             variant: _viewMode == 'list' ? .primary : .outline,
             size: .xs,
             semanticsLabel: 'List View',
-            onPress: () => setState(() => _viewMode = 'list'),
+            onPress: () {
+              setState(() => _viewMode = 'list');
+              _api.updatePreferences(viewMode: 'list').catchError((_) => const AppPreferences());
+            },
             child: const Icon(Icons.view_list, size: 14),
           ),
           if (_qualityTier == 'worst' && _items.isNotEmpty)
@@ -2999,6 +3547,18 @@ class _DashboardPageState extends State<DashboardPage> {
     }
     if (_hasLocationOnly) {
       addChip('Has Location', () => _selectFilter(hasLocationOnly: false));
+    }
+    if (_missingLocationOnly) {
+      addChip('No Location', () => _selectFilter(missingLocationOnly: false));
+    }
+    if (_unAlbumedOnly) {
+      addChip('Un-albumed', () => _selectFilter(unAlbumedOnly: false));
+    }
+    if (_noPeopleOnly) {
+      addChip('No People', () => _selectFilter(noPeopleOnly: false));
+    }
+    if (_noDateOnly) {
+      addChip('No Date', () => _selectFilter(noDateOnly: false));
     }
     if (_nonCameraOnly) {
       addChip('No EXIF', () => _selectFilter(nonCameraOnly: false));
@@ -3054,6 +3614,14 @@ class _DashboardPageState extends State<DashboardPage> {
           ),
         ),
         ...chips,
+        FButton(
+          variant: .outline,
+          size: .xs,
+          mainAxisSize: .min,
+          prefix: const Icon(FLucideIcons.bookmarkPlus, size: 11),
+          onPress: _saveCurrentAsSmartAlbum,
+          child: const Text('Save as Smart Album'),
+        ),
       ],
     );
   }
@@ -3092,6 +3660,7 @@ class _DashboardPageState extends State<DashboardPage> {
         _nlSearchActive = false;
         _nlInterpreted = const [];
       });
+      _api.updatePreferences(defaultSort: value).catchError((_) => const AppPreferences());
       _fetchPhotos();
     },
     child: Text(label),

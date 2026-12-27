@@ -4,6 +4,7 @@ import hashlib
 import io
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -336,3 +337,93 @@ def _unique_path(candidate: Path) -> Path:
         if not alt.exists():
             return alt
         counter += 1
+
+
+def extract_video_frame_jpeg(
+    item: PhotoItem,
+    *,
+    source_mode: str,
+    timestamp_sec: float = 1.0,
+) -> tuple[bytes, bool]:
+    """Extract a single JPEG frame from a video at timestamp_sec (uses ffmpeg when available)."""
+    if source_mode == "demo":
+        return _render_demo_frame(item, timestamp_sec), True
+
+    source_path = Path(item.original_path) if item.original_path and Path(item.original_path).is_file() else None
+    if source_path is not None:
+        ffmpeg = shutil.which("ffmpeg")
+        if ffmpeg:
+            with tempfile.TemporaryDirectory() as tmp:
+                out_jpg = Path(tmp) / "frame.jpg"
+                proc = subprocess.run(
+                    [
+                        ffmpeg,
+                        "-y",
+                        "-ss",
+                        f"{max(0.0, timestamp_sec):.2f}",
+                        "-i",
+                        str(source_path),
+                        "-frames:v",
+                        "1",
+                        "-q:v",
+                        "2",
+                        str(out_jpg),
+                    ],
+                    capture_output=True,
+                    timeout=20,
+                    check=False,
+                )
+                if proc.returncode == 0 and out_jpg.is_file():
+                    return out_jpg.read_bytes(), False
+
+        # Fallback: AVFoundation thumbnail generator on macOS
+        if item.preview_path and Path(item.preview_path).is_file():
+            img = Image.open(item.preview_path).convert("RGB")
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=90)
+            return buf.getvalue(), True
+
+    if item.preview_path and Path(item.preview_path).is_file():
+        img = Image.open(item.preview_path).convert("RGB")
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=90)
+        return buf.getvalue(), True
+
+    return _render_demo_frame(item, timestamp_sec), True
+
+
+def save_video_frame_jpeg(
+    item: PhotoItem,
+    *,
+    source_mode: str,
+    timestamp_sec: float = 1.0,
+    dest_dir: Path | None = None,
+) -> tuple[str, bool, str]:
+    """Extract and save a video still frame JPEG into ~/Downloads/dev-osx-photos-frames."""
+    data, simulated = extract_video_frame_jpeg(item, source_mode=source_mode, timestamp_sec=timestamp_sec)
+    target_dir = dest_dir or (Path.home() / "Downloads" / "dev-osx-photos-frames")
+    target_dir.mkdir(parents=True, exist_ok=True)
+    safe_stem = Path(item.filename).stem
+    out_path = _unique_path(target_dir / f"{safe_stem}_frame_{int(round(timestamp_sec))}s.jpg")
+    out_path.write_bytes(data)
+    note = (
+        f"Saved frame at {timestamp_sec:.1f}s to {out_path}"
+        if not simulated
+        else f"Saved preview frame (install ffmpeg for exact timestamp seeking) to {out_path}"
+    )
+    return str(out_path), simulated, note
+
+
+def _render_demo_frame(item: PhotoItem, timestamp_sec: float) -> bytes:
+    seed = int(hashlib.md5(item.uuid.encode()).hexdigest()[:8], 16)
+    shift = int(timestamp_sec * 12) % 160
+    img = Image.new("RGB", (960, 540), (22 + (shift // 6), 34 + ((seed >> 4) % 40), 58))
+    draw = ImageDraw.Draw(img)
+    cx = 160 + ((seed + shift * 3) % 640)
+    cy = 140 + ((seed + shift * 2) % 240)
+    draw.ellipse((cx - 80, cy - 80, cx + 80, cy + 80), fill=(88, 162, 235))
+    draw.rectangle((0, 492, 960, 540), fill=(12, 13, 18))
+    draw.text((20, 508), f"{item.filename}  •  Frame @ {timestamp_sec:.1f}s", fill=(235, 238, 245))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=88)
+    return buf.getvalue()

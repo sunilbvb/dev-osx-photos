@@ -205,6 +205,13 @@ class LibraryCache:
                     updated_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS smart_albums (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    filters_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_photos_bucket ON photos(quality_bucket);
                 CREATE INDEX IF NOT EXISTS idx_photos_triage ON photos(triage_status);
                 CREATE INDEX IF NOT EXISTS idx_photos_roi ON photos(roi_score DESC);
@@ -432,7 +439,11 @@ class LibraryCache:
                     COALESCE(SUM(CASE WHEN is_non_camera = 1 THEN 1 ELSE 0 END), 0) AS non_camera_count,
                     COALESCE(SUM(CASE WHEN is_favorite = 1 THEN 1 ELSE 0 END), 0) AS favorite_count,
                     COALESCE(SUM(CASE WHEN media_type = 'video' THEN 1 ELSE 0 END), 0) AS video_count,
-                    COALESCE(SUM(CASE WHEN (latitude IS NOT NULL AND longitude IS NOT NULL) OR (place_name IS NOT NULL AND place_name != '') THEN 1 ELSE 0 END), 0) AS location_count
+                    COALESCE(SUM(CASE WHEN (latitude IS NOT NULL AND longitude IS NOT NULL) OR (place_name IS NOT NULL AND place_name != '') THEN 1 ELSE 0 END), 0) AS location_count,
+                    COALESCE(SUM(CASE WHEN (latitude IS NULL OR longitude IS NULL) AND (place_name IS NULL OR place_name = '') THEN 1 ELSE 0 END), 0) AS missing_location_count,
+                    COALESCE(SUM(CASE WHEN albums_json = '[]' OR albums_json = '' THEN 1 ELSE 0 END), 0) AS un_albumed_count,
+                    COALESCE(SUM(CASE WHEN persons_json = '[]' OR persons_json = '' THEN 1 ELSE 0 END), 0) AS no_people_count,
+                    COALESCE(SUM(CASE WHEN date_iso = '' OR substr(date_iso, 1, 4) < '1980' THEN 1 ELSE 0 END), 0) AS no_date_count
                 FROM photos
                 """
             ).fetchone()
@@ -496,6 +507,10 @@ class LibraryCache:
             favorite_count=totals["favorite_count"],
             video_count=totals["video_count"],
             location_count=totals["location_count"],
+            missing_location_count=totals["missing_location_count"],
+            un_albumed_count=totals["un_albumed_count"],
+            no_people_count=totals["no_people_count"],
+            no_date_count=totals["no_date_count"],
             buckets=buckets,
             tiers=tiers,
         )
@@ -566,6 +581,10 @@ class LibraryCache:
         non_camera_only: bool = False,
         favorites_only: bool = False,
         has_location_only: bool = False,
+        missing_location_only: bool = False,
+        un_albumed_only: bool = False,
+        no_people_only: bool = False,
+        no_date_only: bool = False,
         start_date: str | None = None,
         end_date: str | None = None,
         place: str | None = None,
@@ -617,6 +636,18 @@ class LibraryCache:
 
         if has_location_only:
             where_clauses.append("((latitude IS NOT NULL AND longitude IS NOT NULL) OR (place_name IS NOT NULL AND place_name != ''))")
+
+        if missing_location_only:
+            where_clauses.append("((latitude IS NULL OR longitude IS NULL) AND (place_name IS NULL OR place_name = ''))")
+
+        if un_albumed_only:
+            where_clauses.append("(albums_json = '[]' OR albums_json = '')")
+
+        if no_people_only:
+            where_clauses.append("(persons_json = '[]' OR persons_json = '')")
+
+        if no_date_only:
+            where_clauses.append("(date_iso = '' OR substr(date_iso, 1, 4) < '1980')")
 
         if start_date:
             where_clauses.append("substr(date_iso, 1, 10) >= ?")
@@ -1900,6 +1931,126 @@ class LibraryCache:
                 nearby.append((delta, cand))
         nearby.sort(key=lambda pair: pair[0])
         return target, [item for _, item in nearby[:8]]
+
+    def list_smart_albums(self) -> list[dict[str, object]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, name, filters_json, created_at FROM smart_albums ORDER BY id DESC"
+            ).fetchall()
+        out: list[dict[str, object]] = []
+        for r in rows:
+            try:
+                filters = json.loads(r["filters_json"])
+            except Exception:
+                filters = {}
+            out.append(
+                {
+                    "id": int(r["id"]),
+                    "name": str(r["name"]),
+                    "filters": filters if isinstance(filters, dict) else {},
+                    "created_at": str(r["created_at"]),
+                }
+            )
+        return out
+
+    def create_smart_album(self, *, name: str, filters: dict[str, object]) -> dict[str, object]:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO smart_albums (name, filters_json, created_at) VALUES (?, ?, ?)",
+                (name.strip(), json.dumps(filters), now),
+            )
+            album_id = int(cur.lastrowid)
+        return {"id": album_id, "name": name.strip(), "filters": filters, "created_at": now}
+
+    def delete_smart_album(self, album_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM smart_albums WHERE id = ?", (album_id,))
+            return cur.rowcount > 0
+
+    def get_map_clusters(self, *, limit: int = 80) -> tuple[list[dict[str, object]], int]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT uuid, latitude, longitude, place_name, size_bytes
+                FROM photos
+                WHERE latitude IS NOT NULL AND longitude IS NOT NULL
+                ORDER BY date_iso DESC
+                """
+            ).fetchall()
+        total_geo = len(rows)
+        buckets: dict[tuple[float, float], dict[str, object]] = {}
+        for r in rows:
+            lat = float(r["latitude"])
+            lon = float(r["longitude"])
+            key = (round(lat, 1), round(lon, 1))
+            place = (r["place_name"] or "").strip()
+            entry = buckets.get(key)
+            if entry is None:
+                buckets[key] = {
+                    "label": place or f"{key[0]:.1f}, {key[1]:.1f}",
+                    "latitude": lat,
+                    "longitude": lon,
+                    "count": 1,
+                    "total_bytes": int(r["size_bytes"] or 0),
+                    "sample_uuid": str(r["uuid"]),
+                }
+            else:
+                entry["count"] = int(entry["count"]) + 1
+                entry["total_bytes"] = int(entry["total_bytes"]) + int(r["size_bytes"] or 0)
+                if place and str(entry["label"]).startswith(f"{key[0]:.1f}"):
+                    entry["label"] = place
+        pins = sorted(buckets.values(), key=lambda x: (-int(x["count"]), -int(x["total_bytes"])))[:limit]
+        return pins, total_geo
+
+    def compute_space_impact(self, uuids: list[str] | None = None) -> dict[str, object]:
+        summary = self.get_summary()
+        with self._connect() as conn:
+            if uuids:
+                placeholders = ",".join("?" for _ in uuids)
+                row = conn.execute(
+                    f"SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS bytes FROM photos WHERE uuid IN ({placeholders})",
+                    uuids,
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS bytes FROM photos WHERE triage_status = 'trash'"
+                ).fetchone()
+        cnt = int(row["cnt"] or 0)
+        freed = int(row["bytes"] or 0)
+        current_bytes = int(summary.total_bytes)
+        projected_bytes = max(0, current_bytes - freed)
+        tiers_gb = [50, 200, 2000, 6000, 12000]
+
+        def _tier_for(b: int) -> int:
+            gb = b / (1024**3)
+            for t in tiers_gb:
+                if gb <= t:
+                    return t
+            return tiers_gb[-1]
+
+        cur_tier = _tier_for(current_bytes)
+        proj_tier = _tier_for(projected_bytes)
+        forecast = self.get_storage_forecast()
+        monthly_bytes = max(1, int(forecast.avg_monthly_bytes)) if forecast.avg_monthly_bytes > 0 else int(0.8 * (1024**3))
+        months_gained = round(freed / monthly_bytes, 1) if freed > 0 else 0.0
+        freed_gb = freed / (1024**3)
+        summary_text = (
+            f"Deleting {cnt} item(s) frees {freed_gb:.2f} GB "
+            f"({current_bytes / (1024**3):.2f} GB → {projected_bytes / (1024**3):.2f} GB"
+            + (f", drops tier {cur_tier} GB → {proj_tier} GB" if proj_tier < cur_tier else f", delays upgrade by ~{months_gained:.1f} mo")
+            + ")."
+        )
+        return {
+            "item_count": cnt,
+            "bytes_freed": freed,
+            "current_library_bytes": current_bytes,
+            "projected_library_bytes": projected_bytes,
+            "current_icloud_tier_gb": cur_tier,
+            "projected_icloud_tier_gb": proj_tier,
+            "estimated_months_gained": months_gained,
+            "summary_text": summary_text,
+        }
 
     def get_setting(self, key: str, default: str = "") -> str:
         with self._connect() as conn:

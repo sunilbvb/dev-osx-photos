@@ -129,6 +129,10 @@ class LibrarySummary(BaseModel):
     favorite_count: int = 0
     video_count: int = 0
     location_count: int = 0
+    missing_location_count: int = 0
+    un_albumed_count: int = 0
+    no_people_count: int = 0
+    no_date_count: int = 0
     buckets: list[BucketStats]
     tiers: list[TierStats] = Field(default_factory=list)
 
@@ -555,12 +559,18 @@ class AppSettings(BaseModel):
     """Persistent user preferences stored in the local SQLite cache."""
 
     skip_delete_confirm: bool = False
+    view_mode: str = "grid"
+    default_sort: str = "roi"
+    show_info_panel: bool = True
 
 
 class AppSettingsUpdateRequest(BaseModel):
     """Partial update for persistent user preferences."""
 
     skip_delete_confirm: bool | None = None
+    view_mode: str | None = None
+    default_sort: str | None = None
+    show_info_panel: bool | None = None
 
 
 class BestPhotoPick(BaseModel):
@@ -854,11 +864,12 @@ class VaultDocsResponse(BaseModel):
 
 
 class ExportZipRequest(BaseModel):
-    """Create a downloadable ZIP bundle for an album or Best Moments person."""
+    """Create a downloadable ZIP bundle for an album, Best Moments person, or selected UUIDs."""
 
     album: str | None = None
     person: str | None = None
-    limit: int = Field(default=24, ge=1, le=100)
+    uuids: list[str] = Field(default_factory=list)
+    limit: int = Field(default=24, ge=1, le=200)
 
 
 class TogetherWithResponse(BaseModel):
@@ -1082,3 +1093,97 @@ class PersonAliasRequest(BaseModel):
 
     name: str = Field(min_length=1, max_length=120)
     alias: str = ""
+
+
+class SmartAlbum(BaseModel):
+    """User-saved filter combination pinned like a macOS Photos Smart Album."""
+
+    id: int
+    name: str
+    filters: dict[str, object] = Field(default_factory=dict)
+    created_at: str
+
+
+class SmartAlbumCreateRequest(BaseModel):
+    """Create a new saved Smart Album preset."""
+
+    name: str = Field(min_length=1, max_length=80)
+    filters: dict[str, object] = Field(default_factory=dict)
+
+
+class SmartAlbumListResponse(BaseModel):
+    """All saved Smart Albums."""
+
+    albums: list[SmartAlbum] = Field(default_factory=list)
+
+
+class SpaceImpactRequest(BaseModel):
+    """Simulate deleting specific UUIDs (or all staged trash if empty)."""
+
+    uuids: list[str] = Field(default_factory=list)
+
+
+class SpaceImpactResponse(BaseModel):
+    """What-If space impact simulation before deleting items."""
+
+    item_count: int = 0
+    bytes_freed: int = 0
+    current_library_bytes: int = 0
+    projected_library_bytes: int = 0
+    current_icloud_tier_gb: int = 200
+    projected_icloud_tier_gb: int = 200
+    estimated_months_gained: float = 0.0
+    summary_text: str = ""
+
+
+class MapClusterPin(BaseModel):
+    """Geotagged cluster pin plotted on the World Map view."""
+
+    label: str
+    latitude: float
+    longitude: float
+    count: int
+    total_bytes: int
+    sample_uuid: str
+
+
+class MapClustersResponse(BaseModel):
+    """Clustered GPS pins for the interactive World Map."""
+
+    pins: list[MapClusterPin] = Field(default_factory=list)
+    total_geotagged: int = 0
+
+
+AdjustAction = Literal["rotate_left", "rotate_right", "auto_enhance", "straighten"]
+
+
+class PhotoAdjustRequest(BaseModel):
+    """Non-destructive photo adjustment saved to a new JPEG copy."""
+
+    action: AdjustAction
+    angle_deg: float = Field(default=0.0, ge=-15.0, le=15.0)
+
+
+class PhotoAdjustResponse(BaseModel):
+    """Result of saving an adjusted JPEG copy."""
+
+    output_path: str
+    width: int
+    height: int
+    action: str
+    message: str
+
+
+class VideoFrameGrabRequest(BaseModel):
+    """Extract a high-res JPEG still frame from a video at a timestamp."""
+
+    timestamp_sec: float = Field(default=1.0, ge=0.0, le=36000.0)
+
+
+class VideoFrameGrabResponse(BaseModel):
+    """Result of saving an extracted video still frame."""
+
+    output_path: str
+    timestamp_sec: float
+    simulated: bool
+    message: str

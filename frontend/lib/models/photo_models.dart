@@ -293,6 +293,10 @@ class LibrarySummary {
   final int favoriteCount;
   final int videoCount;
   final int locationCount;
+  final int missingLocationCount;
+  final int unAlbumedCount;
+  final int noPeopleCount;
+  final int noDateCount;
   final List<BucketStats> buckets;
   final List<TierStats> tiers;
 
@@ -314,6 +318,10 @@ class LibrarySummary {
     this.favoriteCount = 0,
     this.videoCount = 0,
     this.locationCount = 0,
+    this.missingLocationCount = 0,
+    this.unAlbumedCount = 0,
+    this.noPeopleCount = 0,
+    this.noDateCount = 0,
     required this.buckets,
     this.tiers = const [],
   });
@@ -349,6 +357,10 @@ class LibrarySummary {
     favoriteCount: (json['favorite_count'] as num?)?.toInt() ?? 0,
     videoCount: (json['video_count'] as num?)?.toInt() ?? 0,
     locationCount: (json['location_count'] as num?)?.toInt() ?? 0,
+    missingLocationCount: (json['missing_location_count'] as num?)?.toInt() ?? 0,
+    unAlbumedCount: (json['un_albumed_count'] as num?)?.toInt() ?? 0,
+    noPeopleCount: (json['no_people_count'] as num?)?.toInt() ?? 0,
+    noDateCount: (json['no_date_count'] as num?)?.toInt() ?? 0,
     buckets: (json['buckets'] as List? ?? const [])
         .map((e) => BucketStats.fromJson(e as Map<String, dynamic>))
         .toList(),
@@ -1727,3 +1739,187 @@ String qualityTierLabel(String tier) => switch (tier) {
   'unscored' => 'Unscored',
   _ => 'All Quality',
 };
+
+String formatMonthHeader(String iso) {
+  if (iso.length < 7) return 'Unknown Date';
+  const months = [
+    '',
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+  final year = iso.substring(0, 4);
+  final monthNum = int.tryParse(iso.substring(5, 7)) ?? 0;
+  if (monthNum >= 1 && monthNum <= 12) return '${months[monthNum]} $year';
+  return year;
+}
+
+class AppPreferences {
+  final bool skipDeleteConfirm;
+  final String viewMode;
+  final String defaultSort;
+  final bool showInfoPanel;
+
+  const AppPreferences({
+    this.skipDeleteConfirm = false,
+    this.viewMode = 'grid',
+    this.defaultSort = 'roi',
+    this.showInfoPanel = true,
+  });
+
+  factory AppPreferences.fromJson(Map<String, dynamic> json) => AppPreferences(
+    skipDeleteConfirm: json['skip_delete_confirm'] as bool? ?? false,
+    viewMode: json['view_mode'] as String? ?? 'grid',
+    defaultSort: json['default_sort'] as String? ?? 'roi',
+    showInfoPanel: json['show_info_panel'] as bool? ?? true,
+  );
+}
+
+class SmartAlbum {
+  final int id;
+  final String name;
+  final Map<String, dynamic> filters;
+  final String createdAt;
+
+  const SmartAlbum({
+    required this.id,
+    required this.name,
+    required this.filters,
+    required this.createdAt,
+  });
+
+  factory SmartAlbum.fromJson(Map<String, dynamic> json) => SmartAlbum(
+    id: (json['id'] as num?)?.toInt() ?? 0,
+    name: json['name'] as String? ?? '',
+    filters: (json['filters'] as Map?)?.cast<String, dynamic>() ?? const {},
+    createdAt: json['created_at'] as String? ?? '',
+  );
+}
+
+class SpaceImpactOutcome {
+  final int itemCount;
+  final int bytesFreed;
+  final int currentLibraryBytes;
+  final int projectedLibraryBytes;
+  final int currentIcloudTierGb;
+  final int projectedIcloudTierGb;
+  final double estimatedMonthsGained;
+  final String summaryText;
+
+  const SpaceImpactOutcome({
+    required this.itemCount,
+    required this.bytesFreed,
+    required this.currentLibraryBytes,
+    required this.projectedLibraryBytes,
+    required this.currentIcloudTierGb,
+    required this.projectedIcloudTierGb,
+    required this.estimatedMonthsGained,
+    required this.summaryText,
+  });
+
+  factory SpaceImpactOutcome.fromJson(Map<String, dynamic> json) => SpaceImpactOutcome(
+    itemCount: (json['item_count'] as num?)?.toInt() ?? 0,
+    bytesFreed: (json['bytes_freed'] as num?)?.toInt() ?? 0,
+    currentLibraryBytes: (json['current_library_bytes'] as num?)?.toInt() ?? 0,
+    projectedLibraryBytes: (json['projected_library_bytes'] as num?)?.toInt() ?? 0,
+    currentIcloudTierGb: (json['current_icloud_tier_gb'] as num?)?.toInt() ?? 200,
+    projectedIcloudTierGb: (json['projected_icloud_tier_gb'] as num?)?.toInt() ?? 200,
+    estimatedMonthsGained: (json['estimated_months_gained'] as num?)?.toDouble() ?? 0.0,
+    summaryText: json['summary_text'] as String? ?? '',
+  );
+}
+
+class MapClusterPin {
+  final String label;
+  final double latitude;
+  final double longitude;
+  final int count;
+  final int totalBytes;
+  final String sampleUuid;
+
+  const MapClusterPin({
+    required this.label,
+    required this.latitude,
+    required this.longitude,
+    required this.count,
+    required this.totalBytes,
+    required this.sampleUuid,
+  });
+
+  factory MapClusterPin.fromJson(Map<String, dynamic> json) => MapClusterPin(
+    label: json['label'] as String? ?? '',
+    latitude: (json['latitude'] as num?)?.toDouble() ?? 0.0,
+    longitude: (json['longitude'] as num?)?.toDouble() ?? 0.0,
+    count: (json['count'] as num?)?.toInt() ?? 0,
+    totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
+    sampleUuid: json['sample_uuid'] as String? ?? '',
+  );
+}
+
+class MapClustersOutcome {
+  final List<MapClusterPin> pins;
+  final int totalGeotagged;
+
+  const MapClustersOutcome({required this.pins, required this.totalGeotagged});
+
+  factory MapClustersOutcome.fromJson(Map<String, dynamic> json) => MapClustersOutcome(
+    pins: (json['pins'] as List? ?? const [])
+        .map((e) => MapClusterPin.fromJson(e as Map<String, dynamic>))
+        .toList(),
+    totalGeotagged: (json['total_geotagged'] as num?)?.toInt() ?? 0,
+  );
+}
+
+class PhotoAdjustOutcome {
+  final String outputPath;
+  final int width;
+  final int height;
+  final String action;
+  final String message;
+
+  const PhotoAdjustOutcome({
+    required this.outputPath,
+    required this.width,
+    required this.height,
+    required this.action,
+    required this.message,
+  });
+
+  factory PhotoAdjustOutcome.fromJson(Map<String, dynamic> json) => PhotoAdjustOutcome(
+    outputPath: json['output_path'] as String? ?? '',
+    width: (json['width'] as num?)?.toInt() ?? 0,
+    height: (json['height'] as num?)?.toInt() ?? 0,
+    action: json['action'] as String? ?? '',
+    message: json['message'] as String? ?? '',
+  );
+}
+
+class VideoFrameOutcome {
+  final String outputPath;
+  final double timestampSec;
+  final bool simulated;
+  final String message;
+
+  const VideoFrameOutcome({
+    required this.outputPath,
+    required this.timestampSec,
+    required this.simulated,
+    required this.message,
+  });
+
+  factory VideoFrameOutcome.fromJson(Map<String, dynamic> json) => VideoFrameOutcome(
+    outputPath: json['output_path'] as String? ?? '',
+    timestampSec: (json['timestamp_sec'] as num?)?.toDouble() ?? 0.0,
+    simulated: json['simulated'] as bool? ?? false,
+    message: json['message'] as String? ?? '',
+  );
+}

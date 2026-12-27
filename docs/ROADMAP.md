@@ -65,3 +65,11 @@
 - [x] **Cropped Face Avatar Gallery:** `/api/people/gallery` & `/api/people/face/{uuid}` render Apple Vision face-cropped circular portraits cached in `.cache/faces/` (hides `_UNKNOWN_` by default with toggle)
 - [x] **Hide & Hide Permanently (App-Level, iOS-Style):** Persistent `person_prefs` table (`/api/people/visibility`, `/api/people/alias`) filters hidden people out of Best Moments and Auto-Organize Inbox
 - [x] **Hidden Persons Tab & Restore:** Dedicated `Hidden Persons` tab shows every hidden face with 1-click **Unhide / Restore** and **Open in Photos** shortcut
+
+## Phase 12 — Photos.app UX, World Map, Smart Albums, Non-Destructive Edits & Power Tools (Implemented)
+- [x] **Media Types & Utilities Queues:** `Favorites`, `Videos`, `Live Photos`, `Places / GPS`, `No Location`, `Un-albumed`, `No People`, `No Date`, and `Oldest` chronological sort
+- [x] **Interactive World Map View:** Clustered GPS pins plotted via `GET /api/places/map` with thumbnail preview cards and one-click place filtering
+- [x] **3-Mode View Switcher & Responsive Drawer:** Comfortable Grid, Compact Photos.app Wall, and List View with monthly headers (`Newest` / `Oldest`) + slide-over navigation drawer below `920px`
+- [x] **Saved Smart Albums & Persistent Preferences:** Pin custom filter combos (`GET/POST/DELETE /api/smart-albums`) and persist view mode, default sort, and info panel state (`GET/POST /api/settings`)
+- [x] **Lightbox Power Upgrades:** Horizontal filmstrip scrubber, `I` info panel toggle, clickable Album/People chips, Apple Maps GPS copy link, Ken Burns **Slideshow**, non-destructive **Rotate / Auto-Enhance** copy saver (`POST /api/photos/{uuid}/adjust`), and **Video Frame Grabber** (`GET /api/photos/{uuid}/frame`, `POST /api/photos/{uuid}/grab-frame`)
+- [x] **Power Triage & Space Impact:** `Shift+Click` range select, `Invert`, `Copy Names`, `Compare (2–4)` synchronized split compare, bulk **ZIP** export (`uuids` in `POST /api/export/zip`), live **What-If Space Impact** (`POST /api/delete/impact`), Session Recap badge, and floating background task tray

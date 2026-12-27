@@ -73,6 +73,8 @@ from backend.models import (
     LibrarySummary,
     LiveStillExportRequest,
     LiveStillExportResponse,
+    MapClusterPin,
+    MapClustersResponse,
     MemoryStoryChapter,
     MemoryStoryRequest,
     MemoryStoryResponse,
@@ -83,6 +85,8 @@ from backend.models import (
     PersonAliasRequest,
     PersonIosSyncRequest,
     PersonVisibilityRequest,
+    PhotoAdjustRequest,
+    PhotoAdjustResponse,
     PhotoCluster,
     PhotoListResponse,
     PhotosLibraryInfo,
@@ -90,7 +94,12 @@ from backend.models import (
     ScanRequest,
     ScanResponse,
     ScreenshotCategoryStats,
+    SmartAlbum,
+    SmartAlbumCreateRequest,
+    SmartAlbumListResponse,
     SortOption,
+    SpaceImpactRequest,
+    SpaceImpactResponse,
     StageAlbumRequest,
     StageAlbumResponse,
     StorageBreakdownResponse,
@@ -115,6 +124,8 @@ from backend.models import (
     UploadPickRequest,
     UploadPickResponse,
     VaultDocsResponse,
+    VideoFrameGrabRequest,
+    VideoFrameGrabResponse,
     VideoTrimRequest,
     VideoTrimResponse,
     VideoRescueRequest,
@@ -132,13 +143,16 @@ from backend.indexer import VisualIndexer
 from backend.nl_search import natural_language_search
 from backend.trips import build_trips
 from backend.video_rescue import (
+    extract_video_frame_jpeg,
     get_video_proxy_path,
     get_video_storyboard_jpeg,
     is_avconvert_available,
     rescue_video_to_folder,
+    save_video_frame_jpeg,
     trim_video_clip,
 )
 from backend.photos_adapter import (
+    adjust_photo_copy,
     delete_uuids_from_photos,
     discover_photos_libraries,
     export_live_photo_still,
@@ -238,6 +252,10 @@ def create_app(
         non_camera_only: bool = Query(default=False),
         favorites_only: bool = Query(default=False),
         has_location_only: bool = Query(default=False),
+        missing_location_only: bool = Query(default=False),
+        un_albumed_only: bool = Query(default=False),
+        no_people_only: bool = Query(default=False),
+        no_date_only: bool = Query(default=False),
         start_date: str | None = Query(default=None),
         end_date: str | None = Query(default=None),
         place: str | None = Query(default=None),
@@ -258,6 +276,10 @@ def create_app(
             non_camera_only=non_camera_only is True,
             favorites_only=favorites_only is True,
             has_location_only=has_location_only is True,
+            missing_location_only=missing_location_only is True,
+            un_albumed_only=un_albumed_only is True,
+            no_people_only=no_people_only is True,
+            no_date_only=no_date_only is True,
             start_date=start_date,
             end_date=end_date,
             place=place,
@@ -780,7 +802,10 @@ def create_app(
 
     @app.post("/api/export/zip")
     def export_zip(request: ExportZipRequest) -> Response:
-        if request.person:
+        if request.uuids:
+            items = cache.get_items_by_uuids(request.uuids[: request.limit])
+            bundle_name = f"selected_{len(items)}"
+        elif request.person:
             _, picks = cache.find_best_photos(person=request.person, limit=request.limit)
             items = [p.item for p in picks]
             bundle_name = f"best_{request.person.strip().replace(' ', '_')}"
@@ -1260,6 +1285,9 @@ def create_app(
     def get_settings() -> AppSettings:
         return AppSettings(
             skip_delete_confirm=cache.get_setting("skip_delete_confirm", "false") == "true",
+            view_mode=cache.get_setting("view_mode", "grid") or "grid",
+            default_sort=cache.get_setting("default_sort", "roi") or "roi",
+            show_info_panel=cache.get_setting("show_info_panel", "true") != "false",
         )
 
     @app.post("/api/settings", response_model=AppSettings)
@@ -1269,8 +1297,100 @@ def create_app(
                 "skip_delete_confirm",
                 "true" if request.skip_delete_confirm else "false",
             )
+        if request.view_mode in {"grid", "compact", "list"}:
+            cache.set_setting("view_mode", request.view_mode)
+        if request.default_sort in {"roi", "size", "worst_score", "best_score", "newest", "oldest"}:
+            cache.set_setting("default_sort", request.default_sort)
+        if request.show_info_panel is not None:
+            cache.set_setting("show_info_panel", "true" if request.show_info_panel else "false")
         return AppSettings(
             skip_delete_confirm=cache.get_setting("skip_delete_confirm", "false") == "true",
+            view_mode=cache.get_setting("view_mode", "grid") or "grid",
+            default_sort=cache.get_setting("default_sort", "roi") or "roi",
+            show_info_panel=cache.get_setting("show_info_panel", "true") != "false",
+        )
+
+    @app.get("/api/smart-albums", response_model=SmartAlbumListResponse)
+    def list_smart_albums() -> SmartAlbumListResponse:
+        rows = cache.list_smart_albums()
+        return SmartAlbumListResponse(albums=[SmartAlbum(**r) for r in rows])
+
+    @app.post("/api/smart-albums", response_model=SmartAlbum)
+    def create_smart_album(request: SmartAlbumCreateRequest) -> SmartAlbum:
+        row = cache.create_smart_album(name=request.name, filters=request.filters)
+        return SmartAlbum(**row)
+
+    @app.delete("/api/smart-albums/{album_id}")
+    def delete_smart_album(album_id: int) -> dict[str, object]:
+        if not cache.delete_smart_album(album_id):
+            raise HTTPException(status_code=404, detail=f"Unknown smart album id: {album_id}")
+        return {"deleted": True, "id": album_id}
+
+    @app.post("/api/delete/impact", response_model=SpaceImpactResponse)
+    def delete_impact(request: SpaceImpactRequest) -> SpaceImpactResponse:
+        data = cache.compute_space_impact(request.uuids or None)
+        return SpaceImpactResponse(**data)
+
+    @app.get("/api/places/map", response_model=MapClustersResponse)
+    def places_map(limit: int = Query(default=80, ge=1, le=200)) -> MapClustersResponse:
+        pins, total = cache.get_map_clusters(limit=limit)
+        return MapClustersResponse(pins=[MapClusterPin(**p) for p in pins], total_geotagged=total)
+
+    @app.post("/api/photos/{uuid}/adjust", response_model=PhotoAdjustResponse)
+    def adjust_photo(uuid: str, request: PhotoAdjustRequest) -> PhotoAdjustResponse:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        if item.media_type != "photo":
+            raise HTTPException(status_code=400, detail="Only photos can be adjusted.")
+        try:
+            out_path, w, h, msg = adjust_photo_copy(
+                item,
+                source_mode=cache.get_source_mode(),
+                action=request.action,
+                angle_deg=request.angle_deg,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        return PhotoAdjustResponse(
+            output_path=out_path,
+            width=w,
+            height=h,
+            action=request.action,
+            message=msg,
+        )
+
+    @app.get("/api/photos/{uuid}/frame")
+    def preview_video_frame(uuid: str, timestamp_sec: float = Query(default=1.0, ge=0.0, le=36000.0)) -> Response:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        if item.media_type != "video":
+            raise HTTPException(status_code=400, detail="Only videos support frame extraction.")
+        data, _ = extract_video_frame_jpeg(
+            item,
+            source_mode=cache.get_source_mode(),
+            timestamp_sec=timestamp_sec,
+        )
+        return Response(content=data, media_type="image/jpeg")
+
+    @app.post("/api/photos/{uuid}/grab-frame", response_model=VideoFrameGrabResponse)
+    def grab_video_frame(uuid: str, request: VideoFrameGrabRequest) -> VideoFrameGrabResponse:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        if item.media_type != "video":
+            raise HTTPException(status_code=400, detail="Only videos support frame extraction.")
+        out_path, simulated, msg = save_video_frame_jpeg(
+            item,
+            source_mode=cache.get_source_mode(),
+            timestamp_sec=request.timestamp_sec,
+        )
+        return VideoFrameGrabResponse(
+            output_path=out_path,
+            timestamp_sec=request.timestamp_sec,
+            simulated=simulated,
+            message=msg,
         )
 
     @app.get("/api/audit-log/export")

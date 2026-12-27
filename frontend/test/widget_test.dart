@@ -11,10 +11,14 @@ import 'package:dev_osx_photos/widgets/best_moments_view.dart';
 import 'package:dev_osx_photos/widgets/clusters_view.dart';
 import 'package:dev_osx_photos/widgets/command_palette_dialog.dart';
 import 'package:dev_osx_photos/widgets/discover_backup_view.dart';
+import 'package:dev_osx_photos/widgets/multi_compare_dialog.dart';
 import 'package:dev_osx_photos/widgets/people_faces_view.dart';
 import 'package:dev_osx_photos/widgets/photo_card.dart';
+import 'package:dev_osx_photos/widgets/slideshow_dialog.dart';
 import 'package:dev_osx_photos/widgets/studio_view.dart';
 import 'package:dev_osx_photos/widgets/upload_photos_view.dart';
+import 'package:dev_osx_photos/widgets/video_frame_dialog.dart';
+import 'package:dev_osx_photos/widgets/world_map_view.dart';
 
 class _FakeApiClient extends PhotosApiClient {
   @override
@@ -627,5 +631,149 @@ void main() {
     expect(find.text('sunset_goa.heic'), findsOneWidget);
     expect(find.text('LIVE'), findsNWidgets(2));
     expect(find.byIcon(Icons.favorite), findsNWidgets(2));
+  });
+
+  testWidgets('WorldMapView, SlideshowDialog, MultiCompareDialog, and VideoFrameDialog render cleanly', (tester) async {
+    const sampleA = PhotoItem(
+      uuid: 'MAP-1',
+      filename: 'goa_beach.heic',
+      mediaType: 'photo',
+      dateIso: '2025-01-12T18:10:00+00:00',
+      sizeBytes: 3200000,
+      isFavorite: true,
+      isScreenshot: false,
+      isBurst: false,
+      placeName: 'Goa',
+      latitude: 15.49,
+      longitude: 73.82,
+      albums: ['Goa'],
+      persons: ['Maya'],
+      labels: ['Beach'],
+      scores: ScoreBreakdown(overall: 0.88),
+      qualityBucket: 'keeper',
+      qualityTier: 'best',
+      cleanupReasons: [],
+      protectedReasons: ['Favorite'],
+      roiScore: 0.0,
+      triageStatus: 'keep',
+      hasLocalPreview: true,
+    );
+    const sampleB = PhotoItem(
+      uuid: 'MAP-2',
+      filename: 'clip.mov',
+      mediaType: 'video',
+      dateIso: '2025-01-13T10:00:00+00:00',
+      sizeBytes: 42000000,
+      isFavorite: false,
+      isScreenshot: false,
+      isBurst: false,
+      albums: [],
+      persons: [],
+      labels: [],
+      scores: ScoreBreakdown(overall: 0.45),
+      qualityBucket: 'large_video',
+      qualityTier: 'bad',
+      cleanupReasons: ['Large video'],
+      protectedReasons: [],
+      roiScore: 0.7,
+      triageStatus: 'pending',
+      hasLocalPreview: true,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: FScaffold(
+          child: WorldMapView(
+            data: const MapClustersOutcome(
+              totalGeotagged: 12,
+              pins: [
+                MapClusterPin(
+                  label: 'Goa',
+                  latitude: 15.49,
+                  longitude: 73.82,
+                  count: 12,
+                  totalBytes: 32000000,
+                  sampleUuid: 'MAP-1',
+                ),
+              ],
+            ),
+            loading: false,
+            thumbnailUrlBuilder: (_) => '',
+            onSelectPin: (_) {},
+            onRefresh: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Interactive World Map (12 geotagged items)'), findsOneWidget);
+    expect(find.text('Goa'), findsWidgets);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: FScaffold(
+          child: MultiCompareDialog(
+            items: const [sampleA, sampleB],
+            fullImageUrlBuilder: (_, {bool download = false}) => '',
+            thumbnailUrlBuilder: (_) => '',
+            onSetTriage: (_, _) async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Split Compare (2 selected)'), findsOneWidget);
+    expect(find.text('Winner'), findsOneWidget);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: FScaffold(
+          child: VideoFrameDialog(
+            item: sampleB,
+            framePreviewUrlBuilder: (_, _) => '',
+            onGrabFrame: (sec) async => VideoFrameOutcome(
+              outputPath: '/tmp/f.jpg',
+              timestampSec: sec,
+              simulated: true,
+              message: 'Saved',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Grab Still Frame'), findsOneWidget);
+    expect(find.text('Save Frame JPEG'), findsOneWidget);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: FScaffold(
+          child: SlideshowDialog(
+            items: const [sampleA],
+            title: 'Goa',
+            fullImageUrlBuilder: (_, {bool download = false}) => '',
+            thumbnailUrlBuilder: (_) => '',
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Slideshow: Goa'), findsOneWidget);
   });
 }

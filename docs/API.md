@@ -525,3 +525,52 @@ Safely clears selected local cache directories (never touches Apple Photos).
 - **Headers:** `Content-Type: application/json`
 - **Request:** `{ "buckets": ["videos", "storyboards"] }`
 - **Response (`200 OK`):** `{ "cleared_files": 6, "reclaimed_bytes": 173632593, "stats": { "...CacheStatsResponse..." } }`
+
+---
+
+## Phase 12 Endpoints (Smart Albums, World Map, Space Impact, Adjust & Video Frame)
+
+### `GET /api/photos` (Added Query Params)
+- `favorites_only` (`bool`, default `false`)
+- `has_location_only` (`bool`, default `false`)
+- `missing_location_only` (`bool`, default `false`)
+- `un_albumed_only` (`bool`, default `false`)
+- `no_people_only` (`bool`, default `false`)
+- `no_date_only` (`bool`, default `false`)
+- `sort` now accepts `"oldest"` in addition to `"roi" | "size" | "worst_score" | "best_score" | "newest"`.
+
+### `GET /api/smart-albums`
+- **Response (`200 OK`):** `{ "albums": [{ "id": 1, "name": "Big Videos", "filters": { "media_type": "video" }, "created_at": "..." }] }`
+
+### `POST /api/smart-albums`
+- **Request Body:** `{ "name": "Big Videos", "filters": { "media_type": "video" } }`
+- **Response (`200 OK`):** `SmartAlbum`
+
+### `DELETE /api/smart-albums/{album_id}`
+- **Response (`200 OK`):** `{ "deleted": true, "id": 1 }`
+
+### `POST /api/delete/impact`
+- **Request Body:** `{ "uuids": ["..."] }` (omit or empty list to simulate all currently staged trash items)
+- **Response (`200 OK`):** `{ "item_count": 2, "bytes_freed": 124000000, "current_library_bytes": 168000000000, "projected_library_bytes": 167876000000, "current_icloud_tier_gb": 200, "projected_icloud_tier_gb": 200, "estimated_months_gained": 0.2, "summary_text": "..." }`
+
+### `GET /api/places/map`
+- **Query:** `limit` (`int`, `1–200`, default `80`)
+- **Response (`200 OK`):** `{ "pins": [{ "label": "Goa", "latitude": 15.49, "longitude": 73.82, "count": 42, "total_bytes": 120000000, "sample_uuid": "..." }], "total_geotagged": 42 }`
+
+### `POST /api/photos/{uuid}/adjust`
+- **Request Body:** `{ "action": "rotate_left" | "rotate_right" | "auto_enhance" | "straighten", "angle_deg": 0.0 }`
+- **Response (`200 OK`):** `{ "output_path": "...", "width": 4032, "height": 3024, "action": "rotate_right", "message": "..." }`
+
+### `GET /api/photos/{uuid}/frame`
+- **Query:** `timestamp_sec` (`float`, default `1.0`)
+- **Response (`200 OK`):** `image/jpeg` frame preview bytes
+
+### `POST /api/photos/{uuid}/grab-frame`
+- **Request Body:** `{ "timestamp_sec": 1.0 }`
+- **Response (`200 OK`):** `{ "output_path": "...", "timestamp_sec": 1.0, "simulated": false, "message": "..." }`
+
+### `GET /api/settings` / `POST /api/settings`
+- Now also persists `view_mode` (`"grid" | "compact" | "list"`), `default_sort`, and `show_info_panel` (`bool`).
+
+### `POST /api/export/zip`
+- Now accepts optional `uuids: list[str]` to export any multi-selected batch as a `.zip`.

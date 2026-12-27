@@ -160,3 +160,15 @@ Every read operation keeps `Photos.sqlite` strictly **read-only**. Destructive o
 - **Automated Cleanup Rules (Dry-Run):** Built-in rules for 90+ day non-doc screenshots, large chat junk, OTP screenshots, and very low quality shots (`GET /api/cleanup/rules/dry-run`).
 - **Screenshot Auto-Categories:** Splits screenshots into temporary junk vs protected records (`GET /api/screenshots/categories`).
 - **Disk Usage Breakdown:** Visual proportional breakdown by bucket, media type, and top albums (`GET /api/analytics/storage-breakdown`).
+
+---
+
+## 8. Photos.app UX, Smart Albums, World Map & Power Tools (Phase 12)
+
+- **Media Types & Utilities Queues:** Filter directly by **Favorites**, **Videos**, **Live Photos**, **Places / GPS**, **No Location**, **Un-albumed**, **No People**, and **No Date**, and sort chronologically by **Newest** or **Oldest** (`GET /api/photos`).
+- **Interactive World Map:** Clustered GPS pins plotted across a zoom-free coordinate canvas with thumbnail previews and one-click place filtering (`GET /api/places/map`).
+- **3-Mode View Switcher & Responsive Drawer:** Switch between **Comfortable Grid**, **Compact Photos.app Wall**, and **List View** (with automatic monthly headers on `Newest`/`Oldest`), plus a slide-over navigation drawer below `920px`.
+- **Saved Smart Albums & Persistent Preferences:** Pin any filter combination as a sidebar **Smart Album** (`GET/POST/DELETE /api/smart-albums`), and persist view mode, default sort, info panel visibility, and Quick Delete state (`GET/POST /api/settings`).
+- **Lightbox Power Tools:** Horizontal filmstrip scrubber, `I` inspector toggle, clickable Album/People chips, Apple Maps GPS link copy, Ken Burns **Slideshow**, non-destructive **Rotate L/R & Auto-Enhance** copy saver (`POST /api/photos/{uuid}/adjust`), and **Video Frame Grabber** (`GET /api/photos/{uuid}/frame`, `POST /api/photos/{uuid}/grab-frame`).
+- **Power Triage & Space Impact:** `Shift+Click` range select, **Invert**, **Copy Names**, **Compare (2–4)** synchronized split compare, bulk **ZIP** export (`POST /api/export/zip`), live **What-If Space Impact** (`POST /api/delete/impact`), Session Recap badge, and floating background task tray.
+- **Upload Quick Paste:** One-click **Paste Path** button inside **Upload to iCloud** alongside native Finder pickers and quick folders.

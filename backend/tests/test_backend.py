@@ -1221,6 +1221,81 @@ class ApiAndCacheTests(unittest.TestCase):
             oldest, _ = cache.list_photos(bucket="all", sort="oldest")
             self.assertEqual([i.uuid for i in oldest], ["U1", "U2"])
 
+    def test_phase12_utilities_smart_albums_map_impact_adjust_and_frame(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            db_path = tmp_path / "phase12.db"
+            app = create_app(cache_path=db_path)
+            scan_fn = _route_endpoint(app, "/api/scan", "POST")
+            scan_fn(ScanRequest(mode="demo"))
+
+            summary_fn = _route_endpoint(app, "/api/summary", "GET")
+            summary = summary_fn()
+            self.assertGreaterEqual(summary.missing_location_count, 0)
+            self.assertGreaterEqual(summary.un_albumed_count, 0)
+            self.assertGreaterEqual(summary.no_people_count, 0)
+
+            photos_fn = _route_endpoint(app, "/api/photos", "GET")
+            cache_direct = LibraryCache(db_path)
+            _, un_alb_total = cache_direct.list_photos(bucket="all", un_albumed_only=True)
+            self.assertEqual(un_alb_total, summary.un_albumed_count)
+
+            # Smart Albums CRUD
+            create_sa = _route_endpoint(app, "/api/smart-albums", "POST")
+            list_sa = _route_endpoint(app, "/api/smart-albums", "GET")
+            del_sa = _route_endpoint(app, "/api/smart-albums/{album_id}", "DELETE")
+            from backend.models import SmartAlbumCreateRequest, SpaceImpactRequest, AppSettingsUpdateRequest
+            created = create_sa(SmartAlbumCreateRequest(name="Big Videos", filters={"media_type": "video"}))
+            self.assertEqual(len(list_sa().albums), 1)
+            self.assertEqual(list_sa().albums[0].name, "Big Videos")
+            self.assertTrue(del_sa(created.id)["deleted"])
+            self.assertEqual(len(list_sa().albums), 0)
+
+            # Space impact simulator
+            all_items, _ = cache_direct.list_photos(bucket="all", limit=10)
+            impact_fn = _route_endpoint(app, "/api/delete/impact", "POST")
+            impact = impact_fn(SpaceImpactRequest(uuids=[i.uuid for i in all_items[:2]]))
+            self.assertEqual(impact.item_count, 2)
+            self.assertGreater(impact.bytes_freed, 0)
+            self.assertIn("frees", impact.summary_text)
+
+            # World Map clusters
+            map_fn = _route_endpoint(app, "/api/places/map", "GET")
+            map_res = map_fn(limit=50)
+            self.assertIsInstance(map_res.pins, list)
+
+            # Persistent UI prefs
+            update_settings = _route_endpoint(app, "/api/settings", "POST")
+            updated_s = update_settings(AppSettingsUpdateRequest(view_mode="compact", default_sort="oldest", show_info_panel=False))
+            self.assertEqual(updated_s.view_mode, "compact")
+            self.assertEqual(updated_s.default_sort, "oldest")
+            self.assertFalse(updated_s.show_info_panel)
+
+            # Non-destructive photo adjust + video frame preview
+            photo_item = next(i for i in all_items if i.media_type == "photo")
+            vid_items, _ = cache_direct.list_photos(bucket="all", media_type="video", limit=5)
+            video_item = vid_items[0] if vid_items else None
+            _ = photos_fn
+            from backend.photos_adapter import adjust_photo_copy
+            from backend.video_rescue import save_video_frame_jpeg
+            out_adj, adj_w, adj_h, adj_msg = adjust_photo_copy(
+                photo_item, source_mode="demo", action="rotate_right", dest_dir=tmp_path / "adj"
+            )
+            self.assertTrue(Path(out_adj).is_file())
+            self.assertGreater(adj_w, 0)
+            self.assertGreater(adj_h, 0)
+            self.assertIn("Rotated", adj_msg)
+
+            if video_item is not None:
+                frame_fn = _route_endpoint(app, "/api/photos/{uuid}/frame", "GET")
+                frame_resp = frame_fn(video_item.uuid, timestamp_sec=2.0)
+                self.assertEqual(frame_resp.media_type, "image/jpeg")
+                self.assertGreater(len(frame_resp.body), 200)
+                out_frame, _, _ = save_video_frame_jpeg(
+                    video_item, source_mode="demo", timestamp_sec=2.0, dest_dir=tmp_path / "frames"
+                )
+                self.assertTrue(Path(out_frame).is_file())
+
 
 if __name__ == "__main__":
     unittest.main()
