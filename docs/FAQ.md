@@ -119,3 +119,22 @@ Yes—the Flutter macOS runner (`frontend/macos/`) is scaffolded with `com.apple
 
 **25. Which Flutter SDK should I use if I see a Dart version error?**
 Use `scripts/dev_osx_photos.sh`—it automatically prefers `~/Development/flutter/bin/flutter` (or `$FLUTTER_BIN`), and `frontend/pubspec.yaml` supports Dart `^3.14.0`.
+
+---
+
+### Album Suggestions, Notes, Privacy Share & Permissions
+
+**26. Does `Album Suggestions` create albums in Apple Photos automatically?**
+No. It **only proposes** albums grouped by trips, event days, people together, situations (*Celebrations*, *Food & Dining*, *Pets*, *Nature*), yearly Favorites, and receipts/screenshots. Nothing is created until you click **Review & Create**, optionally rename/uncheck photos, and explicitly press **`Yes, Create Album`**.
+
+**27. If I add a personal Memory Note to a photo, will it be lost when I re-scan?**
+No. Notes are stored in a dedicated `user_notes` SQLite table that is **preserved across re-scans** and is automatically searchable from the main search bar. `Photos.sqlite` is never touched.
+
+**28. What does `Share Clean (No GPS)` do?**
+It downloads a resized (`1600px`) JPEG copy of the photo with **all EXIF, camera, and GPS location metadata stripped**, making it safe to share on WhatsApp or social media.
+
+**29. Why should I restart the server from `Terminal.app` instead of an IDE agent?**
+macOS binds Photos (`PHAuthorizationStatus`) TCC permissions to the launching application. Starting or restarting the backend via `./scripts/dev_osx_photos.sh restart` inside **Terminal.app** ensures PhotoKit import, album creation, and deletion have your granted Photos access.
+
+**30. How do `Rotate L/R` and `Enhance Copy` work — do they overwrite my original photo?**
+Never. They create a new adjusted JPEG copy in `~/Downloads/dev-osx-photos-adjusted/`, leaving your original Apple Photos asset completely untouched.

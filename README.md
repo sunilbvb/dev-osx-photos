@@ -8,15 +8,18 @@
 
 ---
 
-## Highlights (Phases 1–11)
+## Highlights (Phases 1–14)
 
-- **Smart Cleanup & Anti-Regret:** Read-only `osxphotos` scanner, Storage-ROI ranking, quality tiers (`best`/`average`/`bad`/`worst`), automatic protection for Favorites/faces/albums/docs, **Quick Delete** preference, **Undo (`Z`)**, **Delete Readiness Score**, **Automated Cleanup Rules (Dry-Run)**, **Screenshot Auto-Categories**, and **CSV Audit Log Export**.
-- **Visual Expression & Lighting Search:** Background Apple Vision indexer (`Index 100` / `Index 500` / `Index All Cached`) with rotation-invariant eye/mouth geometry and calibrated expressions (`smiling`, `crying_or_distressed`, `one_eye_closed`, `eyes_closed`, `group_shot`, `surprised`, `very_dark`, `tilted_horizon`), plus **Smart Cleanup Recipes**.
-- **Duplicates, Videos & Viewer:** Apple Vision feature-print clustering, **Duplicate Video Detection**, **Super-Winner Explainer**, **Side-by-Side Twin Compare**, **720p H.264 Video Proxy Cache**, **6-frame Storyboards**, **1080p HEVC Archive/Shrink**, **Highlight Clipper**, **Live Photo Still Export**, cursor-anchored **Trackpad Pinch Zoom**, and bounded `osascript` **Open in Photos (`O`)**.
-- **Best Moments & Memories:** Person-ranked status-ready picks (`0–100`) with a **`#1 Top Pick` spotlight**, **`Then vs Now`**, **Face-Centered `9:16` / `1:1` / `4:5` Status Crops**, **Grid Collages**, **Birthday/Event Pack Export**, **ZIP Bundles**, and **Memory Storyteller**.
+- **Easy Wins & Quick Clean Deck:** Friendly **0–100 Library Health Score** with plain-English action cards, **Upcoming Birthdays Reminder** strip, and a card-by-card **Quick Clean Deck** (`Keep`/`Trash`/`Protect`/`Skip`/`Undo`) with live space-freed tracking.
+- **Situation-Aware Album Suggestions (Approval-Based):** Groups un-albumed photos into Trips, Event Days, People Together, Situations (*Celebrations*, *Food & Dining*, *Pets*, *Nature*), Yearly Favorites, and Docs/Screenshots. **Never auto-creates** — review the mosaic, rename, cherry-pick photos, and click **`Yes, Create Album`** to create it in Apple Photos via PhotoKit (with **Not Now** dismiss/restore).
+- **Smart Cleanup & Anti-Regret:** Read-only `osxphotos` scanner, Storage-ROI ranking, quality tiers (`best`/`average`/`bad`/`worst`), automatic protection for Favorites/faces/albums/docs, **Review Trash Safety Sheet**, **What-If Space Impact Simulator**, **Quick Delete** preference, **Undo (`Z`)**, **Delete Readiness Score**, **Automated Cleanup Rules (Dry-Run)**, **Screenshot Auto-Categories**, and **CSV Audit Log Export**.
+- **Photos.app-Style Browsing & Power Tools:** `MEDIA TYPES` (`Favorites`, `Videos`, `Live Photos`, `Places / GPS`), **`UTILITIES`** (`No Location`, `Un-albumed`, `No People`, `No Date`), **Saved Smart Albums**, **Interactive World Map**, **3-Mode View Switcher** (*Comfortable Grid*, *Compact Wall*, *List View* with monthly headers), **Shimmer Skeletons**, hover elevation, collapsible **More Tools**, **Load More** pagination, active filter chips, and responsive mobile drawer.
+- **Visual Expression & Lighting Search:** Background Apple Vision indexer (`Index 100` / `Index 500` / `Index All Cached`) with rotation-invariant eye/mouth geometry and calibrated expressions (`smiling`, `crying_or_distressed`, `one_eye_closed`, `eyes_closed`, `group_shot`, `surprised`, `very_dark`, `tilted_horizon`), plus **Smart Cleanup Recipes** and searchable **Personal Memory Notes**.
+- **Duplicates, Videos & Lightbox Viewer:** Apple Vision feature-print clustering, **Duplicate Video Detection**, **Super-Winner Explainer**, **Side-by-Side Twin Compare** & **Split Compare (2–4)** with sync zoom, **Horizontal Filmstrip Scrubber**, **Info Panel Toggle (`I`)**, **Ken Burns Slideshow**, **Non-Destructive Rotate / Auto-Enhance** copy saver, **Video Frame Grabber**, **720p H.264 Video Proxy Cache**, **6-frame Storyboards**, **1080p HEVC Archive/Shrink**, **Highlight Clipper**, **Live Photo Still Export**, **Direct Download**, **Share Clean (No GPS)**, cursor-anchored **Trackpad Pinch Zoom**, and bounded `osascript` **Open in Photos (`O`)**.
+- **Best Moments & Memories:** Person-ranked status-ready picks (`0–100`) with a **`#1 Top Pick` spotlight**, **`Then vs Now`**, **Face-Centered `9:16` / `1:1` / `4:5` Status Crops**, **Grid Collages**, **Birthday/Event Pack Export**, **Bulk ZIP Bundles**, and **Memory Storyteller**.
 - **People & Faces + iOS Sync Checklist:** Cropped circular face-avatar gallery (`.cache/faces/`), `_UNKNOWN_` filtering, custom display aliases, app-level **`Hide` / `Hide Permanently`**, **`Hidden Persons`** vault with 1-click **Unhide**, and a copyable **`Done on iPhone`** checklist.
-- **Upload to iCloud Photos:** Pre-upload duplicate check (`Skip`, `Import as Copy`, `Replace (Safe)`), optional target album, optional move-local-to-Trash after verified import, and **EXIF Date Check & Fixer**.
-- **Discover, Backup & Studio:** **On This Day Throwbacks**, **Places & Locations**, **Storage Forecast & Monthly Trend**, **Protected Vault** (sensitive docs backup), **Incremental SSD Backup (`YYYY/MM/`)**, **Together With** multi-person timeline, **Auto-Organize Inbox**, **Smart Cache Manager**, **`⌘K` Command Palette**, and **`?` Shortcuts Cheat Sheet**.
+- **Upload to iCloud Photos:** Native macOS Finder **Choose Files / Choose Folder** pickers + **Paste Path**, local photo/video thumbnails & clickable preview modal, duplicate check (`Skip`, `Import as Copy`, `Replace (Safe)`) backed by persistent `upload_log`, optional target album, optional move-local-to-Trash after verified import, and **EXIF Date Check & Fixer**.
+- **Discover, Backup & Studio:** **On This Day Throwbacks**, **Places & Locations**, **Storage Forecast & Monthly Trend**, **Protected Vault** (sensitive docs backup), **Incremental SSD Backup (`YYYY/MM/`)**, **Together With** multi-person timeline, **Smart Cache Manager**, **`⌘K` Command Palette**, **`?` Shortcuts Cheat Sheet**, floating background **Task Tray**, and persistent **UI preferences** (SQLite WAL mode).
 - **Built-In Demo Mode:** Explore every feature immediately with a 26-item synthetic library—no Photos permissions required.
 
 ---
@@ -92,6 +95,10 @@ PYTHONPATH=src .venv/bin/python -m backend --digest --mode auto --notify
 | `D` | Mark **Trash** and advance |
 | `P` | Mark **Protect** and advance |
 | `O` | Open & highlight item in **Photos.app** |
+| `S` | **Download** original photo or video |
+| `F` | Toggle **HD Original** image in viewer |
+| `I` | Show / hide **Info** inspector panel |
+| `Space` / `V` | Play / close **video player** (or Skip in Quick Clean) |
 | `+` / `-` / `0` | Zoom in / out / reset image |
 | `←` / `→` | Previous / Next item |
 | `Esc` | Close active dialog |
@@ -101,11 +108,11 @@ PYTHONPATH=src .venv/bin/python -m backend --digest --mode auto --notify
 ## Testing
 
 ```bash
-# Backend unit tests (19 tests)
+# Backend unit tests (27 tests)
 cd backend
 PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
 
-# Frontend analysis & widget tests (9 tests)
+# Frontend analysis & widget tests (15 tests)
 cd frontend
 flutter analyze
 flutter test
@@ -114,11 +121,11 @@ flutter test
 ---
 
 ## Documentation
-- **[docs/FEATURES.md](docs/FEATURES.md)** — Complete list of every feature and how it works
-- **[docs/API.md](docs/API.md)** — Complete REST API reference (all 76 endpoints, headers, request & response payloads)
-- **[docs/FAQ.md](docs/FAQ.md)** — Common questions & answers (privacy, iOS sync, popups, zoom, video playback, caching)
-- **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — System design, modules, and REST API catalog
-- **[docs/ROADMAP.md](docs/ROADMAP.md)** — Phases 1–11 implementation history
+- **[docs/FEATURES.md](docs/FEATURES.md)** — Complete list of every feature and how it works (Phases 1–14)
+- **[docs/API.md](docs/API.md)** — Complete REST API reference (**99 endpoints**, headers, request & response payloads)
+- **[docs/FAQ.md](docs/FAQ.md)** — Common questions & answers (privacy, iOS sync, popups, Album Suggestions, permissions, caching)
+- **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — System design, modules, SQLite schema, and REST API catalog
+- **[docs/ROADMAP.md](docs/ROADMAP.md)** — Phases 1–14 implementation history
 - **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)** — Docker, Compose, Caddy & macOS `launchd`
 
 ---

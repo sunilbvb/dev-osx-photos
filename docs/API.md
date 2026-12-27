@@ -1,6 +1,6 @@
 # REST API Reference (`docs/API.md`)
 
-Complete reference for all **76 REST endpoints** exposed by the **dev-osx-photos** FastAPI backend (`backend/src/backend/app.py`).
+Complete reference for all **99 REST endpoints** exposed by the **dev-osx-photos** FastAPI backend (`backend/src/backend/app.py`), covering Phases 1–14.
 
 - **Base URL:** `http://127.0.0.1:8000` (same-origin `/api/...` when built web UI is served by FastAPI)
 - **Interactive OpenAPI / Swagger UI:** `http://127.0.0.1:8000/docs`

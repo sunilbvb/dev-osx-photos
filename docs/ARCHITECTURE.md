@@ -36,8 +36,8 @@
 | :--- | :--- |
 | `models.py` | Pydantic schemas for all API requests/responses (`PhotoItem`, `BestPhotoPick`, `PersonProfile`, `UploadCandidate`, `StorageForecastResponse`, etc.). |
 | `scoring.py` | `classify_and_score` (Anti-Regret Guardrails, ROI, tiers) and `classify_screenshot_category`. |
-| `cache.py` | SQLite storage (`dev_osx_photos.db`): `photos`, `clusters`, `deletion_audit`, `recipes`, `app_settings`, `triage_history`, `backup_log`, `person_prefs`. |
-| `photos_adapter.py` | Lazy `osxphotos` reader, EXIF read/stamp, `sips` transcoding, PhotoKit import/delete/stage, `osascript` spotlight Open-in-Photos, `.photoslibrary` discovery. |
+| `cache.py` | SQLite **WAL** storage (`dev_osx_photos.db`, `busy_timeout=10000`): `photos`, `clusters`, `deletion_audit`, `recipes`, `app_settings`, `triage_history`, `backup_log`, `upload_log`, `person_prefs`, `smart_albums`, `user_notes`, `person_birthdays`, `dismissed_album_suggestions`. |
+| `photos_adapter.py` | Lazy `osxphotos` reader, EXIF read/stamp, `sips` transcoding, non-destructive `adjust_photo_copy`, privacy-stripped `render_privacy_share_jpeg`, PhotoKit import/delete/stage, native Finder pickers, `osascript` spotlight Open-in-Photos, `.photoslibrary` discovery. |
 | `ai_analyzer.py` | Rotation-invariant Apple Vision eye/mouth geometry & expressions, OCR, `mlx-vlm`, Ollama, Gemini, OpenAI, PII gate. |
 | `indexer.py` | Daemon-threaded background visual indexer with live progress, ETA, stop control, and tag counts. |
 | `clustering.py` | Apple Vision feature-print & dHash photo clustering plus duplicate video detection. |
@@ -64,7 +64,12 @@
 | `POST` | `/api/triage` / `/api/triage/undo` | Update triage status and undo the most recent triage batch. |
 | `POST` | `/api/stage` / `/api/delete` | Stage to review album or delete to Photos *Recently Deleted* via PhotoKit. |
 | `POST` | `/api/delete/readiness` | 0–100 deletion batch safety score & guardrail warnings. |
-| `GET` / `POST` | `/api/settings` | Persistent `skip_delete_confirm` preference. |
+| `GET` / `POST` | `/api/settings` | Persistent `skip_delete_confirm`, `view_mode`, `default_sort`, and `show_info_panel`. |
+| `GET` / `POST` / `DELETE` | `/api/smart-albums` (`/{album_id}`) | Saved custom filter presets pinned to sidebar. |
+| `GET` | `/api/easy-wins` | 0–100 Library Health Score & plain-English next-step cards. |
+| `GET` | `/api/trash/review` | Staged trash items, safety warnings, and live Space Impact. |
+| `POST` | `/api/delete/impact` | What-If space freed & iCloud tier shift simulation. |
+| `GET` | `/api/places/map` | Clustered GPS pins for the interactive World Map. |
 | `GET` | `/api/audit-log` / `/api/audit-log/export` | Deletion history and CSV download. |
 
 ### Media, Zoom, Video & Twins
@@ -77,6 +82,10 @@
 | `GET` | `/api/photos/{uuid}/video` / `/api/photos/{uuid}/video-proxy` | Original video stream or cached 720p H.264 MP4 proxy. |
 | `POST` | `/api/photos/{uuid}/rescue` / `/api/photos/{uuid}/trim` | Archive/compress 1080p HEVC or trim 1–60s highlight clip. |
 | `POST` | `/api/photos/{uuid}/export-still` | Safe Live Photo still frame export. |
+| `POST` | `/api/photos/{uuid}/adjust` | Non-destructive rotate / auto-enhance / straighten saved to a JPEG copy. |
+| `GET` / `POST` | `/api/photos/{uuid}/frame` / `grab-frame` | Video frame preview & high-res JPEG still extractor. |
+| `POST` | `/api/photos/{uuid}/note` | Save/clear searchable personal memory note (`user_notes` survives re-scans). |
+| `GET` | `/api/photos/{uuid}/download` / `share-clean` | Original download or privacy-safe JPEG (EXIF/GPS stripped). |
 | `GET` | `/api/photos/{uuid}/twins` | Same-window twin photos + `recommended_keep_uuid`. |
 | `GET` | `/api/photos/{uuid}/status-crop` | Face-centered `9:16` / `1:1` / `4:5` JPEG crop. |
 
@@ -103,7 +112,9 @@
 | `POST` | `/api/upload/check` / `commit` / `exif-check` / `exif-fix` | Duplicate-checked iCloud import via PhotoKit + EXIF date tools. |
 | `GET` | `/api/analytics/storage-breakdown` / `forecast` | Disk breakdown & monthly iCloud tier forecast. |
 | `GET` | `/api/cleanup/rules/dry-run` / `/api/screenshots/categories` | Automated cleanup rules & screenshot categories. |
-| `GET` | `/api/albums/suggestions` | Auto-Organize Inbox suggestions for un-albumed items. |
+| `GET` | `/api/albums/suggestions` | Situation-aware Album Suggestions (trips, event days, people, themes, favorites, docs). |
+| `POST` | `/api/albums/suggestions/create` / `dismiss` / `reset-dismissed` | Explicit user-approved PhotoKit album creation, persistent dismiss, and restore. |
+| `GET` / `POST` / `DELETE` | `/api/people/birthdays` / `birthday` (`/{name}`) | Upcoming birthdays reminder list tied to Best Moments. |
 | `GET` / `POST` | `/api/vault/docs` / `/api/vault/backup` | Protected sensitive docs review & backup. |
 | `POST` | `/api/backup/plan` / `/api/backup/run` / `/api/export/zip` | Incremental `YYYY/MM/` backup & album/person ZIP export. |
 | `GET` / `POST` | `/api/cache/stats` / `/api/cache/clear` | Inspect & reclaim local `.cache/` storage. |
@@ -114,8 +125,12 @@
 
 | Module | Responsibility |
 | :--- | :--- |
-| `dashboard_page.dart` | Main `FScaffold` shell, sidebar navigation, header tools (`⌘K`, Undo, `?`, Quick Delete pill), photo grid, and modals. |
-| `photo_detail_dialog.dart` | Cursor/center-anchored zoom, video proxy playback, storyboard toggle, twins, status crop, still export, keyboard triage. |
+| `dashboard_page.dart` | Main `FScaffold` shell, responsive mobile drawer (`< 920px`), sidebar navigation (`Easy Wins`, `Quick Clean`, `Album Suggestions`, `MEDIA TYPES`, `UTILITIES`, `SMART ALBUMS`), compact accent KPIs, collapsible `More Tools`, shimmer loading, `Shift+Click` bulk bar, Task Tray, and global shortcuts (`⌘K`, `Z`, `?`). |
+| `easy_wins_view.dart` / `quick_clean_view.dart` | 0–100 Library Health hub, Upcoming Birthdays, and distraction-free card-by-card Quick Clean Deck. |
+| `album_suggestions_view.dart` | Mosaic suggestion cards, category filters, **Not Now / Restore**, and rename/cherry-pick **Confirm Create Album** modal. |
+| `world_map_view.dart` / `skeleton_grid.dart` | Interactive GPS pin map and animated shimmer skeleton photo grid. |
+| `trash_review_dialog.dart` / `slideshow_dialog.dart` / `multi_compare_dialog.dart` / `video_frame_dialog.dart` | Pre-delete review sheet, Ken Burns slideshow, 2–4 split compare with sync zoom, and video frame scrubber. |
+| `photo_detail_dialog.dart` | Cursor/center-anchored zoom, horizontal filmstrip, `I` info toggle, clickable album/person chips, Memory Notes, Clean Share (No GPS), Rotate/Enhance, Grab Frame, video proxy playback, twins, status crop, still export, keyboard triage (`K`/`D`/`P`/`O`/`S`/`F`/`I`/`Space`). |
 | `best_moments_view.dart` | `#1 Top Pick` spotlight, ranked grid, live people filtering, `Photos + Videos` toggle, `Then vs Now`, Event Pack export. |
 | `people_faces_view.dart` | Circular face avatars, `Visible`/`Hidden` tabs, `Hide`/`Perm.`/`Unhide`, and **iOS Sync Checklist**. |
 | `upload_photos_view.dart` | Folder scan, duplicate summary strip, bulk/per-file `Skip`/`Copy`/`Replace`, target album, auto-trash local source. |
