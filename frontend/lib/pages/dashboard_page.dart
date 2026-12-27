@@ -21,6 +21,7 @@ import '../widgets/photo_card.dart';
 import '../widgets/photo_detail_dialog.dart';
 import '../widgets/quick_clean_view.dart';
 import '../widgets/shortcuts_dialog.dart';
+import '../widgets/skeleton_grid.dart';
 import '../widgets/slideshow_dialog.dart';
 import '../widgets/stage_album_dialog.dart';
 import '../widgets/status_crop_dialog.dart';
@@ -77,6 +78,7 @@ class _DashboardPageState extends State<DashboardPage> {
   bool _noDateOnly = false;
   String _viewMode = 'grid'; // grid | compact | list
   bool _showInfoPanel = true;
+  bool _showMoreFilters = false;
   int? _lastSelectedIndex;
   int _sessionReviewedCount = 0;
   int _sessionTrashBytes = 0;
@@ -2074,7 +2076,14 @@ class _DashboardPageState extends State<DashboardPage> {
             FScaffold(
               sidebar: showSidebar ? _buildSidebar(context) : null,
               header: _buildHeader(context, showDrawerButton: !showSidebar),
-              child: _buildBody(context),
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                switchInCurve: Curves.easeOut,
+                child: KeyedSubtree(
+                  key: ValueKey(_activeSection),
+                  child: _buildBody(context),
+                ),
+              ),
             ),
             if (hasActiveJob)
               Positioned(
@@ -2918,7 +2927,7 @@ class _DashboardPageState extends State<DashboardPage> {
         if (_selectMode || _selectedUuids.isNotEmpty) _buildBulkBar(context),
         Expanded(
           child: _loading
-              ? const Center(child: FCircularProgress())
+              ? SkeletonPhotoGrid(compact: _viewMode == 'compact')
               : _items.isEmpty
                   ? Center(
                       child: Column(
@@ -3298,8 +3307,9 @@ class _DashboardPageState extends State<DashboardPage> {
             context,
             title: 'Library Scanned',
             value: formatBytes(_summary.totalBytes),
-            subtitle: '${_summary.totalItems} items (${_summary.sourceMode})',
+            subtitle: '${_summary.totalItems} items • ${_summary.sourceMode}',
             icon: FLucideIcons.hardDrive,
+            accent: const Color(0xFF3B82F6),
           ),
           _kpiCard(
             context,
@@ -3307,29 +3317,37 @@ class _DashboardPageState extends State<DashboardPage> {
             value: formatBytes(_summary.recoverableBytes),
             subtitle: '${_summary.pendingCleanupCount} pending review',
             icon: FLucideIcons.sparkles,
+            accent: const Color(0xFFF59E0B),
           ),
           FCard(
             child: Padding(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               child: Column(
                 crossAxisAlignment: .start,
-                spacing: 6,
+                spacing: 4,
                 children: [
                   Row(
                     mainAxisAlignment: .spaceBetween,
                     children: [
                       Text('Staged for Trash', style: typography.body.xs.copyWith(color: colors.mutedForeground)),
-                      Icon(FLucideIcons.trash2, size: 15, color: colors.destructive),
+                      Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: const Color(0x1AEF4444),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: const Icon(FLucideIcons.trash2, size: 13, color: Color(0xFFEF4444)),
+                      ),
                     ],
                   ),
                   Text(
                     formatBytes(_summary.stagedTrashBytes),
-                    style: typography.display.sm.copyWith(fontWeight: .w700),
+                    style: typography.body.lg.copyWith(fontWeight: .w700),
                   ),
                   FDeterminateProgress(value: reclaimProgress),
                   Text(
-                    '${_summary.stagedTrashCount} item(s) ready for Photos album',
-                    style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                    '${_summary.stagedTrashCount} item(s) ready to review',
+                    style: typography.body.xs.copyWith(color: colors.mutedForeground, fontSize: 11),
                   ),
                 ],
               ),
@@ -3337,22 +3355,23 @@ class _DashboardPageState extends State<DashboardPage> {
           ),
           _kpiCard(
             context,
-            title: 'Anti-Regret Protected',
+            title: 'Protected',
             value: '${_summary.protectedCount}',
             subtitle: 'Favorites, faces, albums & docs',
             icon: FLucideIcons.shieldCheck,
+            accent: const Color(0xFF10B981),
           ),
         ];
 
         if (compact) {
           return Column(
-            spacing: 10,
+            spacing: 8,
             children: cards.map((c) => SizedBox(width: double.infinity, child: c)).toList(),
           );
         }
 
         return Row(
-          spacing: 12,
+          spacing: 10,
           children: cards.map((c) => Expanded(child: c)).toList(),
         );
       },
@@ -3365,25 +3384,39 @@ class _DashboardPageState extends State<DashboardPage> {
     required String value,
     required String subtitle,
     required IconData icon,
+    Color? accent,
   }) {
     final colors = context.theme.colors;
     final typography = context.theme.typography;
+    final tint = accent ?? colors.mutedForeground;
     return FCard(
       child: Padding(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         child: Column(
           crossAxisAlignment: .start,
-          spacing: 6,
+          spacing: 4,
           children: [
             Row(
               mainAxisAlignment: .spaceBetween,
               children: [
                 Text(title, style: typography.body.xs.copyWith(color: colors.mutedForeground)),
-                Icon(icon, size: 15, color: colors.mutedForeground),
+                Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: tint.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Icon(icon, size: 13, color: tint),
+                ),
               ],
             ),
-            Text(value, style: typography.display.sm.copyWith(fontWeight: .w700)),
-            Text(subtitle, style: typography.body.xs.copyWith(color: colors.mutedForeground)),
+            Text(value, style: typography.body.lg.copyWith(fontWeight: .w700)),
+            Text(
+              subtitle,
+              maxLines: 1,
+              overflow: .ellipsis,
+              style: typography.body.xs.copyWith(color: colors.mutedForeground, fontSize: 11),
+            ),
           ],
         ),
       ),
@@ -3521,20 +3554,12 @@ class _DashboardPageState extends State<DashboardPage> {
             child: Text(_selectMode ? 'Select: ON' : 'Multi-Select'),
           ),
           FButton(
-            variant: .outline,
+            variant: _showMoreFilters ? .secondary : .outline,
             size: .xs,
             mainAxisSize: .min,
-            prefix: const Icon(FLucideIcons.sparkles, size: 12),
-            onPress: _analyzingBatch ? null : () => _analyzeBatch(),
-            child: Text(_analyzingBatch ? 'Running OCR/AI...' : 'Run OCR/AI (Top 12)'),
-          ),
-          FButton(
-            variant: .outline,
-            size: .xs,
-            mainAxisSize: .min,
-            prefix: const Icon(FLucideIcons.layers, size: 12),
-            onPress: _indexingLibrary ? null : _indexVisualLibrary,
-            child: Text(_indexingLibrary ? 'Indexing Visuals...' : 'Index Visual Tags (30)'),
+            prefix: Icon(_showMoreFilters ? FLucideIcons.chevronUp : FLucideIcons.slidersHorizontal, size: 12),
+            onPress: () => setState(() => _showMoreFilters = !_showMoreFilters),
+            child: Text(_showMoreFilters ? 'Less Tools' : 'More Tools'),
           ),
           if (_selectedYear != 'all')
             FButton(
@@ -3556,44 +3581,62 @@ class _DashboardPageState extends State<DashboardPage> {
             ),
         ],
       ),
-      Wrap(
-        spacing: 6,
-        runSpacing: 6,
-        crossAxisAlignment: .center,
-        children: [
-          Text(
-            'Ask Examples:',
-            style: context.theme.typography.body.xs.copyWith(color: context.theme.colors.mutedForeground),
-          ),
-          for (final sample in const [
-            'smile photos',
-            'crying photos',
-            'dark photos',
-            'one eye closed',
-            'eyes closed',
-            'awkward face',
-            'tilted horizon',
-            'group shots',
-            'surprised',
-            'food & dinner',
-            'receipts',
-          ])
+      if (_showMoreFilters || _nlSearchActive)
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          crossAxisAlignment: .center,
+          children: [
             FButton(
-              variant: _nlSearchActive && _searchQuery == sample ? .secondary : .outline,
+              variant: .outline,
               size: .xs,
               mainAxisSize: .min,
-              onPress: () {
-                setState(() {
-                  _nlSearchActive = true;
-                  _searchQuery = sample;
-                  _searchController.text = sample;
-                });
-                _fetchPhotos();
-              },
-              child: Text(sample),
+              prefix: const Icon(FLucideIcons.sparkles, size: 12),
+              onPress: _analyzingBatch ? null : () => _analyzeBatch(),
+              child: Text(_analyzingBatch ? 'Running OCR/AI...' : 'Run OCR/AI (Top 12)'),
             ),
-        ],
-      ),
+            FButton(
+              variant: .outline,
+              size: .xs,
+              mainAxisSize: .min,
+              prefix: const Icon(FLucideIcons.layers, size: 12),
+              onPress: _indexingLibrary ? null : _indexVisualLibrary,
+              child: Text(_indexingLibrary ? 'Indexing Visuals...' : 'Index Visual Tags (30)'),
+            ),
+            const SizedBox(width: 4),
+            Text(
+              'Ask Examples:',
+              style: context.theme.typography.body.xs.copyWith(color: context.theme.colors.mutedForeground),
+            ),
+            for (final sample in const [
+              'smile photos',
+              'crying photos',
+              'dark photos',
+              'one eye closed',
+              'eyes closed',
+              'awkward face',
+              'tilted horizon',
+              'group shots',
+              'surprised',
+              'food & dinner',
+              'receipts',
+            ])
+              FButton(
+                variant: _nlSearchActive && _searchQuery == sample ? .secondary : .outline,
+                size: .xs,
+                mainAxisSize: .min,
+                onPress: () {
+                  setState(() {
+                    _nlSearchActive = true;
+                    _searchQuery = sample;
+                    _searchController.text = sample;
+                  });
+                  _fetchPhotos();
+                },
+                child: Text(sample),
+              ),
+          ],
+        ),
       if (_nlSearchActive && _nlInterpreted.isNotEmpty)
         Wrap(
           spacing: 6,
@@ -3843,25 +3886,56 @@ class _DashboardPageState extends State<DashboardPage> {
         constraints: const BoxConstraints(maxWidth: 520),
         child: FCard(
           child: Padding(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.all(28),
             child: Column(
               mainAxisSize: .min,
               crossAxisAlignment: .start,
-              spacing: 14,
+              spacing: 16,
               children: [
                 Row(
-                  spacing: 10,
+                  spacing: 14,
                   children: [
-                    Icon(FLucideIcons.sparkles, size: 22, color: colors.primary),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFF3B82F6), Color(0xFF8B5CF6)],
+                        ),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: const Icon(FLucideIcons.sparkles, size: 22, color: Colors.white),
+                    ),
                     Expanded(
-                      child: Text('Ready to Inspect Your Library', style: typography.display.sm.copyWith(fontWeight: .w700)),
+                      child: Column(
+                        crossAxisAlignment: .start,
+                        spacing: 2,
+                        children: [
+                          Text(
+                            'Ready to Inspect Your Library',
+                            style: typography.display.sm.copyWith(fontWeight: .w700),
+                          ),
+                          Text(
+                            '100% local & read-only toward Photos.sqlite',
+                            style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                 ),
                 Text(
                   'Scan Apple Photos read-only using osxphotos to rank blurry shots, large videos, '
-                  'burst extras, and screenshots by recoverable iCloud space—or try Demo Mode first.',
+                  'burst extras, and screenshots by recoverable iCloud space — or try Demo Mode first.',
                   style: typography.body.sm.copyWith(color: colors.mutedForeground),
+                ),
+                const Column(
+                  crossAxisAlignment: .start,
+                  spacing: 6,
+                  children: [
+                    Text('• Never modifies Photos.sqlite — deletes go to Recently Deleted (30 days)'),
+                    Text('• Anti-Regret protects Favorites, recognized faces, albums & receipts'),
+                    Text('• Instant Best Moments, Smart Search, World Map & safe iCloud Upload'),
+                  ],
                 ),
                 Wrap(
                   spacing: 10,

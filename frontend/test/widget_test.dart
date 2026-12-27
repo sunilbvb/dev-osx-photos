@@ -16,6 +16,7 @@ import 'package:dev_osx_photos/widgets/multi_compare_dialog.dart';
 import 'package:dev_osx_photos/widgets/people_faces_view.dart';
 import 'package:dev_osx_photos/widgets/photo_card.dart';
 import 'package:dev_osx_photos/widgets/quick_clean_view.dart';
+import 'package:dev_osx_photos/widgets/skeleton_grid.dart';
 import 'package:dev_osx_photos/widgets/slideshow_dialog.dart';
 import 'package:dev_osx_photos/widgets/studio_view.dart';
 import 'package:dev_osx_photos/widgets/trash_review_dialog.dart';
@@ -910,5 +911,21 @@ void main() {
     await tester.pump();
     expect(find.text('Review Trash (1 item(s))'), findsOneWidget);
     expect(find.text('Restore'), findsOneWidget);
+  });
+
+  testWidgets('SkeletonPhotoGrid renders animated placeholders cleanly', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: const FScaffold(
+          child: SkeletonPhotoGrid(count: 6),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byType(SkeletonPhotoGrid), findsOneWidget);
   });
 }

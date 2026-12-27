@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/photo_models.dart';
 
-class PhotoCard extends StatelessWidget {
+class PhotoCard extends StatefulWidget {
   final PhotoItem item;
   final String thumbnailUrl;
   final VoidCallback onInspect;
@@ -26,6 +26,23 @@ class PhotoCard extends StatelessWidget {
     this.onToggleSelect,
     super.key,
   });
+
+  @override
+  State<PhotoCard> createState() => _PhotoCardState();
+}
+
+class _PhotoCardState extends State<PhotoCard> {
+  bool _hovered = false;
+
+  PhotoItem get item => widget.item;
+  String get thumbnailUrl => widget.thumbnailUrl;
+  VoidCallback get onInspect => widget.onInspect;
+  ValueChanged<String> get onSetTriage => widget.onSetTriage;
+  VoidCallback? get onOpenInPhotos => widget.onOpenInPhotos;
+  bool get selectMode => widget.selectMode;
+  bool get isSelected => widget.isSelected;
+  bool get compact => widget.compact;
+  VoidCallback? get onToggleSelect => widget.onToggleSelect;
 
   String? _primaryVisualTag() {
     final tags = item.visualTags;
@@ -70,16 +87,40 @@ class PhotoCard extends StatelessWidget {
         : 'n/a';
     final tierText = qualityTierLabel(item.qualityTier);
 
-    return FCard(
+    final highlightSide = isSelected
+        ? BorderSide(color: colors.primary, width: 2)
+        : isTrash
+            ? BorderSide(color: colors.destructive, width: 2)
+            : _hovered
+                ? BorderSide(color: colors.primary.withValues(alpha: 0.6), width: 1.5)
+                : null;
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOut,
+        decoration: BoxDecoration(
+          borderRadius: context.theme.style.borderRadius.lg,
+          boxShadow: _hovered
+              ? [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.18),
+                    blurRadius: 14,
+                    offset: const Offset(0, 6),
+                  ),
+                ]
+              : const [],
+        ),
+        child: FCard(
       clipBehavior: .antiAlias,
-      style: (isTrash || isSelected)
+      style: highlightSide != null
           ? .delta(
               decoration: .shapeDelta(
                 shape: RoundedSuperellipseBorder(
-                  side: BorderSide(
-                    color: isSelected ? colors.primary : colors.destructive,
-                    width: 2,
-                  ),
+                  side: highlightSide,
                   borderRadius: context.theme.style.borderRadius.lg,
                 ),
               ),
@@ -96,7 +137,29 @@ class PhotoCard extends StatelessWidget {
                 children: [
                   DecoratedBox(
                     decoration: BoxDecoration(color: colors.muted),
-                    child: _buildThumbnail(colors),
+                    child: AnimatedScale(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOut,
+                      scale: _hovered ? 1.04 : 1.0,
+                      child: _buildThumbnail(colors),
+                    ),
+                  ),
+                  const Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: 44,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [Color(0x55000000), Color(0x00000000)],
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                   Positioned(
                     top: 8,
@@ -302,6 +365,8 @@ class PhotoCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    ),
       ),
     );
   }
