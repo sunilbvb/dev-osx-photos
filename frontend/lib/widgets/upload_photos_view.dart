@@ -32,6 +32,7 @@ class UploadPhotosView extends StatefulWidget {
 }
 
 class _UploadPhotosViewState extends State<UploadPhotosView> {
+  final ScrollController _scrollController = ScrollController();
   final TextEditingController _folderController = TextEditingController(text: '~/Desktop');
   final TextEditingController _albumController =
       TextEditingController(text: 'Imported via dev-osx-photos');
@@ -48,9 +49,20 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
 
   @override
   void dispose() {
+    _scrollController.dispose();
     _folderController.dispose();
     _albumController.dispose();
     super.dispose();
+  }
+
+  void _scrollToTop() {
+    if (_scrollController.hasClients) {
+      _scrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOut,
+      );
+    }
   }
 
   void _applyOutcome(UploadCheckOutcome outcome) {
@@ -170,8 +182,21 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
       if (!mounted) return;
       setState(() {
         _lastResult = res;
+        _check = null;
+        _resolutions.clear();
         _uploading = false;
       });
+      _scrollToTop();
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.check),
+        title: Text(
+          res.simulated
+              ? 'Demo upload complete (${res.importedCount} item(s))'
+              : 'Uploaded ${res.importedCount} item(s) to Apple Photos',
+        ),
+        description: Text(res.message),
+      );
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -179,6 +204,14 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
         _error = e.toString();
         _uploading = false;
       });
+      _scrollToTop();
+      showFToast(
+        context: context,
+        variant: .destructive,
+        icon: const Icon(FLucideIcons.circleAlert),
+        title: const Text('Upload failed'),
+        description: Text(e.toString()),
+      );
     }
   }
 
@@ -205,6 +238,7 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
             .length;
 
     return CustomScrollView(
+      controller: _scrollController,
       slivers: [
         SliverToBoxAdapter(
           child: Padding(
@@ -227,13 +261,75 @@ class _UploadPhotosViewState extends State<UploadPhotosView> {
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.only(bottom: 12),
-              child: FAlert(
-                title: Text(
-                  _lastResult!.simulated
-                      ? 'Demo Upload Complete'
-                      : 'Uploaded to Apple Photos (Syncing to iCloud)',
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF10B981).withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFF10B981).withValues(alpha: 0.5)),
                 ),
-                subtitle: Text(_lastResult!.message),
+                child: Column(
+                  crossAxisAlignment: .start,
+                  spacing: 6,
+                  children: [
+                    Row(
+                      spacing: 8,
+                      children: [
+                        const Icon(FLucideIcons.check, size: 18, color: Color(0xFF10B981)),
+                        Expanded(
+                          child: Text(
+                            _lastResult!.simulated
+                                ? 'Demo Upload Complete'
+                                : 'Uploaded to Apple Photos (Syncing to iCloud)',
+                            style: typography.body.sm.copyWith(
+                              fontWeight: .w700,
+                              color: const Color(0xFF10B981),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Text(_lastResult!.message, style: typography.body.xs),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        _statPill(
+                          context,
+                          label: 'Imported',
+                          value: '${_lastResult!.importedCount}',
+                          color: const Color(0xFF10B981),
+                        ),
+                        if (_lastResult!.skippedCount > 0)
+                          _statPill(
+                            context,
+                            label: 'Skipped',
+                            value: '${_lastResult!.skippedCount}',
+                            color: const Color(0xFFF59E0B),
+                          ),
+                        if (_lastResult!.replacedCount > 0)
+                          _statPill(
+                            context,
+                            label: 'Replaced',
+                            value: '${_lastResult!.replacedCount}',
+                            color: const Color(0xFF3B82F6),
+                          ),
+                        if (_lastResult!.failedCount > 0)
+                          _statPill(
+                            context,
+                            label: 'Failed',
+                            value: '${_lastResult!.failedCount}',
+                            color: const Color(0xFFEF4444),
+                          ),
+                      ],
+                    ),
+                    if (_lastResult!.errors.isNotEmpty)
+                      Text(
+                        _lastResult!.errors.join('\n'),
+                        style: typography.body.xs.copyWith(color: colors.destructive),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),

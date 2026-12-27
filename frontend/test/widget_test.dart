@@ -301,7 +301,7 @@ void main() {
       MaterialApp(
         builder: (context, child) => FTheme(
           data: FTheme.neutral.dark.desktop,
-          child: child!,
+          child: FToaster(child: child!),
         ),
         home: FScaffold(
           child: UploadPhotosView(
@@ -376,6 +376,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Already Exists'), findsOneWidget);
     expect(find.text('Replace (Safe)'), findsOneWidget);
+
+    final uploadBtn = find.text('Upload 1 Item(s) (1 skipped)');
+    await tester.ensureVisible(uploadBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(uploadBtn);
+    await tester.pumpAndSettle();
+    expect(find.text('Demo Upload Complete'), findsOneWidget);
+    expect(find.text('Upload 1 Item(s) (1 skipped)'), findsNothing);
   });
 
   testWidgets('DiscoverBackupView renders forecast, places, backup and vault cards', (tester) async {
