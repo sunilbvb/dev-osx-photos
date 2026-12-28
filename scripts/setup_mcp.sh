@@ -17,11 +17,11 @@ else
 fi
 
 if [ "$MODE" = "--safe" ]; then
-  echo "==> Generating safe read-only grouped MCP server for $REPO_ROOT"
-  "${MCP_CMD[@]}" generate "$REPO_ROOT" --grouped
+  echo "==> Generating safe read-only grouped MCP server + portable docs/MCP.md"
+  "${MCP_CMD[@]}" generate "$REPO_ROOT" --grouped --write-docs --update-readme
 else
-  echo "==> Generating full-coverage lazy-tools MCP server (all HTTP routes + confirm guards)"
-  "${MCP_CMD[@]}" generate "$REPO_ROOT" --enable-all-http --lazy-tools
+  echo "==> Generating full-coverage lazy-tools MCP server + portable docs/MCP.md"
+  "${MCP_CMD[@]}" generate "$REPO_ROOT" --enable-all-http --lazy-tools --write-docs --update-readme
 fi
 
 echo "==> Running generated MCP smoke test"
