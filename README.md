@@ -4,7 +4,7 @@
 
 `dev-osx-photos` surfaces Apple's hidden on-device ML quality scores (`overall`, `failure`, `noise`, `low_light`, `curation`, `behavioral`), ranks cleanup candidates by **recoverable storage ROI**, clusters near-duplicates on Apple Silicon, finds your **Best Moments** for birthdays & WhatsApp status, lets you manage **People & Faces** with an **iOS Sync Checklist**, safely **uploads local folders to iCloud Photos** with duplicate detection, and backs up your library incrementally—never mutating `Photos.sqlite`.
 
-> **Quick Links:** [Live Demo Video](docs/assets/demo.mp4) • [Complete Feature Guide](docs/FEATURES.md) • [API Reference](docs/API.md) • [FAQ](docs/FAQ.md) • [Architecture](docs/ARCHITECTURE.md) • [Roadmap](docs/ROADMAP.md) • [Deployment](docs/DEPLOYMENT.md)
+> **Quick Links:** [Live Demo Video](docs/assets/demo.mp4) • [Complete Feature Guide](docs/FEATURES.md) • [MCP Server Guide](docs/MCP.md) • [API Reference](docs/API.md) • [FAQ](docs/FAQ.md) • [Architecture](docs/ARCHITECTURE.md) • [Roadmap](docs/ROADMAP.md) • [Deployment](docs/DEPLOYMENT.md)
 
 ---
 

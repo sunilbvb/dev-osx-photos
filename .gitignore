@@ -34,3 +34,6 @@ frontend/.pub/
 frontend/build/
 frontend/coverage/
 frontend/.widget_preview/
+
+# Generated local MCP server (reproducible via scripts/setup_mcp.sh)
+.dev-mcp/
