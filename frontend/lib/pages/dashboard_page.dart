@@ -886,7 +886,8 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> _exportEventPack() async {
-    final person = _bestPersonQuery.trim();
+    final rawPerson = _bestPersonQuery.trim();
+    final person = (rawPerson == '_UNKNOWN_') ? '' : rawPerson;
     try {
       final res = await _api.createEventPack(
         person: person,
@@ -2600,9 +2601,11 @@ class _DashboardPageState extends State<DashboardPage> {
                 ),
             ],
           ),
-        if (_facets.persons.isNotEmpty)
+        if (_facets.persons.where((p) => p.name != '_UNKNOWN_').isNotEmpty)
           FSidebarGroup(
-            label: Text('PEOPLE (${_facets.persons.length})'),
+            label: Text(
+              'PEOPLE (${_facets.persons.where((p) => p.name != '_UNKNOWN_').length})',
+            ),
             children: [
               FSidebarItem(
                 icon: const Icon(Icons.people_outline),
@@ -2610,20 +2613,32 @@ class _DashboardPageState extends State<DashboardPage> {
                 selected: _selectedPerson == 'all' && _activeSection == 'triage',
                 onPress: () => _selectFilter(person: 'all'),
               ),
-              for (final person in _facets.persons.take(15))
+              for (final person in _facets.persons.where((p) => p.name != '_UNKNOWN_').take(15))
                 FSidebarItem(
                   icon: const Icon(Icons.person_outline),
                   label: Text('${person.name} (${person.totalCount})'),
                   selected: _selectedPerson == person.name && _activeSection == 'triage',
                   onPress: () => _selectFilter(person: person.name),
                 ),
-              if (_facets.persons.length > 15)
+              if (_facets.persons.where((p) => p.name != '_UNKNOWN_').length > 15)
                 FSidebarItem(
                   icon: const Icon(FLucideIcons.user),
-                  label: Text('View all ${_facets.persons.length} people →'),
+                  label: Text('View all ${_facets.persons.where((p) => p.name != '_UNKNOWN_').length} people →'),
                   selected: _activeSection == 'people',
                   onPress: () => _switchSection('people'),
                 ),
+            ],
+          )
+        else if (_summary.totalItems > 0)
+          FSidebarGroup(
+            label: const Text('PEOPLE'),
+            children: [
+              FSidebarItem(
+                icon: const Icon(Icons.person_search_outlined),
+                label: const Text('Name Faces in Photos →'),
+                selected: _activeSection == 'people',
+                onPress: () => _switchSection('people'),
+              ),
             ],
           ),
       ],
@@ -3036,7 +3051,9 @@ class _DashboardPageState extends State<DashboardPage> {
 
     if (_activeSection == 'best') {
       return BestMomentsView(
-        persons: _facets.persons,
+        persons: _facets.persons.where((p) => p.name != '_UNKNOWN_').toList(),
+        albums: _facets.albums,
+        years: _facets.years,
         outcome: _bestPhotos,
         thenNowPair: _thenNowPair,
         selectedPerson: _bestPersonQuery,

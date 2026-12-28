@@ -188,6 +188,15 @@ class TierRescueRequest(BaseModel):
     include_duplicates: bool = True
 
 
+class TierRescuePreviewItem(BaseModel):
+    uuid: str
+    filename: str
+    date_iso: str
+    original_bytes: int
+    estimated_saved_bytes: int
+    reason: str = ""
+
+
 class TierRescueStep(BaseModel):
     step_id: str
     title: str
@@ -195,6 +204,7 @@ class TierRescueStep(BaseModel):
     item_count: int
     estimated_saved_bytes: int
     uuids: list[str]
+    preview_items: list[TierRescuePreviewItem] = Field(default_factory=list)
     deletes_memories: bool = False
 
 
@@ -1099,6 +1109,17 @@ def build_icloud_tier_rescue_plan(
                 item_count=top_vids.count,
                 estimated_saved_bytes=top_vids.estimated_total_saved_bytes,
                 uuids=[x.uuid for x in top_vids.items],
+                preview_items=[
+                    TierRescuePreviewItem(
+                        uuid=x.uuid,
+                        filename=x.filename,
+                        date_iso=x.date_iso,
+                        original_bytes=x.original_bytes,
+                        estimated_saved_bytes=x.estimated_saved_bytes,
+                        reason=x.reason,
+                    )
+                    for x in top_vids.items[:10]
+                ],
                 deletes_memories=False,
             )
         )
@@ -1113,6 +1134,17 @@ def build_icloud_tier_rescue_plan(
                 item_count=scr.count,
                 estimated_saved_bytes=scr.estimated_total_saved_bytes,
                 uuids=[x.uuid for x in scr.items],
+                preview_items=[
+                    TierRescuePreviewItem(
+                        uuid=x.uuid,
+                        filename=x.filename,
+                        date_iso=x.date_iso,
+                        original_bytes=x.original_bytes,
+                        estimated_saved_bytes=x.estimated_saved_bytes,
+                        reason=x.reason,
+                    )
+                    for x in scr.items[:10]
+                ],
                 deletes_memories=False,
             )
         )
@@ -1127,6 +1159,17 @@ def build_icloud_tier_rescue_plan(
                 item_count=raws.count,
                 estimated_saved_bytes=raws.estimated_total_saved_bytes,
                 uuids=[x.uuid for x in raws.items],
+                preview_items=[
+                    TierRescuePreviewItem(
+                        uuid=x.uuid,
+                        filename=x.filename,
+                        date_iso=x.date_iso,
+                        original_bytes=x.original_bytes,
+                        estimated_saved_bytes=x.estimated_saved_bytes,
+                        reason=f"{x.ext.upper()} → HEIC",
+                    )
+                    for x in raws.items[:10]
+                ],
                 deletes_memories=False,
             )
         )
@@ -1141,6 +1184,17 @@ def build_icloud_tier_rescue_plan(
                 item_count=lives.count,
                 estimated_saved_bytes=lives.total_reclaimable_bytes,
                 uuids=[x.uuid for x in lives.items],
+                preview_items=[
+                    TierRescuePreviewItem(
+                        uuid=x.uuid,
+                        filename=x.filename,
+                        date_iso=x.date_iso,
+                        original_bytes=x.photo_bytes + x.live_video_bytes,
+                        estimated_saved_bytes=x.live_video_bytes,
+                        reason=x.reason,
+                    )
+                    for x in lives.items[:10]
+                ],
                 deletes_memories=False,
             )
         )
@@ -1148,9 +1202,23 @@ def build_icloud_tier_rescue_plan(
     if include_duplicates:
         dups = find_exact_duplicates(cache, limit_groups=40)
         dup_uuids: list[str] = []
+        dup_previews: list[TierRescuePreviewItem] = []
         for g in dups.groups:
             if len(g.items) > 1:
-                dup_uuids.extend(it.uuid for it in g.items[1:])
+                keeper = g.items[0]
+                for extra in g.items[1:]:
+                    dup_uuids.append(extra.uuid)
+                    if len(dup_previews) < 10:
+                        dup_previews.append(
+                            TierRescuePreviewItem(
+                                uuid=extra.uuid,
+                                filename=extra.filename,
+                                date_iso=extra.date_iso,
+                                original_bytes=extra.size_bytes,
+                                estimated_saved_bytes=extra.size_bytes,
+                                reason=f"Duplicate of {keeper.filename} ({g.match_type})",
+                            )
+                        )
         if dup_uuids:
             steps.append(
                 TierRescueStep(
@@ -1160,6 +1228,7 @@ def build_icloud_tier_rescue_plan(
                     item_count=len(dup_uuids),
                     estimated_saved_bytes=dups.total_recoverable_bytes,
                     uuids=dup_uuids,
+                    preview_items=dup_previews,
                     deletes_memories=False,
                 )
             )

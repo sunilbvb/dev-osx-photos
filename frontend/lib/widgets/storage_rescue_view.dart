@@ -40,6 +40,7 @@ class _StorageRescueViewState extends State<StorageRescueView> {
   Map<String, dynamic>? _waDates;
   Map<String, dynamic>? _tzDrift;
   final Set<String> _workingUuids = {};
+  final Set<String> _expandedSteps = {'shrink_videos', 'downgrade_screen_recordings', 'convert_heic', 'live_to_still', 'exact_duplicates'};
 
   @override
   void initState() {
@@ -329,52 +330,138 @@ class _StorageRescueViewState extends State<StorageRescueView> {
           )
         else
           for (final step in steps)
-            FCard(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Row(
-                  spacing: 12,
+            _buildTierStepCard(context, step),
+      ],
+    );
+  }
+
+  Widget _buildTierStepCard(BuildContext context, Map<String, dynamic> step) {
+    final typography = context.theme.typography;
+    final colors = context.theme.colors;
+    final id = step['step_id']?.toString() ?? '';
+    final isExpanded = _expandedSteps.contains(id);
+    final previews = (step['preview_items'] as List? ?? const []).cast<Map<String, dynamic>>();
+    final uuids = (step['uuids'] as List? ?? const []).map((e) => e.toString()).toList();
+    final totalCount = (step['item_count'] as num?)?.toInt() ?? uuids.length;
+    final actionVerb = id == 'exact_duplicates'
+        ? 'Mark Trash'
+        : id == 'shrink_videos'
+            ? 'Shrink All'
+            : id == 'downgrade_screen_recordings'
+                ? 'Downgrade All'
+                : 'Review Items';
+
+    return FCard(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: .stretch,
+          spacing: 10,
+          children: [
+            Row(
+              spacing: 12,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: .start,
+                    spacing: 3,
+                    children: [
+                      Text(step['title']?.toString() ?? '', style: typography.body.sm.copyWith(fontWeight: .w700)),
+                      Text(step['description']?.toString() ?? '', style: typography.body.xs.copyWith(color: colors.mutedForeground)),
+                    ],
+                  ),
+                ),
+                Text(
+                  '~${formatBytes((step['estimated_saved_bytes'] as num?)?.toInt() ?? 0)}',
+                  style: typography.body.xs.copyWith(fontWeight: .w700, color: const Color(0xFF10B981)),
+                ),
+                if (previews.isNotEmpty)
+                  FButton(
+                    variant: .ghost,
+                    size: .xs,
+                    mainAxisSize: .min,
+                    onPress: () => setState(() {
+                      if (isExpanded) {
+                        _expandedSteps.remove(id);
+                      } else {
+                        _expandedSteps.add(id);
+                      }
+                    }),
+                    child: Text(isExpanded ? 'Hide Items' : 'Show Items ($totalCount)'),
+                  ),
+                FButton(
+                  variant: id == 'exact_duplicates' ? .destructive : .secondary,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  onPress: () async {
+                    if (id == 'shrink_videos') {
+                      _startBatch(uuids, preset: 'balanced');
+                    } else if (id == 'downgrade_screen_recordings') {
+                      _startBatch(uuids, preset: 'max_savings');
+                    } else if (id == 'convert_heic') {
+                      _loadTab('heic');
+                    } else if (id == 'live_to_still') {
+                      _loadTab('live');
+                    } else if (id == 'exact_duplicates' && widget.onBatchTriage != null) {
+                      await widget.onBatchTriage!(uuids, 'trash');
+                      if (mounted) {
+                        setState(() => _statusMsg = 'Marked ${uuids.length} exact duplicate extra(s) as Trash. Review in "Delete Now" before removing.');
+                      }
+                    }
+                  },
+                  child: Text(actionVerb),
+                ),
+              ],
+            ),
+            if (isExpanded && previews.isNotEmpty)
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: colors.muted.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Column(
+                  crossAxisAlignment: .stretch,
+                  spacing: 6,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: .start,
-                        spacing: 3,
+                    Text(
+                      'Affected items (showing ${previews.length} of $totalCount):',
+                      style: typography.body.xs.copyWith(fontWeight: .w600, color: colors.mutedForeground),
+                    ),
+                    for (final item in previews)
+                      Row(
+                        spacing: 8,
                         children: [
-                          Text(step['title']?.toString() ?? '', style: typography.body.sm.copyWith(fontWeight: .w700)),
-                          Text(step['description']?.toString() ?? '', style: typography.body.xs.copyWith(color: colors.mutedForeground)),
+                          Expanded(
+                            child: Text(
+                              '${item['filename']} • ${formatShortDate(item['date_iso']?.toString() ?? '')}'
+                              '${(item['reason']?.toString() ?? '').isNotEmpty ? ' • ${item['reason']}' : ''}',
+                              maxLines: 1,
+                              overflow: .ellipsis,
+                              style: typography.body.xs,
+                            ),
+                          ),
+                          Text(
+                            formatBytes((item['original_bytes'] as num?)?.toInt() ?? 0),
+                            style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                          ),
+                          Text(
+                            '→ -${formatBytes((item['estimated_saved_bytes'] as num?)?.toInt() ?? 0)}',
+                            style: typography.body.xs.copyWith(fontWeight: .w600, color: const Color(0xFF10B981)),
+                          ),
                         ],
                       ),
-                    ),
-                    Text(
-                      '~${formatBytes((step['estimated_saved_bytes'] as num?)?.toInt() ?? 0)}',
-                      style: typography.body.xs.copyWith(fontWeight: .w700, color: const Color(0xFF10B981)),
-                    ),
-                    FButton(
-                      variant: .secondary,
-                      size: .xs,
-                      mainAxisSize: .min,
-                      onPress: () {
-                        final id = step['step_id']?.toString() ?? '';
-                        final uuids = (step['uuids'] as List? ?? const []).map((e) => e.toString()).toList();
-                        if (id == 'shrink_videos') {
-                          _startBatch(uuids, preset: 'balanced');
-                        } else if (id == 'downgrade_screen_recordings') {
-                          _startBatch(uuids, preset: 'max_savings');
-                        } else if (id == 'convert_heic') {
-                          _loadTab('heic');
-                        } else if (id == 'live_to_still') {
-                          _loadTab('live');
-                        } else if (id == 'exact_duplicates' && widget.onBatchTriage != null) {
-                          widget.onBatchTriage!(uuids, 'trash');
-                        }
-                      },
-                      child: const Text('Run'),
-                    ),
+                    if (totalCount > previews.length)
+                      Text(
+                        '…and ${totalCount - previews.length} more item(s).',
+                        style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                      ),
                   ],
                 ),
               ),
-            ),
-      ],
+          ],
+        ),
+      ),
     );
   }
 

@@ -5,6 +5,8 @@ import '../models/photo_models.dart';
 
 class BestMomentsView extends StatefulWidget {
   final List<PersonSummary> persons;
+  final List<String> albums;
+  final List<String> years;
   final BestPhotosOutcome? outcome;
   final ThenNowPair? thenNowPair;
   final String selectedPerson;
@@ -21,6 +23,8 @@ class BestMomentsView extends StatefulWidget {
 
   const BestMomentsView({
     required this.persons,
+    this.albums = const [],
+    this.years = const [],
     required this.outcome,
     this.thenNowPair,
     required this.selectedPerson,
@@ -45,6 +49,7 @@ class _BestMomentsViewState extends State<BestMomentsView> {
   late final TextEditingController _personController =
       TextEditingController(text: widget.selectedPerson);
   String _pillFilter = '';
+  int _spotlightIndex = 0;
 
   @override
   void initState() {
@@ -55,11 +60,25 @@ class _BestMomentsViewState extends State<BestMomentsView> {
   @override
   void didUpdateWidget(covariant BestMomentsView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.outcome != widget.outcome) {
+      _spotlightIndex = 0;
+    }
     if (oldWidget.selectedPerson != widget.selectedPerson &&
         _personController.text != widget.selectedPerson) {
       _personController.text = widget.selectedPerson;
       _pillFilter = widget.selectedPerson.trim().toLowerCase();
     }
+  }
+
+  String _formatPersonsLabel(List<String> persons) {
+    if (persons.isEmpty) return '';
+    final named = persons.where((p) => p != '_UNKNOWN_').toList();
+    final unnamedCount = persons.length - named.length;
+    if (named.isNotEmpty && unnamedCount > 0) {
+      return '${named.join(', ')} + $unnamedCount unnamed';
+    }
+    if (named.isNotEmpty) return named.join(', ');
+    return unnamedCount == 1 ? '1 unnamed face' : '$unnamedCount unnamed faces';
   }
 
   @override
@@ -87,9 +106,11 @@ class _BestMomentsViewState extends State<BestMomentsView> {
     final typography = context.theme.typography;
     final picks = widget.outcome?.picks ?? const [];
     final pickItems = picks.map((p) => p.item).toList();
+    final namedPersons = widget.persons.where((p) => p.name != '_UNKNOWN_').toList();
     final filteredPersons = _pillFilter.isEmpty
-        ? widget.persons
-        : widget.persons.where((p) => p.name.toLowerCase().contains(_pillFilter)).toList();
+        ? namedPersons
+        : namedPersons.where((p) => p.name.toLowerCase().contains(_pillFilter)).toList();
+    final safeSpotIdx = picks.isEmpty ? 0 : _spotlightIndex.clamp(0, picks.length - 1);
 
     return CustomScrollView(
       slivers: [
@@ -133,7 +154,7 @@ class _BestMomentsViewState extends State<BestMomentsView> {
                       ),
                     ],
                   ),
-                  _buildTopPickSpotlight(context, picks.first, pickItems),
+                  _buildTopPickSpotlight(context, picks[safeSpotIdx], pickItems, safeSpotIdx),
                   if (widget.thenNowPair != null) _buildThenNowCard(context, widget.thenNowPair!),
                 ],
               ),
@@ -231,7 +252,8 @@ class _BestMomentsViewState extends State<BestMomentsView> {
                       onChange: (value) =>
                           setState(() => _pillFilter = value.text.trim().toLowerCase()),
                     ),
-                    hint: 'Search person (e.g. Anjali, Mom, Kartik)...',
+                    hint: 'Search person, album, place, or year...',
+                    onSubmit: (v) => widget.onSearchPerson(v.trim()),
                     prefixBuilder: (ctx, style, variants) => FTextField.prefixIconBuilder(
                       ctx,
                       style,
@@ -287,14 +309,14 @@ class _BestMomentsViewState extends State<BestMomentsView> {
                   ),
               ],
             ),
-            if (widget.persons.isNotEmpty)
+            if (widget.persons.where((p) => p.name != '_UNKNOWN_').isNotEmpty)
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
                 crossAxisAlignment: .center,
                 children: [
                   Text(
-                    filteredPersons.isEmpty ? 'No matching names:' : 'Quick pick:',
+                    filteredPersons.isEmpty ? 'No matching people:' : 'People:',
                     style: typography.body.xs.copyWith(color: colors.mutedForeground),
                   ),
                   for (final p in filteredPersons.take(16))
@@ -312,6 +334,46 @@ class _BestMomentsViewState extends State<BestMomentsView> {
                       child: Text('${p.name} (${p.totalCount})'),
                     ),
                 ],
+              )
+            else
+              Text(
+                'No named people in Apple Photos yet — search by album, place, filename, or year below (or name faces in Photos.app → People & Pets).',
+                style: typography.body.xs.copyWith(color: colors.mutedForeground),
+              ),
+            if (widget.albums.isNotEmpty || widget.years.isNotEmpty)
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                crossAxisAlignment: .center,
+                children: [
+                  Text('Quick filter:', style: typography.body.xs.copyWith(color: colors.mutedForeground)),
+                  for (final y in widget.years.take(4))
+                    FButton(
+                      variant: widget.selectedPerson == y ? .secondary : .outline,
+                      size: .xs,
+                      mainAxisSize: .min,
+                      onPress: () {
+                        _personController.text = y;
+                        setState(() => _pillFilter = y.toLowerCase());
+                        widget.onSearchPerson(y);
+                      },
+                      child: Text(y),
+                    ),
+                  for (final alb in widget.albums.take(6))
+                    FButton(
+                      variant: widget.selectedPerson.toLowerCase() == alb.toLowerCase()
+                          ? .secondary
+                          : .outline,
+                      size: .xs,
+                      mainAxisSize: .min,
+                      onPress: () {
+                        _personController.text = alb;
+                        setState(() => _pillFilter = alb.toLowerCase());
+                        widget.onSearchPerson(alb);
+                      },
+                      child: Text(alb),
+                    ),
+                ],
               ),
           ],
         ),
@@ -323,6 +385,7 @@ class _BestMomentsViewState extends State<BestMomentsView> {
     BuildContext context,
     BestPhotoPick pick,
     List<PhotoItem> pickItems,
+    int spotIdx,
   ) {
     final item = pick.item;
     final colors = context.theme.colors;
@@ -376,14 +439,14 @@ class _BestMomentsViewState extends State<BestMomentsView> {
                           color: const Color(0xFFF59E0B),
                           borderRadius: BorderRadius.circular(999),
                         ),
-                        child: const Row(
+                        child: Row(
                           mainAxisSize: .min,
                           spacing: 4,
                           children: [
-                            Icon(Icons.workspace_premium, size: 14, color: Colors.black),
+                            const Icon(Icons.workspace_premium, size: 14, color: Colors.black),
                             Text(
-                              '#1 Top Pick',
-                              style: TextStyle(
+                              spotIdx == 0 ? '#1 Top Pick' : '#${spotIdx + 1} Pick',
+                              style: const TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
                                 color: Colors.black,
@@ -444,7 +507,7 @@ class _BestMomentsViewState extends State<BestMomentsView> {
                 ),
                 Text(
                   '${formatShortDate(item.dateIso)}'
-                  '${item.persons.isNotEmpty ? ' • ${item.persons.join(', ')}' : ''}'
+                  '${item.persons.isNotEmpty ? ' • ${_formatPersonsLabel(item.persons)}' : ''}'
                   '${item.placeName != null ? ' • ${item.placeName}' : ''}',
                   maxLines: 2,
                   overflow: .ellipsis,
@@ -486,9 +549,20 @@ class _BestMomentsViewState extends State<BestMomentsView> {
                       size: .sm,
                       mainAxisSize: .min,
                       prefix: const Icon(FLucideIcons.eye, size: 14),
-                      onPress: () => widget.onInspectItem(pickItems, 0),
+                      onPress: () => widget.onInspectItem(pickItems, spotIdx),
                       child: const Text('Preview & Zoom'),
                     ),
+                    if (pickItems.length > 1)
+                      FButton(
+                        variant: .outline,
+                        size: .sm,
+                        mainAxisSize: .min,
+                        prefix: const Icon(FLucideIcons.chevronRight, size: 14),
+                        onPress: () => setState(
+                          () => _spotlightIndex = (spotIdx + 1) % pickItems.length,
+                        ),
+                        child: Text('Next Pick (${spotIdx + 1}/${pickItems.length})'),
+                      ),
                     if (widget.onOpenStatusCrop != null)
                       FButton(
                         variant: .outline,

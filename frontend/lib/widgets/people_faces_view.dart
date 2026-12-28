@@ -154,12 +154,60 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
             hasScrollBody: false,
             child: Center(
               child: Padding(
-                padding: const EdgeInsets.all(28),
-                child: Text(
-                  _tab == 'hidden'
-                      ? 'No hidden persons yet. Use "Hide" or "Hide Perm." on any face card.'
-                      : 'No matching people found.',
-                  style: typography.body.sm.copyWith(color: colors.mutedForeground),
+                padding: const EdgeInsets.all(24),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 520),
+                  child: FCard(
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        mainAxisSize: .min,
+                        crossAxisAlignment: .start,
+                        spacing: 10,
+                        children: [
+                          Text(
+                            _tab == 'hidden'
+                                ? 'No Hidden Persons Yet'
+                                : q.isNotEmpty
+                                    ? 'No matching people for "$_query"'
+                                    : 'No Named People Found in Apple Photos',
+                            style: typography.body.sm.copyWith(fontWeight: .w700),
+                          ),
+                          Text(
+                            _tab == 'hidden'
+                                ? 'Use "Hide" or "Hide Perm." on any face card in Visible People to keep it hidden inside dev-osx-photos and track it on your iOS Sync Checklist.'
+                                : q.isNotEmpty
+                                    ? 'Try clearing the search box or clicking "Show Unnamed" to browse unnamed face detections.'
+                                    : 'Apple Photos detected faces in your library, but none have been named yet (Photos stores unnamed faces as "_UNKNOWN_").',
+                            style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                          ),
+                          if (_tab == 'visible' && q.isEmpty) ...[
+                            Text(
+                              'How to unlock People & Faces:\n'
+                              '1. Open Photos.app → People & Pets\n'
+                              '2. Click a face and type a name (e.g., Mom, Anjali, Kartik)\n'
+                              '3. Return here and click "Scan Apple Photos"',
+                              style: typography.body.xs,
+                            ),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                if (!widget.includeUnknown)
+                                  FButton(
+                                    variant: .primary,
+                                    size: .sm,
+                                    mainAxisSize: .min,
+                                    onPress: () => widget.onToggleIncludeUnknown(true),
+                                    child: const Text('Show Unnamed Faces'),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -296,7 +344,7 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
               spacing: 2,
               children: [
                 Text(
-                  person.displayName,
+                  person.displayName == '_UNKNOWN_' ? 'Unnamed Faces' : person.displayName,
                   maxLines: 1,
                   overflow: .ellipsis,
                   style: typography.body.sm.copyWith(fontWeight: .w700),

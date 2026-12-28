@@ -1673,6 +1673,8 @@ class LibraryCache:
         by_person: dict[str, dict[str, int]] = {}
         for row in person_rows:
             name = str(row["person_name"])
+            if not name or name == "_UNKNOWN_":
+                continue
             stats = by_person.setdefault(
                 name,
                 {"total_count": 0, "total_bytes": 0, "worst_count": 0, "bad_count": 0},
@@ -2410,13 +2412,18 @@ class LibraryCache:
         if not include_videos:
             clauses.append("media_type = 'photo'")
         needle = person.strip().lower()
-        if needle and needle != "all":
-            clauses.append("LOWER(persons_json) LIKE ?")
-            params.append(f"%{needle}%")
-        else:
-            clauses.append("persons_json != '[]'")
-
-        hidden_names = self.get_hidden_person_names() if (not needle or needle == "all") else set()
+        is_generic = not needle or needle == "all"
+        if not is_generic:
+            # Allow matching named people OR albums/places/year/filename/notes so Best Moments search
+            # works immediately even before faces are named inside Apple Photos.
+            clauses.append(
+                "(LOWER(persons_json) LIKE ? OR LOWER(albums_json) LIKE ? OR "
+                "LOWER(COALESCE(place_name, '')) LIKE ? OR LOWER(date_iso) LIKE ? OR "
+                "LOWER(filename) LIKE ?)"
+            )
+            like = f"%{needle}%"
+            params.extend([like, like, like, like, like])
+        hidden_names = self.get_hidden_person_names() if is_generic else set()
         where_sql = " AND ".join(clauses)
         with self._connect() as conn:
             rows = conn.execute(
@@ -2428,8 +2435,14 @@ class LibraryCache:
         scored: list[tuple[int, str, BestPhotoPick]] = []
         for row in rows:
             item = self._row_to_item(row)
-            if needle and needle != "all":
-                if not any(needle in p.lower() for p in item.persons):
+            if not is_generic:
+                matches_person = any(needle in p.lower() and p != "_UNKNOWN_" for p in item.persons)
+                matches_album = any(needle in a.lower() for a in item.albums)
+                matches_place = bool(item.place_name and needle in item.place_name.lower())
+                matches_year = item.date_iso.startswith(needle)
+                matches_file = needle in item.filename.lower()
+                matches_note = bool(item.user_note and needle in item.user_note.lower())
+                if not (matches_person or matches_album or matches_place or matches_year or matches_file or matches_note):
                     continue
             elif hidden_names:
                 visible_people = [p for p in item.persons if p not in hidden_names and p != "_UNKNOWN_"]
