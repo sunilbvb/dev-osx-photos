@@ -4,7 +4,33 @@
 
 `dev-osx-photos` surfaces Apple's hidden on-device ML quality scores (`overall`, `failure`, `noise`, `low_light`, `curation`, `behavioral`), ranks cleanup candidates by **recoverable storage ROI**, clusters near-duplicates on Apple Silicon, finds your **Best Moments** for birthdays & WhatsApp status, lets you manage **People & Faces** with an **iOS Sync Checklist**, safely **uploads local folders to iCloud Photos** with duplicate detection, and backs up your library incrementally—never mutating `Photos.sqlite`.
 
-> **Quick Links:** [Complete Feature Guide](docs/FEATURES.md) • [API Reference](docs/API.md) • [FAQ](docs/FAQ.md) • [Architecture](docs/ARCHITECTURE.md) • [Roadmap](docs/ROADMAP.md) • [Deployment](docs/DEPLOYMENT.md)
+> **Quick Links:** [Live Demo Video](docs/assets/demo.mp4) • [Complete Feature Guide](docs/FEATURES.md) • [API Reference](docs/API.md) • [FAQ](docs/FAQ.md) • [Architecture](docs/ARCHITECTURE.md) • [Roadmap](docs/ROADMAP.md) • [Deployment](docs/DEPLOYMENT.md)
+
+---
+
+## Live Demo Showcase
+
+Recorded in **Demo Mode** (synthetic library — zero personal photos):
+
+![dev-osx-photos Demo Walkthrough](docs/assets/demo.gif)
+
+**[▶ Watch / Download Full HD Demo Video (`docs/assets/demo.mp4`, 27.5s, 1280×800 H.264)](docs/assets/demo.mp4)**
+
+| Library Triage & Smart Filters | Lightbox Viewer & 6-Frame Storyboard |
+| :---: | :---: |
+| ![Library Triage](docs/assets/screenshots/01_library_triage.png) | ![Lightbox Viewer](docs/assets/screenshots/02_photo_lightbox.png) |
+
+| Easy Wins & Library Health | Smart Album Suggestions |
+| :---: | :---: |
+| ![Easy Wins](docs/assets/screenshots/03_easy_wins.png) | ![Album Suggestions](docs/assets/screenshots/05_album_suggestions.png) |
+
+| Best Moments & Status Picks | Quick Clean Deck |
+| :---: | :---: |
+| ![Best Moments](docs/assets/screenshots/07_best_moments.png) | ![Quick Clean Deck](docs/assets/screenshots/04_quick_clean.png) |
+
+| Power Hub (Wrapped, Cloud Backup, Rules & Reels) | People & Faces Gallery |
+| :---: | :---: |
+| ![Power Hub](docs/assets/screenshots/10_power_hub.png) | ![People & Faces](docs/assets/screenshots/08_people_faces.png) |
 
 ---
 
