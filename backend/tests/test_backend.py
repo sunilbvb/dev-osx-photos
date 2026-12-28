@@ -1676,6 +1676,51 @@ class ApiAndCacheTests(unittest.TestCase):
             self.assertGreater(plan.projected_savings_bytes, 0)
             self.assertIn("zero-regret", plan.summary_text)
 
+    def test_video_shrink_preserves_original_timestamp_flags(self) -> None:
+        from datetime import datetime, timezone
+        from backend.video_shrink import (
+            _apply_file_timestamps,
+            _compress_with_avconvert,
+            _compress_with_ffmpeg,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "orig.mov"
+            out = Path(tmp) / "out.mov"
+            src.write_bytes(b"orig")
+            out.write_bytes(b"out")
+
+            target_dt = datetime(2024, 6, 15, 14, 30, 0, tzinfo=timezone.utc)
+            _apply_file_timestamps(out, target_dt)
+            self.assertAlmostEqual(out.stat().st_mtime, target_dt.timestamp(), delta=2.0)
+
+            captured_av: list[list[str]] = []
+
+            def fake_run(cmd, **_kw):
+                captured_av.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with (
+                patch("backend.video_shrink.shutil.which", return_value="/usr/bin/avconvert"),
+                patch("backend.video_shrink.subprocess.run", side_effect=fake_run),
+            ):
+                _compress_with_avconvert(src, out, "balanced")
+            self.assertIn("--disableMetadataFilter", captured_av[0])
+
+            captured_ff: list[list[str]] = []
+
+            def fake_run_ff(cmd, **_kw):
+                captured_ff.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with (
+                patch("backend.video_shrink.shutil.which", return_value="/usr/local/bin/ffmpeg"),
+                patch("backend.video_shrink.subprocess.run", side_effect=fake_run_ff),
+            ):
+                _compress_with_ffmpeg(src, out, "balanced", creation_dt=target_dt)
+            self.assertIn("creation_time=2024-06-15T14:30:00.000000Z", captured_ff[0])
+            self.assertIn("+faststart+use_metadata_tags", captured_ff[0])
+
 
 if __name__ == "__main__":
     unittest.main()

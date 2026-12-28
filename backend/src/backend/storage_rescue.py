@@ -24,6 +24,8 @@ from backend.video_shrink import (
     SHRINK_CACHE_DIR,
     ShrinkPreset,
     VideoShrinkManager,
+    _apply_file_timestamps,
+    _parse_item_datetime,
     _replace_video_in_photokit,
     build_shrink_estimate,
 )
@@ -255,8 +257,17 @@ def _replace_photo_in_photokit(
         except Exception:
             pass
 
+    orig_dt = _parse_item_datetime(item)
+    if creation_date is not None:
+        try:
+            orig_dt = datetime.fromtimestamp(float(creation_date.timeIntervalSince1970()), tz=timezone.utc)
+        except Exception:
+            pass
+    _apply_file_timestamps(new_image_path, orig_dt)
+
     target_albums = [a.strip() for a in item.albums if a and a.strip()]
     file_url = Foundation.NSURL.fileURLWithPath_(str(new_image_path))
+    created_id_holder: list[str | None] = [None]
 
     def change_block() -> None:
         req = Photos.PHAssetChangeRequest.creationRequestForAssetFromImageAtFileURL_(file_url)
@@ -269,6 +280,8 @@ def _replace_photo_in_photokit(
         if is_fav:
             req.setFavorite_(True)
         placeholder = req.placeholderForCreatedAsset()
+        if placeholder is not None:
+            created_id_holder[0] = str(placeholder.localIdentifier())
 
         if placeholder is not None and target_albums:
             for album_name in target_albums:
@@ -297,6 +310,34 @@ def _replace_photo_in_photokit(
     if not success:
         raise RuntimeError(f"Apple Photos replace failed or was declined: {error}")
 
+    new_id = created_id_holder[0]
+    if new_id and (creation_date is not None or location is not None or is_fav):
+        try:
+            new_fetch = Photos.PHAsset.fetchAssetsWithLocalIdentifiers_options_([new_id], None)
+            if new_fetch is not None and new_fetch.count() > 0:
+                new_asset = new_fetch.firstObject()
+                needs_date_fix = False
+                if creation_date is not None:
+                    cur_d = new_asset.creationDate()
+                    if cur_d is None or abs(float(cur_d.timeIntervalSince1970()) - float(creation_date.timeIntervalSince1970())) > 1.0:
+                        needs_date_fix = True
+                needs_loc_fix = location is not None and new_asset.location() is None
+                needs_fav_fix = is_fav and not bool(new_asset.isFavorite())
+                if needs_date_fix or needs_loc_fix or needs_fav_fix:
+                    def lock_meta_block() -> None:
+                        upd = Photos.PHAssetChangeRequest.changeRequestForAsset_(new_asset)
+                        if upd is not None:
+                            if creation_date is not None and needs_date_fix:
+                                upd.setCreationDate_(creation_date)
+                            if location is not None and needs_loc_fix:
+                                upd.setLocation_(location)
+                            if is_fav and needs_fav_fix:
+                                upd.setFavorite_(True)
+                    Photos.PHPhotoLibrary.sharedPhotoLibrary().performChangesAndWait_error_(lock_meta_block, None)
+        except Exception:
+            pass
+
+    date_note = f" Date preserved: {orig_dt.astimezone().strftime('%Y-%m-%d %H:%M:%S')}." if orig_dt is not None else ""
     replaced = bool(replace_original and orig_asset is not None)
     album_note = f" (restored to {', '.join(target_albums)})" if target_albums else ""
     action_note = (
@@ -304,7 +345,7 @@ def _replace_photo_in_photokit(
         if replaced
         else "kept original alongside new copy"
     )
-    return replaced, f"Saved clean copy to Apple Photos{album_note}; {action_note}."
+    return replaced, f"Saved clean copy to Apple Photos{album_note}; {action_note}.{date_note}"
 
 
 # ---------------------------------------------------------------------------
@@ -973,6 +1014,11 @@ def trim_and_replace_video(
     if not ffmpeg:
         raise RuntimeError("Install ffmpeg (`brew install ffmpeg`) to auto-trim and replace videos.")
 
+    orig_dt = _parse_item_datetime(item)
+    meta_args = ["-map_metadata", "0"]
+    if orig_dt is not None:
+        utc_iso = orig_dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000000Z")
+        meta_args.extend(["-metadata", f"creation_time={utc_iso}"])
     out_path = SHRINK_CACHE_DIR / f"{item.uuid}_trimmed.mp4"
     try:
         proc = subprocess.run(
@@ -987,8 +1033,9 @@ def trim_and_replace_video(
                 str(src_path),
                 "-c",
                 "copy",
+                *meta_args,
                 "-movflags",
-                "+faststart",
+                "+faststart+use_metadata_tags",
                 str(out_path),
             ],
             capture_output=True,
@@ -997,6 +1044,7 @@ def trim_and_replace_video(
         )
         if proc.returncode != 0 or not out_path.is_file() or out_path.stat().st_size == 0:
             raise RuntimeError(f"ffmpeg trim failed: {(proc.stderr or proc.stdout).strip()[:300]}")
+        _apply_file_timestamps(out_path, orig_dt, src=src_path)
         new_bytes = out_path.stat().st_size
         if new_bytes >= int(orig_bytes * 0.95):
             raise RuntimeError("Trimmed video was not meaningfully smaller than original. Kept original untouched.")

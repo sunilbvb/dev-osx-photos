@@ -135,7 +135,55 @@ def build_shrink_estimate(item: PhotoItem, source_mode: str, preset: ShrinkPrese
     )
 
 
-def _compress_with_ffmpeg(src: Path, out: Path, preset: ShrinkPreset) -> None:
+def _parse_item_datetime(item: PhotoItem) -> datetime | None:
+    if not item.date_iso:
+        return None
+    try:
+        dt = datetime.fromisoformat(item.date_iso.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+    except Exception:
+        return None
+
+
+def _apply_file_timestamps(path: Path, dt: datetime | None, src: Path | None = None) -> None:
+    """Copy filesystem atime/mtime from the target datetime (or source file) so Photos sees the original date."""
+    import os
+
+    ts: float | None = None
+    if dt is not None:
+        ts = dt.timestamp()
+    elif src is not None and src.is_file():
+        ts = src.stat().st_mtime
+    if ts is not None:
+        try:
+            os.utime(path, (ts, ts))
+        except OSError:
+            pass
+    # Also set HFS/APFS creation/birthtime if Apple's SetFile utility is installed
+    setfile = shutil.which("SetFile")
+    if setfile and dt is not None:
+        local_dt = dt.astimezone()
+        formatted = local_dt.strftime("%m/%d/%Y %H:%M:%S")
+        try:
+            subprocess.run(
+                [setfile, "-d", formatted, "-m", formatted, str(path)],
+                capture_output=True,
+                check=False,
+                timeout=10,
+            )
+        except Exception:
+            pass
+
+
+def _compress_with_ffmpeg(
+    src: Path,
+    out: Path,
+    preset: ShrinkPreset,
+    *,
+    creation_dt: datetime | None = None,
+) -> None:
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("ffmpeg not found.")
@@ -152,6 +200,11 @@ def _compress_with_ffmpeg(src: Path, out: Path, preset: ShrinkPreset) -> None:
         vf = "scale='min(1920,iw)':-2"
         crf = "24"
         extra = []
+
+    meta_args: list[str] = ["-map_metadata", "0"]
+    if creation_dt is not None:
+        utc_iso = creation_dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000000Z")
+        meta_args.extend(["-metadata", f"creation_time={utc_iso}"])
 
     cmd = [
         ffmpeg,
@@ -171,10 +224,9 @@ def _compress_with_ffmpeg(src: Path, out: Path, preset: ShrinkPreset) -> None:
         "hvc1",
         "-c:a",
         "copy",
-        "-map_metadata",
-        "0",
+        *meta_args,
         "-movflags",
-        "+faststart",
+        "+faststart+use_metadata_tags",
         str(out),
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -202,6 +254,7 @@ def _compress_with_avconvert(src: Path, out: Path, preset: ShrinkPreset) -> None
         av_preset,
         "--output",
         str(out),
+        "--disableMetadataFilter",
         "--replace",
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
@@ -258,8 +311,18 @@ def _replace_video_in_photokit(
         except Exception:
             pass
 
+    # Ensure container filesystem timestamps also match original before PhotoKit ingests it
+    orig_dt = _parse_item_datetime(item)
+    if creation_date is not None:
+        try:
+            orig_dt = datetime.fromtimestamp(float(creation_date.timeIntervalSince1970()), tz=timezone.utc)
+        except Exception:
+            pass
+    _apply_file_timestamps(compressed_path, orig_dt)
+
     target_albums = [a.strip() for a in item.albums if a and a.strip()]
     file_url = Foundation.NSURL.fileURLWithPath_(str(compressed_path))
+    created_id_holder: list[str | None] = [None]
 
     def change_block() -> None:
         req = Photos.PHAssetChangeRequest.creationRequestForAssetFromVideoAtFileURL_(file_url)
@@ -272,6 +335,8 @@ def _replace_video_in_photokit(
         if is_fav:
             req.setFavorite_(True)
         placeholder = req.placeholderForCreatedAsset()
+        if placeholder is not None:
+            created_id_holder[0] = str(placeholder.localIdentifier())
 
         if placeholder is not None and target_albums:
             for album_name in target_albums:
@@ -301,6 +366,39 @@ def _replace_video_in_photokit(
     if not success:
         raise RuntimeError(f"Apple Photos replace failed or was declined: {error}")
 
+    # Second-pass lock: Apple Photos can override creationDate during initial video ingestion.
+    # Verify and explicitly re-apply creationDate, location & favorite on the new PHAsset.
+    new_id = created_id_holder[0]
+    date_note = ""
+    if new_id and (creation_date is not None or location is not None or is_fav):
+        try:
+            new_fetch = Photos.PHAsset.fetchAssetsWithLocalIdentifiers_options_([new_id], None)
+            if new_fetch is not None and new_fetch.count() > 0:
+                new_asset = new_fetch.firstObject()
+                needs_date_fix = False
+                if creation_date is not None:
+                    cur_d = new_asset.creationDate()
+                    if cur_d is None or abs(float(cur_d.timeIntervalSince1970()) - float(creation_date.timeIntervalSince1970())) > 1.0:
+                        needs_date_fix = True
+                needs_loc_fix = location is not None and new_asset.location() is None
+                needs_fav_fix = is_fav and not bool(new_asset.isFavorite())
+                if needs_date_fix or needs_loc_fix or needs_fav_fix:
+                    def lock_meta_block() -> None:
+                        upd = Photos.PHAssetChangeRequest.changeRequestForAsset_(new_asset)
+                        if upd is not None:
+                            if creation_date is not None and needs_date_fix:
+                                upd.setCreationDate_(creation_date)
+                            if location is not None and needs_loc_fix:
+                                upd.setLocation_(location)
+                            if is_fav and needs_fav_fix:
+                                upd.setFavorite_(True)
+                    Photos.PHPhotoLibrary.sharedPhotoLibrary().performChangesAndWait_error_(lock_meta_block, None)
+        except Exception:
+            pass
+
+    if orig_dt is not None:
+        date_note = f" Date preserved: {orig_dt.astimezone().strftime('%Y-%m-%d %H:%M:%S')}."
+
     replaced = bool(replace_original and orig_asset is not None)
     album_note = f" (restored to album(s): {', '.join(target_albums)})" if target_albums else ""
     action_note = (
@@ -308,7 +406,7 @@ def _replace_video_in_photokit(
         if replaced
         else "kept original alongside shrunk copy"
     )
-    return replaced, f"Shrunk copy imported into Apple Photos{album_note}; {action_note}."
+    return replaced, f"Shrunk copy imported into Apple Photos{album_note}; {action_note}.{date_note}"
 
 
 def _probe_video_meta(path: Path | None) -> tuple[float, str, str]:
@@ -699,10 +797,12 @@ class VideoShrinkManager:
                 stage_label=f"Compressing with {engine_label}...",
                 progress=0.52,
             )
+            orig_dt = _parse_item_datetime(item)
             if use_ffmpeg:
-                _compress_with_ffmpeg(src_path, out_path, preset)
+                _compress_with_ffmpeg(src_path, out_path, preset, creation_dt=orig_dt)
             else:
                 _compress_with_avconvert(src_path, out_path, preset)
+            _apply_file_timestamps(out_path, orig_dt, src=src_path)
 
             new_bytes = out_path.stat().st_size
             if new_bytes <= 0 or new_bytes >= int(orig_bytes * 0.95):

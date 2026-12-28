@@ -201,10 +201,13 @@ def rescue_video_to_folder(
                 "PresetHEVC1920x1080",
                 "--output",
                 str(out_path),
+                "--disableMetadataFilter",
+                "--replace",
             ],
             check=True,
             capture_output=True,
         )
+        shutil.copystat(src, out_path)
     else:
         shutil.copy2(src, out_path)
 
