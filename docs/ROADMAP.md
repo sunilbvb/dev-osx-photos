@@ -86,3 +86,11 @@
 - [x] **Smart Proposals (Never Auto-Creates):** Detects Trips, Event Days, People Together, Celebrations/Food/Pets/Nature situations, Yearly Favorites, and Docs/Screenshots (`GET /api/albums/suggestions`)
 - [x] **Review, Rename, Cherry-Pick & Confirm:** Mosaic preview cards + confirmation dialog where users rename and uncheck photos before clicking **`Yes, Create Album`** to create it via PhotoKit (`POST /api/albums/suggestions/create`)
 - [x] **Dismiss & Restore:** Persistent `dismissed_album_suggestions` table (`POST /api/albums/suggestions/dismiss`, `POST /api/albums/suggestions/reset-dismissed`)
+
+## Phase 15 — Next-Gen Photo OS: Smart Search, Auto-Organize & Cloud Backup (Implemented)
+- [x] **Year Wrapped & Shareable PNG** (`GET /api/memories/wrapped`, `/card`)
+- [x] **Cloud Backup Hub & Drift Detector** (iCloud Drive, Google Drive, OneDrive, Dropbox, Local SSD + `POST /api/backup/drift`)
+- [x] **Auto-Organize Plan & Custom Cleanup Rules Builder** (`POST /api/organize/auto-plan`, `/api/cleanup/custom-rules*`)
+- [x] **Receipt Expense Extractor (CSV) & Sensitive Screenshot Redaction** (`/api/receipts/expenses*`, `/api/photos/{uuid}/redact`)
+- [x] **14-Day Quarantine, Exact Duplicates & Heavy Live Photos** (`/api/quarantine*`, `/api/duplicates/exact`, `/api/live-photos/heavy`)
+- [x] **Family Pack (Zero-Duplicate), Memories MP4 Reel, Ask One Photo, Mood Search & Library Switcher**

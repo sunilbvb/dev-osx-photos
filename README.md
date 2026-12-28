@@ -8,7 +8,9 @@
 
 ---
 
-## Highlights (Phases 1–14)
+## Highlights (Phases 1–15)
+
+- **Power Hub (Phase 15):** **Year Wrapped PNG**, **Cloud Backup Hub** (iCloud Drive / Google Drive / OneDrive / Dropbox / SSD) + **Backup Drift Detector**, **Auto-Organize Plan**, **Custom Rules Builder**, **Receipt Expense Extractor (CSV)**, **Family Photo Pack** (zero-duplicate share), **14-Day Quarantine**, **Exact Duplicates**, **Heavy Live Photos**, **Mood Search**, **Memories MP4 Reel**, **Ask AI (One Photo)**, **Redact Copy**, and **Switch Library**.
 
 - **Easy Wins & Quick Clean Deck:** Friendly **0–100 Library Health Score** with plain-English action cards, **Upcoming Birthdays Reminder** strip, and a card-by-card **Quick Clean Deck** (`Keep`/`Trash`/`Protect`/`Skip`/`Undo`) with live space-freed tracking.
 - **Situation-Aware Album Suggestions (Approval-Based):** Groups un-albumed photos into Trips, Event Days, People Together, Situations (*Celebrations*, *Food & Dining*, *Pets*, *Nature*), Yearly Favorites, and Docs/Screenshots. **Never auto-creates** — review the mosaic, rename, cherry-pick photos, and click **`Yes, Create Album`** to create it in Apple Photos via PhotoKit (with **Not Now** dismiss/restore).
@@ -108,11 +110,11 @@ PYTHONPATH=src .venv/bin/python -m backend --digest --mode auto --notify
 ## Testing
 
 ```bash
-# Backend unit tests (27 tests)
+# Backend unit tests (28 tests)
 cd backend
 PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
 
-# Frontend analysis & widget tests (15 tests)
+# Frontend analysis & widget tests (16 tests)
 cd frontend
 flutter analyze
 flutter test
@@ -122,7 +124,7 @@ flutter test
 
 ## Documentation
 - **[docs/FEATURES.md](docs/FEATURES.md)** — Complete list of every feature and how it works (Phases 1–14)
-- **[docs/API.md](docs/API.md)** — Complete REST API reference (**99 endpoints**, headers, request & response payloads)
+- **[docs/API.md](docs/API.md)** — Complete REST API reference (**122 endpoints**, headers, request & response payloads)
 - **[docs/FAQ.md](docs/FAQ.md)** — Common questions & answers (privacy, iOS sync, popups, Album Suggestions, permissions, caching)
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — System design, modules, SQLite schema, and REST API catalog
 - **[docs/ROADMAP.md](docs/ROADMAP.md)** — Phases 1–14 implementation history

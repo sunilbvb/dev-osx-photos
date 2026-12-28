@@ -1,6 +1,6 @@
 # REST API Reference (`docs/API.md`)
 
-Complete reference for all **99 REST endpoints** exposed by the **dev-osx-photos** FastAPI backend (`backend/src/backend/app.py`), covering Phases 1–14.
+Complete reference for all **122 REST endpoints** exposed by the **dev-osx-photos** FastAPI backend (`backend/src/backend/app.py`), covering Phases 1–15.
 
 - **Base URL:** `http://127.0.0.1:8000` (same-origin `/api/...` when built web UI is served by FastAPI)
 - **Interactive OpenAPI / Swagger UI:** `http://127.0.0.1:8000/docs`
@@ -621,3 +621,23 @@ Safely clears selected local cache directories (never touches Apple Photos).
 
 ### `POST /api/albums/suggestions/reset-dismissed`
 - **Response (`200 OK`):** `{ "restored": 2 }`
+
+---
+
+## Phase 15 Endpoints (Next-Gen Photo OS: 23 New Routes)
+
+- `GET /api/memories/wrapped?year=2025` — Yearly summary stats & top 6 highlights.
+- `GET /api/memories/wrapped/card?year=2025` — Downloadable `1080×1080` PNG Wrapped card.
+- `GET /api/quarantine` / `POST /api/quarantine/add` / `POST /api/quarantine/release` — 14-day cool-down waiting room.
+- `GET /api/cleanup/custom-rules` / `POST /api/cleanup/custom-rules` / `DELETE /api/cleanup/custom-rules/{rule_id}` / `POST /api/cleanup/custom-rules/{rule_id}/run` — User-defined cleanup rules with dry-run matching.
+- `GET /api/receipts/expenses` / `GET /api/receipts/expenses/export` — OCR receipt expense extractor & CSV download.
+- `POST /api/photos/{uuid}/redact` — Export a redacted JPEG copy masking sensitive screenshot regions.
+- `GET /api/duplicates/exact?limit_groups=40` — Exact SHA-256 / size+filename duplicate finder.
+- `GET /api/live-photos/heavy?limit=40` — Rank heaviest Live Photo `.MOV` overhead candidates.
+- `POST /api/share/family-pack` — Zero-duplicate incremental photo pack per recipient.
+- `POST /api/backup/drift` — Audit missing/extra files compared to a local backup directory.
+- `POST /api/memories/reel` — Render 1080p MP4 memories reel via `ffmpeg` (storyboard preview fallback).
+- `POST /api/photos/{uuid}/ask` — Ask a natural-language question about a single photo.
+- `GET /api/search/moods?mood=warm_sunset&limit=80` — Mood/color search (`warm_sunset`, `cool_blue`, `dark_mood`, `celebration`, `food_cafe`, `nature_green`).
+- `POST /api/organize/auto-plan` — Dry-run automatic organization plan over un-albumed items.
+- `GET /api/cloud-backup/targets` / `POST /api/cloud-backup/plan` / `POST /api/cloud-backup/run` — Mounted cloud drive discovery (iCloud Drive, Google Drive, OneDrive, Dropbox, Local SSD) & incremental `YYYY/MM/` backup with `manifest.json`.

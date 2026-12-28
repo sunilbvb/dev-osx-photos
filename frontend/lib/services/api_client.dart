@@ -74,6 +74,7 @@ class PhotosApiClient {
 
   Future<ScanOutcome> scanLibrary({
     String mode = 'auto',
+    String? libraryPath,
     ScanThresholds thresholds = const ScanThresholds(),
   }) async {
     final json = await _requestJson(
@@ -81,6 +82,7 @@ class PhotosApiClient {
       '/api/scan',
       body: {
         'mode': mode,
+        'library_path': ?libraryPath,
         'thresholds': thresholds.toJson(),
       },
     );
@@ -796,6 +798,90 @@ class PhotosApiClient {
 
   String cleanShareUrl(String uuid, {int maxEdge = 1600}) =>
       '$baseUrl/api/photos/$uuid/share-clean?max_edge=$maxEdge';
+
+  String wrappedCardUrl(String year) =>
+      '$baseUrl/api/memories/wrapped/card?year=${Uri.encodeComponent(year)}';
+
+  String expensesExportUrl() => '$baseUrl/api/receipts/expenses/export';
+
+  Future<Map<String, dynamic>> getWrapped(String year) =>
+      _requestJson('GET', '/api/memories/wrapped?year=${Uri.encodeComponent(year)}');
+
+  Future<Map<String, dynamic>> getQuarantine() =>
+      _requestJson('GET', '/api/quarantine');
+
+  Future<Map<String, dynamic>> addToQuarantine(List<String> uuids, {int days = 14, String reason = 'Cool-down'}) =>
+      _requestJson('POST', '/api/quarantine/add', body: {'uuids': uuids, 'days': days, 'reason': reason});
+
+  Future<Map<String, dynamic>> releaseQuarantine(List<String> uuids) =>
+      _requestJson('POST', '/api/quarantine/release', body: {'uuids': uuids});
+
+  Future<List<Map<String, dynamic>>> listCustomRules() async {
+    final res = await sendHttpRequest(method: 'GET', url: '$baseUrl/api/cleanup/custom-rules');
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw ApiException('Failed to load rules (${res.statusCode})');
+    }
+    final parsed = jsonDecode(res.body);
+    return parsed is List ? parsed.cast<Map<String, dynamic>>() : const [];
+  }
+
+  Future<Map<String, dynamic>> createCustomRule(String name, Map<String, dynamic> conditions) =>
+      _requestJson('POST', '/api/cleanup/custom-rules', body: {'name': name, 'conditions': conditions});
+
+  Future<void> deleteCustomRule(int id) async {
+    await _requestJson('DELETE', '/api/cleanup/custom-rules/$id');
+  }
+
+  Future<Map<String, dynamic>> runCustomRule(int id) =>
+      _requestJson('POST', '/api/cleanup/custom-rules/$id/run');
+
+  Future<Map<String, dynamic>> getReceiptExpenses() =>
+      _requestJson('GET', '/api/receipts/expenses');
+
+  Future<Map<String, dynamic>> redactPhoto(String uuid) =>
+      _requestJson('POST', '/api/photos/$uuid/redact');
+
+  Future<Map<String, dynamic>> getExactDuplicates() =>
+      _requestJson('GET', '/api/duplicates/exact');
+
+  Future<Map<String, dynamic>> getHeavyLivePhotos() =>
+      _requestJson('GET', '/api/live-photos/heavy');
+
+  Future<Map<String, dynamic>> exportFamilyPack({required String recipient, String person = '', String album = '', int limit = 40}) =>
+      _requestJson('POST', '/api/share/family-pack', body: {'recipient': recipient, 'person': person, 'album': album, 'limit': limit});
+
+  Future<Map<String, dynamic>> checkBackupDrift(String backupDir) =>
+      _requestJson('POST', '/api/backup/drift', body: {'backup_dir': backupDir});
+
+  Future<Map<String, dynamic>> exportMemoriesReel({required String title, String album = '', String person = '', String year = '', int limit = 12}) =>
+      _requestJson('POST', '/api/memories/reel', body: {'title': title, 'album': album, 'person': person, 'year': year, 'limit': limit});
+
+  Future<String> askOnePhoto({required String uuid, required String question}) async {
+    final json = await _requestJson('POST', '/api/photos/$uuid/ask', body: {'question': question});
+    return json['answer'] as String? ?? 'No answer returned.';
+  }
+
+  Future<Map<String, dynamic>> searchMood(String mood) =>
+      _requestJson('GET', '/api/search/moods?mood=${Uri.encodeComponent(mood)}');
+
+  Future<Map<String, dynamic>> getAutoOrganizePlan() =>
+      _requestJson('POST', '/api/organize/auto-plan');
+
+  Future<List<Map<String, dynamic>>> getCloudTargets() async {
+    final json = await _requestJson('GET', '/api/cloud-backup/targets');
+    return (json['targets'] as List? ?? const []).cast<Map<String, dynamic>>();
+  }
+
+  Future<Map<String, dynamic>> planCloudBackup(String targetDir, {int limit = 200, bool includeVideos = true}) =>
+      _requestJson('POST', '/api/cloud-backup/plan', body: {'target_dir': targetDir, 'limit': limit, 'include_videos': includeVideos});
+
+  Future<Map<String, dynamic>> runCloudBackup(String targetDir, {int limit = 200, bool includeVideos = true}) =>
+      _requestJson('POST', '/api/cloud-backup/run', body: {'target_dir': targetDir, 'limit': limit, 'include_videos': includeVideos});
+
+  Future<List<Map<String, dynamic>>> listLibraries() async {
+    final json = await _requestJson('GET', '/api/libraries');
+    return (json['libraries'] as List? ?? const []).cast<Map<String, dynamic>>();
+  }
 
   Future<String> savePhotoNote({required String uuid, required String note}) async {
     final json = await _requestJson(

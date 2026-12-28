@@ -20,6 +20,7 @@ import '../widgets/multi_compare_dialog.dart';
 import '../widgets/people_faces_view.dart';
 import '../widgets/photo_card.dart';
 import '../widgets/photo_detail_dialog.dart';
+import '../widgets/power_hub_view.dart';
 import '../widgets/quick_clean_view.dart';
 import '../widgets/shortcuts_dialog.dart';
 import '../widgets/skeleton_grid.dart';
@@ -981,6 +982,53 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
+  Future<void> _openLibrarySwitcher() async {
+    try {
+      final libs = await _api.listLibraries();
+      if (!mounted) return;
+      showFDialog<void>(
+        context: context,
+        builder: (ctx, _, _) => FDialog(
+          constraints: const BoxConstraints(minWidth: 380, maxWidth: 520),
+          builder: (context, _) => Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: .min,
+              crossAxisAlignment: .stretch,
+              spacing: 12,
+              children: [
+                Text('Switch Apple Photos Library', style: context.theme.typography.display.sm.copyWith(fontWeight: .w700)),
+                if (libs.isEmpty)
+                  Text('No .photoslibrary bundles discovered in ~/Pictures/.', style: context.theme.typography.body.xs)
+                else
+                  for (final lib in libs)
+                    FButton(
+                      variant: lib['is_default'] == true ? .primary : .outline,
+                      size: .sm,
+                      onPress: () async {
+                        Navigator.of(ctx).pop();
+                        await _api.scanLibrary(mode: 'photos', libraryPath: lib['path']?.toString());
+                        await _loadInitial();
+                      },
+                      child: Text('${lib['name']}${lib['is_default'] == true ? ' (Default)' : ''}'),
+                    ),
+                FButton(variant: .ghost, size: .sm, onPress: () => Navigator.of(ctx).pop(), child: const Text('Close')),
+              ],
+            ),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Could not list libraries'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
   void _openShortcutsDialog() {
     showFDialog<void>(
       context: context,
@@ -1056,6 +1104,14 @@ class _DashboardPageState extends State<DashboardPage> {
             title: Text('Downloading clean copy of ${item.filename}'),
             description: const Text('GPS and camera metadata stripped for safe sharing.'),
           );
+        },
+        onAskPhoto: (uuid, q) => _api.askOnePhoto(uuid: uuid, question: q),
+        onRedactPhoto: (uuid) async {
+          final res = await _api.redactPhoto(uuid);
+          return res['message']?.toString() ?? 'Redacted copy saved.';
+        },
+        onQuarantinePhoto: (uuid) async {
+          await _api.addToQuarantine([uuid], days: 14, reason: 'Moved from viewer');
         },
       ),
     );
@@ -2318,6 +2374,17 @@ class _DashboardPageState extends State<DashboardPage> {
               selected: _activeSection == 'studio',
               onPress: () => _switchSection('studio'),
             ),
+            FSidebarItem(
+              icon: const Icon(Icons.auto_awesome),
+              label: const Text('Power Hub (Phase 15)'),
+              selected: _activeSection == 'power_hub',
+              onPress: () => _switchSection('power_hub'),
+            ),
+            FSidebarItem(
+              icon: const Icon(FLucideIcons.folder),
+              label: const Text('Switch Library'),
+              onPress: _openLibrarySwitcher,
+            ),
           ],
         ),
         FSidebarGroup(
@@ -2583,6 +2650,7 @@ class _DashboardPageState extends State<DashboardPage> {
       'upload' => 'Upload to iCloud Photos',
       'discover' => 'Discover, Vault & Backup',
       'studio' => 'Studio, Stories & Smart Tools',
+      'power_hub' => 'Next-Gen Photo OS (Phase 15)',
       'people' => 'People & Faces Gallery',
       'map' => 'World Map',
       'easy' => 'Easy Wins & Library Health',
@@ -2876,6 +2944,24 @@ class _DashboardPageState extends State<DashboardPage> {
           _fetchBestPhotos(name);
         },
         onOpenInPhotos: _openInPhotos,
+      );
+    }
+
+    if (_activeSection == 'power_hub') {
+      return PowerHubView(
+        api: _api,
+        onOpenMoodInTriage: (moodQuery) {
+          _searchController.text = moodQuery;
+          setState(() {
+            _activeSection = 'triage';
+            _bucket = 'all';
+            _nlSearchActive = true;
+            _searchQuery = moodQuery;
+          });
+          _fetchPhotos();
+        },
+        onOpenAlbumSuggestions: () => _switchSection('suggestions'),
+        onBatchTriage: _setBatchTriage,
       );
     }
 

@@ -16,6 +16,7 @@ import 'package:dev_osx_photos/widgets/easy_wins_view.dart';
 import 'package:dev_osx_photos/widgets/multi_compare_dialog.dart';
 import 'package:dev_osx_photos/widgets/people_faces_view.dart';
 import 'package:dev_osx_photos/widgets/photo_card.dart';
+import 'package:dev_osx_photos/widgets/power_hub_view.dart';
 import 'package:dev_osx_photos/widgets/quick_clean_view.dart';
 import 'package:dev_osx_photos/widgets/skeleton_grid.dart';
 import 'package:dev_osx_photos/widgets/slideshow_dialog.dart';
@@ -976,5 +977,32 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Create Album in Apple Photos?'), findsOneWidget);
     expect(find.text('Yes, Create Album (2)'), findsOneWidget);
+  });
+
+  testWidgets('PowerHubView renders Phase 15 tabs cleanly', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: FScaffold(
+          child: PowerHubView(
+            api: const PhotosApiClient(),
+            onOpenMoodInTriage: (_) {},
+            onOpenAlbumSuggestions: () {},
+            onBatchTriage: (_, _) async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Next-Gen Photo OS (Phase 15)'), findsOneWidget);
+    expect(find.text('Year Wrapped'), findsOneWidget);
+    expect(find.text('Cloud Backup & Drift'), findsOneWidget);
+    expect(find.text('Auto-Organize & Rules'), findsOneWidget);
+    expect(find.text('Receipts & Family Pack'), findsOneWidget);
+    expect(find.text('Quarantine & Duplicates'), findsOneWidget);
+    expect(find.text('Mood & MP4 Reel'), findsOneWidget);
   });
 }

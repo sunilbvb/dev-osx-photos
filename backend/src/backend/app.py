@@ -152,6 +152,54 @@ from backend.models import (
 )
 from backend.indexer import VisualIndexer
 from backend.nl_search import natural_language_search
+from backend.phase15 import (
+    AskOnePhotoRequest,
+    AskOnePhotoResponse,
+    AutoOrganizePlanResponse,
+    BackupDriftRequest,
+    BackupDriftResponse,
+    CloudBackupPlanResponse,
+    CloudBackupRequest,
+    CloudBackupRunResponse,
+    CloudTargetsResponse,
+    CustomRule,
+    CustomRuleCreateRequest,
+    CustomRuleRunResponse,
+    ExactDuplicatesResponse,
+    ExpenseSummaryResponse,
+    FamilyPackRequest,
+    FamilyPackResponse,
+    MoodSearchResponse,
+    QuarantineActionRequest,
+    QuarantineListResponse,
+    RedactResponse,
+    ReelExportRequest,
+    ReelExportResponse,
+    WrappedResponse,
+    add_to_quarantine,
+    ask_about_one_photo,
+    build_auto_organize_plan,
+    compute_year_wrapped,
+    create_custom_rule,
+    delete_custom_rule,
+    detect_backup_drift,
+    discover_cloud_backup_targets,
+    ensure_phase15_schema,
+    expenses_to_csv,
+    export_family_pack,
+    export_memories_reel,
+    extract_receipt_expenses,
+    find_exact_duplicates,
+    list_custom_rules,
+    list_quarantine,
+    plan_cloud_backup,
+    redact_sensitive_photo_copy,
+    release_from_quarantine,
+    render_wrapped_card_png,
+    run_cloud_backup,
+    run_custom_rule,
+    search_by_mood,
+)
 from backend.trips import build_trips
 from backend.video_rescue import (
     extract_video_frame_jpeg,
@@ -196,6 +244,7 @@ def create_app(
     resolved_web_dir = web_dir or Path(os.environ.get("DEV_OSX_PHOTOS_WEB_DIR", DEFAULT_WEB_DIR))
     has_web_ui = (resolved_web_dir / "index.html").is_file()
     cache = LibraryCache(db_path)
+    ensure_phase15_schema(cache)
     indexer = VisualIndexer(cache)
 
     app = FastAPI(
@@ -1609,6 +1658,130 @@ def create_app(
     def reset_dismissed_album_suggestions() -> dict[str, object]:
         restored = cache.reset_dismissed_suggestions()
         return {"restored": restored}
+
+    # --- Phase 15: Next-Gen Photo OS ---
+
+    @app.get("/api/memories/wrapped", response_model=WrappedResponse)
+    def year_wrapped(year: str = Query(default="2025")) -> WrappedResponse:
+        return compute_year_wrapped(cache, year)
+
+    @app.get("/api/memories/wrapped/card")
+    def year_wrapped_card(year: str = Query(default="2025")) -> Response:
+        wrapped = compute_year_wrapped(cache, year)
+        png = render_wrapped_card_png(wrapped)
+        return Response(
+            content=png,
+            media_type="image/png",
+            headers={"Content-Disposition": f'attachment; filename="wrapped_{year}.png"'},
+        )
+
+    @app.get("/api/quarantine", response_model=QuarantineListResponse)
+    def quarantine_list() -> QuarantineListResponse:
+        return list_quarantine(cache)
+
+    @app.post("/api/quarantine/add", response_model=QuarantineListResponse)
+    def quarantine_add(request: QuarantineActionRequest) -> QuarantineListResponse:
+        return add_to_quarantine(cache, request.uuids, request.days, request.reason)
+
+    @app.post("/api/quarantine/release", response_model=QuarantineListResponse)
+    def quarantine_release(request: QuarantineActionRequest) -> QuarantineListResponse:
+        return release_from_quarantine(cache, request.uuids)
+
+    @app.get("/api/cleanup/custom-rules", response_model=list[CustomRule])
+    def custom_rules_list() -> list[CustomRule]:
+        return list_custom_rules(cache)
+
+    @app.post("/api/cleanup/custom-rules", response_model=CustomRule)
+    def custom_rules_create(request: CustomRuleCreateRequest) -> CustomRule:
+        return create_custom_rule(cache, request.name, request.conditions)
+
+    @app.delete("/api/cleanup/custom-rules/{rule_id}")
+    def custom_rules_delete(rule_id: int) -> dict[str, object]:
+        if not delete_custom_rule(cache, rule_id):
+            raise HTTPException(status_code=404, detail=f"Unknown rule id: {rule_id}")
+        return {"deleted": True, "id": rule_id}
+
+    @app.post("/api/cleanup/custom-rules/{rule_id}/run", response_model=CustomRuleRunResponse)
+    def custom_rules_run(rule_id: int) -> CustomRuleRunResponse:
+        res = run_custom_rule(cache, rule_id)
+        if res is None:
+            raise HTTPException(status_code=404, detail=f"Unknown rule id: {rule_id}")
+        return res
+
+    @app.get("/api/receipts/expenses", response_model=ExpenseSummaryResponse)
+    def receipt_expenses() -> ExpenseSummaryResponse:
+        return extract_receipt_expenses(cache)
+
+    @app.get("/api/receipts/expenses/export")
+    def receipt_expenses_csv() -> Response:
+        csv_text = expenses_to_csv(extract_receipt_expenses(cache))
+        return Response(
+            content=csv_text.encode("utf-8"),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="receipt_expenses.csv"'},
+        )
+
+    @app.post("/api/photos/{uuid}/redact", response_model=RedactResponse)
+    def redact_photo(uuid: str) -> RedactResponse:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        if item.media_type != "photo":
+            raise HTTPException(status_code=400, detail="Only photos can be redacted.")
+        return redact_sensitive_photo_copy(item, source_mode=cache.get_source_mode())
+
+    @app.get("/api/duplicates/exact", response_model=ExactDuplicatesResponse)
+    def exact_duplicates(limit_groups: int = Query(default=40, ge=1, le=200)) -> ExactDuplicatesResponse:
+        return find_exact_duplicates(cache, limit_groups=limit_groups)
+
+    @app.get("/api/live-photos/heavy")
+    def heavy_live_photos(limit: int = Query(default=40, ge=1, le=200)) -> dict[str, object]:
+        items, _ = cache.list_photos(bucket="all", live_only=True, sort="size", limit=limit)
+        items.sort(key=lambda i: -i.live_video_bytes)
+        return {
+            "count": len(items),
+            "total_live_video_bytes": sum(i.live_video_bytes for i in items),
+            "items": [i.model_dump() for i in items],
+        }
+
+    @app.post("/api/share/family-pack", response_model=FamilyPackResponse)
+    def family_pack(request: FamilyPackRequest) -> FamilyPackResponse:
+        return export_family_pack(cache, request)
+
+    @app.post("/api/backup/drift", response_model=BackupDriftResponse)
+    def backup_drift(request: BackupDriftRequest) -> BackupDriftResponse:
+        return detect_backup_drift(cache, request.backup_dir)
+
+    @app.post("/api/memories/reel", response_model=ReelExportResponse)
+    def memories_reel(request: ReelExportRequest) -> ReelExportResponse:
+        return export_memories_reel(cache, request)
+
+    @app.post("/api/photos/{uuid}/ask", response_model=AskOnePhotoResponse)
+    def ask_one_photo(uuid: str, request: AskOnePhotoRequest) -> AskOnePhotoResponse:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        return ask_about_one_photo(item, request.question)
+
+    @app.get("/api/search/moods", response_model=MoodSearchResponse)
+    def search_mood(mood: str = Query(default="warm_sunset"), limit: int = Query(default=80, ge=1, le=200)) -> MoodSearchResponse:
+        return search_by_mood(cache, mood, limit=limit)
+
+    @app.post("/api/organize/auto-plan", response_model=AutoOrganizePlanResponse)
+    def auto_organize_plan() -> AutoOrganizePlanResponse:
+        return build_auto_organize_plan(cache)
+
+    @app.get("/api/cloud-backup/targets", response_model=CloudTargetsResponse)
+    def cloud_targets() -> CloudTargetsResponse:
+        return discover_cloud_backup_targets()
+
+    @app.post("/api/cloud-backup/plan", response_model=CloudBackupPlanResponse)
+    def cloud_backup_plan(request: CloudBackupRequest) -> CloudBackupPlanResponse:
+        return plan_cloud_backup(cache, request)
+
+    @app.post("/api/cloud-backup/run", response_model=CloudBackupRunResponse)
+    def cloud_backup_run(request: CloudBackupRequest) -> CloudBackupRunResponse:
+        return run_cloud_backup(cache, request)
 
     @app.post("/api/memories/story", response_model=MemoryStoryResponse)
     def create_memory_story(request: MemoryStoryRequest) -> MemoryStoryResponse:

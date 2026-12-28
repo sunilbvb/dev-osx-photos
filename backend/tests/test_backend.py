@@ -1394,6 +1394,115 @@ class ApiAndCacheTests(unittest.TestCase):
             self.assertEqual(created.album_name, "Custom Approved Album")
             self.assertEqual(created.added_count, len(first.uuids[:2]))
 
+    def test_phase15_nextgen_photo_os(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            db_path = tmp_path / "phase15.db"
+            app = create_app(cache_path=db_path)
+            scan_fn = _route_endpoint(app, "/api/scan", "POST")
+            scan_fn(ScanRequest(mode="demo"))
+            cache_direct = LibraryCache(db_path)
+            items, _ = cache_direct.list_photos(bucket="all", limit=10)
+
+            from backend.phase15 import (
+                AskOnePhotoRequest,
+                BackupDriftRequest,
+                CloudBackupRequest,
+                CustomRuleCreateRequest,
+                FamilyPackRequest,
+                QuarantineActionRequest,
+                ReelExportRequest,
+                ask_about_one_photo,
+                compute_year_wrapped,
+                detect_backup_drift,
+                discover_cloud_backup_targets,
+                export_family_pack,
+                export_memories_reel,
+                extract_receipt_expenses,
+                find_exact_duplicates,
+                plan_cloud_backup,
+                redact_sensitive_photo_copy,
+                render_wrapped_card_png,
+                run_cloud_backup,
+                search_by_mood,
+            )
+
+            # Wrapped + PNG card
+            wrapped = compute_year_wrapped(cache_direct, "2025")
+            png = render_wrapped_card_png(wrapped)
+            self.assertGreater(len(png), 500)
+
+            # Quarantine add/list/release
+            q_add = _route_endpoint(app, "/api/quarantine/add", "POST")
+            q_rel = _route_endpoint(app, "/api/quarantine/release", "POST")
+            q_res = q_add(QuarantineActionRequest(uuids=[items[0].uuid], days=14, reason="Unsure"))
+            self.assertEqual(len(q_res.items), 1)
+            q_after = q_rel(QuarantineActionRequest(uuids=[items[0].uuid]))
+            self.assertEqual(len(q_after.items), 0)
+
+            # Custom cleanup rules
+            cr_create = _route_endpoint(app, "/api/cleanup/custom-rules", "POST")
+            cr_run = _route_endpoint(app, "/api/cleanup/custom-rules/{rule_id}/run", "POST")
+            cr_del = _route_endpoint(app, "/api/cleanup/custom-rules/{rule_id}", "DELETE")
+            rule = cr_create(CustomRuleCreateRequest(name="Big Media", conditions={"min_mb": 1, "exclude_favorites": False}))
+            run_res = cr_run(rule.id)
+            self.assertGreaterEqual(run_res.matched_count, 0)
+            self.assertTrue(cr_del(rule.id)["deleted"])
+
+            # Receipt expenses
+            cache_direct.update_ai_metadata(
+                items[0].uuid,
+                ocr_text="Blue Bottle Coffee\nTotal: $14.50\nThank you!",
+                doc_category="receipt",
+                ai_verdict="keep",
+                ai_reason="Receipt",
+                ai_model="vision",
+            )
+            exp = extract_receipt_expenses(cache_direct)
+            self.assertEqual(exp.receipt_count, 1)
+            self.assertAlmostEqual(exp.total_amount, 14.5, places=2)
+
+            # Redact copy
+            photo = next(i for i in items if i.media_type == "photo")
+            red = redact_sensitive_photo_copy(photo, source_mode="demo", dest_dir=tmp_path / "red")
+            self.assertTrue(Path(red.output_path).is_file())
+
+            # Exact duplicates & Ask One Photo & Mood search
+            dups = find_exact_duplicates(cache_direct)
+            self.assertIsInstance(dups.groups, list)
+            ans = ask_about_one_photo(photo, "What is the quality and size?")
+            self.assertTrue(len(ans.answer) > 5)
+            mood = search_by_mood(cache_direct, "warm_sunset")
+            self.assertEqual(mood.mood, "warm_sunset")
+
+            # Family pack zero-duplicate incremental share
+            pack1 = export_family_pack(cache_direct, FamilyPackRequest(recipient="Mom", limit=3), dest_override=tmp_path / "fam")
+            self.assertGreater(pack1.exported_count, 0)
+            pack2 = export_family_pack(cache_direct, FamilyPackRequest(recipient="Mom", limit=3), dest_override=tmp_path / "fam")
+            self.assertEqual(pack2.exported_count, 0)
+            self.assertGreater(pack2.skipped_already_shared, 0)
+
+            # Cloud backup targets, plan, run & drift
+            targets = discover_cloud_backup_targets()
+            self.assertGreaterEqual(len(targets.targets), 1)
+            cb_dir = tmp_path / "cloud"
+            plan = plan_cloud_backup(cache_direct, CloudBackupRequest(target_dir=str(cb_dir), limit=2))
+            self.assertGreater(plan.pending_count, 0)
+            run_cb = run_cloud_backup(cache_direct, CloudBackupRequest(target_dir=str(cb_dir), limit=2))
+            self.assertEqual(run_cb.copied_count, 2)
+            self.assertTrue(Path(run_cb.manifest_path).is_file())
+            drift = detect_backup_drift(cache_direct, str(cb_dir))
+            self.assertTrue(drift.exists)
+
+            # Memories reel preview fallback
+            reel = export_memories_reel(cache_direct, ReelExportRequest(title="DemoReel", limit=4), dest_override=tmp_path / "reel")
+            self.assertTrue(Path(reel.output_path).is_file())
+
+            # Auto-organize plan endpoint
+            ao_fn = _route_endpoint(app, "/api/organize/auto-plan", "POST")
+            ao = ao_fn()
+            self.assertGreaterEqual(ao.proposed_albums, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

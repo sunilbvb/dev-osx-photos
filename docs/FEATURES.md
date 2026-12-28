@@ -192,3 +192,20 @@ Every read operation keeps `Photos.sqlite` strictly **read-only**. Destructive o
 - **Never Auto-Creates:** Groups un-albumed photos into smart album proposals across **Trips & Places**, **Event Days**, **People Together**, **Situations** (*Celebrations & Parties*, *Food & Dining Out*, *Pets & Animals*, *Nature, Beaches & Hills*), **Favorites**, and **Receipts & Screenshots** (`GET /api/albums/suggestions`).
 - **Preview, Rename & Cherry-Pick:** Click **Review & Create** on any mosaic card to rename the album and check/uncheck individual photos before clicking **`Yes, Create Album`** — only then does native PhotoKit create the real album inside Apple Photos (`POST /api/albums/suggestions/create`).
 - **Dismiss & Restore:** Click **Not Now** to hide a suggestion permanently in SQLite (`dismissed_album_suggestions`), or **Restore Dismissed** anytime (`POST /api/albums/suggestions/dismiss`, `POST /api/albums/suggestions/reset-dismissed`).
+
+
+---
+
+## 11. Next-Gen Photo OS — Smart Search, Auto-Organize & Cloud Backup (Phase 15)
+
+Open **Workspace → Power Hub (Phase 15)** (plus new viewer & sidebar actions):
+- **Year Wrapped & Shareable PNG:** Yearly summary (`total_items`, photos vs videos, size, favorites, top person, top place, busiest month) + downloadable `1080×1080` PNG card (`GET /api/memories/wrapped`, `GET /api/memories/wrapped/card`).
+- **Cloud Backup Hub & Drift Detector:** Auto-detects mounted **iCloud Drive**, **Google Drive**, **OneDrive**, **Dropbox**, and **Local/SSD** folders, runs incremental `YYYY/MM/` backups with `manifest.json` (`GET /api/cloud-backup/targets`, `POST /api/cloud-backup/plan`, `POST /api/cloud-backup/run`), and audits missing/extra files (`POST /api/backup/drift`).
+- **Automatic Organization & Custom Rules Builder:** One-click dry-run plan over un-albumed photos (`POST /api/organize/auto-plan`) plus custom cleanup rules (`GET/POST/DELETE /api/cleanup/custom-rules`, `POST /api/cleanup/custom-rules/{rule_id}/run`).
+- **Receipt & Expense Extractor (CSV):** Parses currency amounts from OCR'd receipts/invoices and exports a clean CSV (`GET /api/receipts/expenses`, `GET /api/receipts/expenses/export`).
+- **Family Photo Pack (Zero-Duplicate Share):** Tracks sent photos per recipient in `shared_packs` so subsequent exports only include *new* photos (`POST /api/share/family-pack`).
+- **14-Day Quarantine Waiting Room:** Cool down uncertain photos before deletion (`GET /api/quarantine`, `POST /api/quarantine/add`, `POST /api/quarantine/release`).
+- **Exact Duplicates & Heavy Live Photos:** SHA-256 / size+name exact duplicate finder (`GET /api/duplicates/exact`) and Live Photo `.MOV` overhead ranker (`GET /api/live-photos/heavy`).
+- **Smart Search Upgrades:** Color/Mood search (`GET /api/search/moods`), **Ask AI** about a single photo in the viewer (`POST /api/photos/{uuid}/ask`), and **Redact Copy** to mask sensitive screenshots (`POST /api/photos/{uuid}/redact`).
+- **Memories MP4 Reel Export:** Renders 1080p MP4 slideshows via `ffmpeg` (with storyboard preview fallback) (`POST /api/memories/reel`).
+- **Multi-Library Quick Switcher:** Sidebar **Switch Library** dialog listing `.photoslibrary` bundles in `~/Pictures/`.

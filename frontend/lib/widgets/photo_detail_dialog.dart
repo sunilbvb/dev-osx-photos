@@ -40,6 +40,9 @@ class PhotoDetailDialog extends StatefulWidget {
   final ValueChanged<String>? onFilterPerson;
   final Future<String> Function(String uuid, String note)? onSaveNote;
   final void Function(PhotoItem item)? onShareClean;
+  final Future<String> Function(String uuid, String question)? onAskPhoto;
+  final Future<String> Function(String uuid)? onRedactPhoto;
+  final Future<void> Function(String uuid)? onQuarantinePhoto;
   final bool initialShowInfo;
   final ValueChanged<bool>? onToggleShowInfo;
 
@@ -69,6 +72,9 @@ class PhotoDetailDialog extends StatefulWidget {
     this.onFilterPerson,
     this.onSaveNote,
     this.onShareClean,
+    this.onAskPhoto,
+    this.onRedactPhoto,
+    this.onQuarantinePhoto,
     this.initialShowInfo = true,
     this.onToggleShowInfo,
     super.key,
@@ -610,6 +616,59 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                         onPress: () => widget.onShareClean!(item),
                         child: const Text('Share Clean (No GPS)'),
                       ),
+                    if (widget.onRedactPhoto != null)
+                      FButton(
+                        variant: .outline,
+                        size: .xs,
+                        mainAxisSize: .min,
+                        prefix: const Icon(FLucideIcons.eyeOff, size: 12),
+                        onPress: () async {
+                          try {
+                            final msg = await widget.onRedactPhoto!(item.uuid);
+                            if (!context.mounted) return;
+                            showFToast(
+                              context: context,
+                              icon: const Icon(FLucideIcons.check),
+                              title: const Text('Saved redacted copy'),
+                              description: Text(msg),
+                            );
+                          } catch (e) {
+                            if (!context.mounted) return;
+                            showFToast(
+                              context: context,
+                              variant: .destructive,
+                              title: const Text('Redaction failed'),
+                              description: Text(e.toString()),
+                            );
+                          }
+                        },
+                        child: const Text('Redact Copy'),
+                      ),
+                    if (widget.onAskPhoto != null)
+                      FButton(
+                        variant: .secondary,
+                        size: .xs,
+                        mainAxisSize: .min,
+                        prefix: const Icon(FLucideIcons.sparkles, size: 12),
+                        onPress: () => _openAskOneDialog(context, item),
+                        child: const Text('Ask AI'),
+                      ),
+                    if (widget.onQuarantinePhoto != null)
+                      FButton(
+                        variant: .outline,
+                        size: .xs,
+                        mainAxisSize: .min,
+                        onPress: () async {
+                          await widget.onQuarantinePhoto!(item.uuid);
+                          if (!context.mounted) return;
+                          showFToast(
+                            context: context,
+                            icon: const Icon(FLucideIcons.shieldCheck),
+                            title: Text('Moved ${item.filename} to 14-day Quarantine'),
+                          );
+                        },
+                        child: const Text('Quarantine 14d'),
+                      ),
                   ] else ...[
                     FButton(
                       variant: .outline,
@@ -1134,6 +1193,76 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                   ),
                 ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openAskOneDialog(BuildContext context, PhotoItem item) {
+    final qCtrl = TextEditingController();
+    String? answer;
+    bool asking = false;
+    showFDialog<void>(
+      context: context,
+      builder: (ctx, _, _) => StatefulBuilder(
+        builder: (ctx, setLocal) => FDialog(
+          constraints: const BoxConstraints(minWidth: 360, maxWidth: 480),
+          builder: (context, _) => Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: .min,
+              crossAxisAlignment: .stretch,
+              spacing: 12,
+              children: [
+                Text('Ask About ${item.filename}', style: context.theme.typography.display.sm.copyWith(fontWeight: .w700)),
+                FTextField(
+                  control: .managed(controller: qCtrl),
+                  hint: 'e.g. Who is here? Any text? Quality? Where?',
+                ),
+                if (answer != null)
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: context.theme.colors.muted,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(answer!, style: context.theme.typography.body.xs),
+                  ),
+                Row(
+                  mainAxisAlignment: .end,
+                  spacing: 8,
+                  children: [
+                    FButton(variant: .outline, size: .sm, mainAxisSize: .min, onPress: () => Navigator.of(ctx).pop(), child: const Text('Close')),
+                    FButton(
+                      variant: .primary,
+                      size: .sm,
+                      mainAxisSize: .min,
+                      onPress: asking
+                          ? null
+                          : () async {
+                              final q = qCtrl.text.trim();
+                              if (q.length < 2) return;
+                              setLocal(() => asking = true);
+                              try {
+                                final ans = await widget.onAskPhoto!(item.uuid, q);
+                                setLocal(() {
+                                  answer = ans;
+                                  asking = false;
+                                });
+                              } catch (e) {
+                                setLocal(() {
+                                  answer = 'Error: $e';
+                                  asking = false;
+                                });
+                              }
+                            },
+                      child: Text(asking ? 'Thinking...' : 'Ask'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
