@@ -1,6 +1,6 @@
 # REST API Reference (`docs/API.md`)
 
-Complete reference for all **122 REST endpoints** exposed by the **dev-osx-photos** FastAPI backend (`backend/src/backend/app.py`), covering Phases 1–15.
+Complete reference for all **125 REST endpoints** exposed by the **dev-osx-photos** FastAPI backend (`backend/src/backend/app.py`), covering Phases 1–16.
 
 - **Base URL:** `http://127.0.0.1:8000` (same-origin `/api/...` when built web UI is served by FastAPI)
 - **Interactive OpenAPI / Swagger UI:** `http://127.0.0.1:8000/docs`
@@ -656,4 +656,4 @@ Safely clears selected local cache directories (never touches Apple Photos).
 - **Response (`200 OK`):** `ShrinkJobStatus` (`state`: `"queued" | "downloading" | "compressing" | "replacing" | "done" | "error"`)
 
 ### `GET /api/photos/{uuid}/shrink-status`
-- **Response (`200 OK`):** Live `ShrinkJobStatus` with `progress`, `stage_label`, `original_bytes`, `compressed_bytes`, `saved_bytes`, `savings_percent`, `replaced_original`, `simulated`, and `message`.
+- **Response (`200 OK`):** Live `ShrinkJobStatus` with `progress` (`0.08–0.48` streams real `Downloading from iCloud: X%...` updates from native `PHAssetResourceManager`), `stage_label`, `original_bytes`, `compressed_bytes`, `saved_bytes`, `savings_percent`, `replaced_original`, `simulated`, and `message`. On failure (`state: "error"`), returns the exact underlying permission, timeout, or Apple `NSError` message rather than a generic fallback.

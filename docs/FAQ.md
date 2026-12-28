@@ -138,3 +138,19 @@ macOS binds Photos (`PHAuthorizationStatus`) TCC permissions to the launching ap
 
 **30. How do `Rotate L/R` and `Enhance Copy` work — do they overwrite my original photo?**
 Never. They create a new adjusted JPEG copy in `~/Downloads/dev-osx-photos-adjusted/`, leaving your original Apple Photos asset completely untouched.
+
+---
+
+### 1-Click Smart Video Shrink & Native PhotoKit Streaming
+
+**31. How can a 5+ GB iPhone video shrink to under 1 GB without noticeable quality loss?**
+iPhone camera recordings (especially 4K or high-bitrate 1080p) use very generous bitrates to capture fast motion safely. **1-Click Smart Video Shrink & Replace** re-encodes the video stream with **HEVC / H.265** (via `ffmpeg` `-c:a copy` for exact original audio, or built-in Apple Silicon **`avconvert`**) at a balanced target bitrate. It typically saves **75–85%** while keeping the original `creationDate`, GPS location, favorite flag, and all album memberships intact.
+
+**32. Is `Shrink & Replace` safe if the video is offloaded to iCloud or the compressed file isn't smaller?**
+Yes. Offloaded videos are streamed straight from iCloud to disk (atomic `.part` write, 30-minute timeout, live `Downloading from iCloud: X%...` progress) before compression starts. A **zero-regret guard** aborts replacement if the compressed output is not `< 95%` of the original size. When replacement runs, the giant original is moved to Apple Photos' **Recently Deleted** (30-day recovery), never permanently erased. You can also uncheck *Replace original safely* to keep both copies.
+
+**33. Why does `dev-osx-photos` use native PyObjC PhotoKit instead of `osxphotos.photokit` for downloads and auth?**
+Importing `osxphotos.photokit` or `osxphotos.photokit_utils` eagerly loads `photoscript`, which crashes on newer macOS versions with `applescript.ScriptError (-2741)`. Calling Apple's native `PHPhotoLibrary` and `PHAssetResourceManager` directly via PyObjC avoids that crash, enables real-time iCloud download progress callbacks, and surfaces exact Apple error messages if a download or permission fails.
+
+**34. Do I need to install `ffmpeg`?**
+No — the built-in macOS `avconvert` hardware encoder works out of the box. Installing `ffmpeg` (`brew install ffmpeg`) is optional and unlocks lossless `-c:a copy` audio passthrough in **Video Shrink**, **Video Highlight Clipper**, and **1080p MP4 Memories Reels**.

@@ -37,12 +37,14 @@
 | `models.py` | Pydantic schemas for all API requests/responses (`PhotoItem`, `BestPhotoPick`, `PersonProfile`, `UploadCandidate`, `StorageForecastResponse`, etc.). |
 | `scoring.py` | `classify_and_score` (Anti-Regret Guardrails, ROI, tiers) and `classify_screenshot_category`. |
 | `cache.py` | SQLite **WAL** storage (`dev_osx_photos.db`, `busy_timeout=10000`): `photos`, `clusters`, `deletion_audit`, `recipes`, `app_settings`, `triage_history`, `backup_log`, `upload_log`, `person_prefs`, `smart_albums`, `user_notes`, `person_birthdays`, `dismissed_album_suggestions`. |
-| `photos_adapter.py` | Lazy `osxphotos` reader, EXIF read/stamp, `sips` transcoding, non-destructive `adjust_photo_copy`, privacy-stripped `render_privacy_share_jpeg`, PhotoKit import/delete/stage, native Finder pickers, `osascript` spotlight Open-in-Photos, `.photoslibrary` discovery. |
+| `photos_adapter.py` | Lazy `osxphotos` reader, native PyObjC PhotoKit (`ensure_photokit_authorized` + `PHAssetResourceManager` streaming to disk with live progress, atomic `.part` writes, 30-min timeout, and real error propagation — avoiding `osxphotos.photokit`/`photoscript` crashes), EXIF read/stamp, `sips` transcoding, non-destructive `adjust_photo_copy`, privacy-stripped `render_privacy_share_jpeg`, import/delete/stage, native Finder pickers, `osascript` spotlight Open-in-Photos, `.photoslibrary` discovery. |
 | `ai_analyzer.py` | Rotation-invariant Apple Vision eye/mouth geometry & expressions, OCR, `mlx-vlm`, Ollama, Gemini, OpenAI, PII gate. |
 | `indexer.py` | Daemon-threaded background visual indexer with live progress, ETA, stop control, and tag counts. |
 | `clustering.py` | Apple Vision feature-print & dHash photo clustering plus duplicate video detection. |
 | `memories.py` | Face-centered status crops (`9:16`/`1:1`/`4:5`), face avatar crops, collages, event packs, and `Then vs Now`. |
 | `video_rescue.py` | `AVFoundation` 6-frame storyboards (with full-frame iCloud poster fallback), 720p H.264 MP4 proxy cache, 1080p HEVC shrink, and `ffmpeg` clip trimmer. |
+| `video_shrink.py` | 1-Click Smart Video Shrink & Replace pipeline: live-progress iCloud download via `PHAssetResourceManager`, `ffmpeg` H.265 (`-c:a copy`) or Apple Silicon `avconvert` HEVC compression, `< 95%` zero-regret guard, metadata/album preservation, and safe replacement into *Recently Deleted*. |
+| `phase15.py` | Year Wrapped PNG, Cloud Backup Hub & Drift Detector, Auto-Organize Plan, Custom Rules Builder, Receipt Expense Extractor, Family Photo Pack, 14-Day Quarantine, Exact Duplicates, Heavy Live Photos, Mood Search, Memories MP4 Reel, Ask One Photo, and Screenshot Redaction. |
 | `trips.py` | Chronological + GPS/place trip clustering. |
 | `nl_search.py` | Natural-language query parser over expressions, lighting, people, albums, dates, situations, and OCR text. |
 | `demo_data.py` | 26-item synthetic library for permission-free offline testing. |
@@ -81,6 +83,7 @@
 | `GET` | `/api/photos/{uuid}/storyboard` | 6-frame storyboard or full-frame centered iCloud poster. |
 | `GET` | `/api/photos/{uuid}/video` / `/api/photos/{uuid}/video-proxy` | Original video stream or cached 720p H.264 MP4 proxy. |
 | `POST` | `/api/photos/{uuid}/rescue` / `/api/photos/{uuid}/trim` | Archive/compress 1080p HEVC or trim 1–60s highlight clip. |
+| `GET` / `POST` | `/api/photos/{uuid}/shrink-estimate`, `shrink-replace`, `shrink-status` | 1-Click Video Shrink estimate, async download→compress→replace job, and live progress polling. |
 | `POST` | `/api/photos/{uuid}/export-still` | Safe Live Photo still frame export. |
 | `POST` | `/api/photos/{uuid}/adjust` | Non-destructive rotate / auto-enhance / straighten saved to a JPEG copy. |
 | `GET` / `POST` | `/api/photos/{uuid}/frame` / `grab-frame` | Video frame preview & high-res JPEG still extractor. |
@@ -139,3 +142,5 @@
 | `analytics_goal_view.dart` | Visual Indexer card, Disk Usage Breakdown, Cleanup Rules Dry-Run, Screenshot Categories, Recipes, Goal Mode, Timeline, Trips, Audit Log. |
 | `clusters_view.dart` | Duplicate photo & video cluster cards with AI Pick & Trash Extras. |
 | `command_palette_dialog.dart` / `shortcuts_dialog.dart` | `⌘K` quick launcher & `?` cheat sheet. |
+| `video_shrink_dialog.dart` | 1-Click Smart Video Shrink & Replace dialog with 3 presets, size estimates, live iCloud download/compression progress, and safe replace toggle. |
+| `power_hub_view.dart` | Phase 15 Power Hub (Year Wrapped PNG, Cloud Backup, Auto-Organize, Custom Rules, Receipt Expenses, Quarantine, Exact Duplicates, Heavy Live Photos, Mood Search, Reels). |

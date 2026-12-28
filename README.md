@@ -34,7 +34,9 @@ Recorded in **Demo Mode** (synthetic library — zero personal photos):
 
 ---
 
-## Highlights (Phases 1–15)
+## Highlights (Phases 1–16)
+
+- **1-Click Smart Video Shrink & Replace in iCloud (Phase 16):** Shrink giant multi-GB iPhone/iCloud videos (e.g., `5.73 GB` → `~0.8–1.6 GB`) in one click. Streams offloaded originals directly via native PyObjC **`PHAssetResourceManager`** with live download progress (`Downloading from iCloud: X%...`), compresses with **`ffmpeg` H.265 (`-c:a copy`)** or native **Apple Silicon `avconvert` HEVC**, preserves `creationDate`, GPS, Favorite, and album memberships, and safely moves the giant original to *Recently Deleted* (30-day recovery) with a zero-regret `< 95%` size guard.
 
 - **Power Hub (Phase 15):** **Year Wrapped PNG**, **Cloud Backup Hub** (iCloud Drive / Google Drive / OneDrive / Dropbox / SSD) + **Backup Drift Detector**, **Auto-Organize Plan**, **Custom Rules Builder**, **Receipt Expense Extractor (CSV)**, **Family Photo Pack** (zero-duplicate share), **14-Day Quarantine**, **Exact Duplicates**, **Heavy Live Photos**, **Mood Search**, **Memories MP4 Reel**, **Ask AI (One Photo)**, **Redact Copy**, and **Switch Library**.
 
@@ -59,7 +61,7 @@ Flutter Web / macOS Desktop (Forui System / Light / Dark)
         │  REST + Thumbnails + Video Proxy + Face Avatars (127.0.0.1:8000)
         ▼
 FastAPI Backend (backend/src/backend/)
-  ├── photos_adapter.py  ── Lazy osxphotos reader, PhotoKit import/delete/stage, EXIF, Open in Photos
+  ├── photos_adapter.py  ── Lazy osxphotos reader, native PyObjC PhotoKit streaming/auth/import/delete/stage, EXIF, Open in Photos
   ├── scoring.py         ── Anti-Regret Guardrails, Storage-ROI & screenshot auto-categorization
   ├── cache.py           ── SQLite cache (metadata, triage, undo, recipes, backup_log, person_prefs, audit)
   ├── clustering.py      ── Apple Vision feature prints, dHash bursts & duplicate video grouping
@@ -67,6 +69,8 @@ FastAPI Backend (backend/src/backend/)
   ├── indexer.py         ── Daemon-threaded background visual indexer with live progress & ETA
   ├── memories.py        ── Face-centered status crops, face avatars, collages, event packs & Then-vs-Now
   ├── video_rescue.py    ── AVFoundation storyboards, 720p H.264 proxy cache, 1080p HEVC shrink & trimmer
+  ├── video_shrink.py    ── 1-Click iCloud video shrink & safe replace pipeline (ffmpeg/avconvert + PhotoKit)
+  ├── phase15.py         ── Wrapped PNG, Cloud Backup Hub, Auto-Organize, Custom Rules, Quarantine & Mood Search
   ├── trips.py           ── Chronological & GPS/place trip clustering
   └── nl_search.py       ── Natural-language filter & visual tag parser
 ```
@@ -81,6 +85,7 @@ FastAPI Backend (backend/src/backend/)
 - **Full Disk Access** *(only needed when scanning your live Apple Photos library)*:
   Enable your Terminal app under **System Settings → Privacy & Security → Full Disk Access**. *(Demo Mode works without this.)*
 - **Xcode** *(optional, only needed to compile the native macOS desktop `.app` bundle)*
+- **`ffmpeg`** *(optional, `brew install ffmpeg` — enables lossless `-c:a copy` audio passthrough in Video Shrink, highlight trimming, and 1080p MP4 Memories Reels; otherwise native `avconvert` is used)*
 
 ---
 
@@ -136,11 +141,11 @@ PYTHONPATH=src .venv/bin/python -m backend --digest --mode auto --notify
 ## Testing
 
 ```bash
-# Backend unit tests (28 tests)
+# Backend unit tests (29 tests)
 cd backend
 PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
 
-# Frontend analysis & widget tests (16 tests)
+# Frontend analysis & widget tests (17 tests)
 cd frontend
 flutter analyze
 flutter test
@@ -149,11 +154,11 @@ flutter test
 ---
 
 ## Documentation
-- **[docs/FEATURES.md](docs/FEATURES.md)** — Complete list of every feature and how it works (Phases 1–14)
-- **[docs/API.md](docs/API.md)** — Complete REST API reference (**122 endpoints**, headers, request & response payloads)
-- **[docs/FAQ.md](docs/FAQ.md)** — Common questions & answers (privacy, iOS sync, popups, Album Suggestions, permissions, caching)
+- **[docs/FEATURES.md](docs/FEATURES.md)** — Complete list of every feature and how it works (Phases 1–16)
+- **[docs/API.md](docs/API.md)** — Complete REST API reference (**125 endpoints**, headers, request & response payloads)
+- **[docs/FAQ.md](docs/FAQ.md)** — Common questions & answers (privacy, iOS sync, popups, Video Shrink, native PhotoKit streaming, Album Suggestions, permissions)
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — System design, modules, SQLite schema, and REST API catalog
-- **[docs/ROADMAP.md](docs/ROADMAP.md)** — Phases 1–14 implementation history
+- **[docs/ROADMAP.md](docs/ROADMAP.md)** — Phases 1–16 implementation history
 - **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)** — Docker, Compose, Caddy & macOS `launchd`
 
 ---

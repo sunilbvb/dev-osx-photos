@@ -97,5 +97,6 @@
 
 ## Phase 16 — 1-Click Smart Video Shrink & Replace in iCloud (Implemented)
 - [x] **1-Click Pipeline (`video_shrink.py`):** Auto-downloads offloaded iCloud video, compresses with `ffmpeg` H.265 (`-c:a copy`) or native Apple Silicon `avconvert` HEVC, preserves `creationDate`, GPS `location`, `favorite`, and album memberships, and safely replaces original into *Recently Deleted* (30-day recovery)
+- [x] **Native PyObjC PhotoKit Streaming (`photos_adapter.py`):** Replaced broken `osxphotos.photokit`/`photoscript` imports with `ensure_photokit_authorized()` and `PHAssetResourceManager.writeDataForAssetResource_toFile_...` with live `Downloading from iCloud: X%...` progress, atomic `.part` writes, 30-min timeout, and real error propagation
 - [x] **3 Presets + Live Progress Dialog (`video_shrink_dialog.dart`):** Balanced, High Quality, Max Savings with pre-flight size estimate, safety guard (`< 95%` check), and background status polling
 - [x] **Power Hub Alignment Fix:** Top-aligned `PowerHubView` inside `FScaffold`
