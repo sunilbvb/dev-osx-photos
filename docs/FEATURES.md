@@ -219,4 +219,17 @@ Open any video in the **Lightbox Viewer** → click **`Shrink & Replace`**:
 - **1-Click Automatic Pipeline:** Streams offloaded originals directly from iCloud via native PyObjC **`PHAssetResourceManager`** (atomic `.part` writes, 30-min timeout, live `Downloading from iCloud: X%...` progress, and real error propagation without `osxphotos.photokit`/`photoscript`), compresses with **`ffmpeg` H.265 (`-c:a copy`, exact original audio)** or native **Apple Silicon `avconvert` HEVC**, preserves the original **`creationDate`**, **GPS location**, **favorite flag**, and **all album memberships** (e.g., `Gadag Office`), and safely moves the giant original to **Recently Deleted (30-day recovery)**.
 - **3 Presets:** **Balanced (`1080p HEVC`, ~75–85% smaller)**, **High Quality (~50–70% smaller)**, and **Max Savings (`1080p/720p`, ~82–92% smaller)**.
 - **Zero-Regret Guard:** Refuses to replace if the compressed file is not meaningfully smaller (`< 95%` of original), and supports **Keep original alongside shrunk copy**.
-- **Endpoints:** `GET /api/photos/{uuid}/shrink-estimate`, `POST /api/photos/{uuid}/shrink-replace`, `GET /api/photos/{uuid}/shrink-status`.
+- **Endpoints:** `GET /api/photos/{uuid}/shrink-estimate`, `POST /api/photos/{uuid}/shrink-replace`, `GET /api/photos/{uuid}/shrink-status`, `GET /api/photos/{uuid}/shrink-compare`, `GET /api/photos/{uuid}/shrink-compare-frame`, `POST /api/photos/{uuid}/shrink-confirm-replace`, `POST /api/photos/{uuid}/shrink-discard`.
+
+---
+
+## 13. 1-Click Storage Rescue Suite (Phase 17)
+
+Open **Workspace → Storage Rescue** (plus upgraded **`VideoShrinkDialog`**):
+- **iCloud Tier Rescue Planner:** Pick a target tier (`50 GB` / `200 GB` / `2 TB`) to get a single zero-regret plan combining video shrinking, screen recording downgrades, PNG/RAW → HEIC, Live → Still, and exact duplicate removal without deleting real memories.
+- **Batch "Shrink Top Biggest Videos" Queue:** Shrink multiple giant videos sequentially in the background with live per-item status, aggregate saved bytes, and safe Stop/skip handling.
+- **Downgrade Old Screen Recordings:** Detects `90+ day` old screen recordings and batch-compresses them to crisp 720p HEVC (`max_savings`).
+- **Live Photo → Sharp Still Replace:** Keeps the sharp still frame, preserves date/GPS/favorite/albums, and moves the bulky Live Photo to *Recently Deleted* (30-day recovery).
+- **Heavy PNG / RAW → HEIC:** Converts bulky uncompressed images via macOS `sips` with the `< 95%` zero-regret guard and metadata preservation.
+- **Auto-Trim Dead Intro/Outro & Pocket Footage:** Scans sampled frames via `AVFoundation` inside `VideoShrinkDialog` to detect dark intros/outros and trim them in 1 click.
+- **Before vs After Frame & Spec Verification:** Optional checkbox in `VideoShrinkDialog` pauses before replacement to compare side-by-side frames, resolution, codec, audio preservation, and byte savings.

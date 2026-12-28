@@ -43,12 +43,43 @@ class ShrinkEstimateResponse(BaseModel):
 class ShrinkReplaceRequest(BaseModel):
     preset: ShrinkPreset = "balanced"
     replace_original: bool = True
+    verify_before_replace: bool = False
+
+
+class ShrinkConfirmRequest(BaseModel):
+    replace_original: bool = True
+
+
+class ShrinkCompareInfo(BaseModel):
+    uuid: str
+    filename: str
+    original_bytes: int
+    compressed_bytes: int
+    saved_bytes: int
+    savings_percent: float
+    duration_sec: float = 0.0
+    before_resolution: str = ""
+    after_resolution: str = ""
+    before_codec: str = ""
+    after_codec: str = "HEVC (H.265)"
+    audio_note: str = "Original audio preserved"
+    ready: bool = False
+    simulated: bool = False
 
 
 class ShrinkJobStatus(BaseModel):
     uuid: str
     filename: str
-    state: Literal["idle", "queued", "downloading", "compressing", "replacing", "done", "error"] = "idle"
+    state: Literal[
+        "idle",
+        "queued",
+        "downloading",
+        "compressing",
+        "awaiting_verify",
+        "replacing",
+        "done",
+        "error",
+    ] = "idle"
     preset: ShrinkPreset = "balanced"
     stage_label: str = ""
     progress: float = 0.0
@@ -62,6 +93,7 @@ class ShrinkJobStatus(BaseModel):
     error: str | None = None
     message: str = ""
     updated_at: str = ""
+    compare: ShrinkCompareInfo | None = None
 
 
 def _detect_engine(source_mode: str, uuid: str) -> Literal["ffmpeg", "avconvert", "demo"]:
@@ -279,11 +311,107 @@ def _replace_video_in_photokit(
     return replaced, f"Shrunk copy imported into Apple Photos{album_note}; {action_note}."
 
 
+def _probe_video_meta(path: Path | None) -> tuple[float, str, str]:
+    """Return (duration_sec, resolution_str, codec_str) using AVFoundation or safe fallback."""
+    if path is None or not path.is_file():
+        return 0.0, "Unknown", "Unknown"
+    try:
+        import AVFoundation
+        import CoreMedia
+        import Foundation
+
+        url = Foundation.NSURL.fileURLWithPath_(str(path))
+        asset = AVFoundation.AVURLAsset.URLAssetWithURL_options_(url, None)
+        dur_sec = float(CoreMedia.CMTimeGetSeconds(asset.duration()) or 0.0)
+        if dur_sec != dur_sec or dur_sec < 0:
+            dur_sec = 0.0
+        vtracks = asset.tracksWithMediaType_(AVFoundation.AVMediaTypeVideo)
+        res = "Unknown"
+        codec = "H.264/HEVC"
+        if vtracks and len(vtracks) > 0:
+            tr = vtracks[0]
+            nat = tr.naturalSize()
+            w, h = int(round(nat.width)), int(round(nat.height))
+            if w > 0 and h > 0:
+                res = f"{w}×{h}"
+            fdescs = tr.formatDescriptions()
+            if fdescs and len(fdescs) > 0:
+                try:
+                    sub = CoreMedia.CMFormatDescriptionGetMediaSubType(fdescs[0])
+                    codec = "".join(chr((sub >> (8 * i)) & 0xFF) for i in (3, 2, 1, 0)).strip()
+                except Exception:
+                    pass
+        return round(dur_sec, 1), res, codec
+    except Exception:
+        return 0.0, "Original", "Original"
+
+
+def _extract_frame_bytes(path: Path, timestamp_sec: float = 1.0, label: str | None = None) -> bytes:
+    """Extract a single upright JPEG frame at timestamp_sec via AVFoundation."""
+    import io
+    import AVFoundation
+    import CoreMedia
+    import Foundation
+    import Quartz
+    from PIL import Image, ImageDraw
+
+    url = Foundation.NSURL.fileURLWithPath_(str(path))
+    asset = AVFoundation.AVURLAsset.URLAssetWithURL_options_(url, None)
+    gen = AVFoundation.AVAssetImageGenerator.assetImageGeneratorWithAsset_(asset)
+    gen.setAppliesPreferredTrackTransform_(True)
+    gen.setMaximumSize_(Foundation.CGSizeMake(1280, 1280))
+    t = CoreMedia.CMTimeMakeWithSeconds(max(0.0, float(timestamp_sec)), 600)
+    cg_img, _actual, err = gen.copyCGImageAtTime_actualTime_error_(t, None, None)
+    if cg_img is None:
+        raise RuntimeError(f"Could not extract frame: {err}")
+
+    rep = Quartz.NSBitmapImageRep.alloc().initWithCGImage_(cg_img) if hasattr(Quartz, "NSBitmapImageRep") else None
+    if rep is not None:
+        data = rep.representationUsingType_properties_(4, None)
+        img = Image.open(io.BytesIO(bytes(data))).convert("RGB")
+    else:
+        import AppKit
+        rep = AppKit.NSBitmapImageRep.alloc().initWithCGImage_(cg_img)
+        data = rep.representationUsingType_properties_(AppKit.NSBitmapImageFileTypeJPEG, {AppKit.NSImageCompressionFactor: 0.88})
+        img = Image.open(io.BytesIO(bytes(data))).convert("RGB")
+
+    if label:
+        draw = ImageDraw.Draw(img)
+        draw.rectangle([12, 12, 12 + len(label) * 8 + 16, 42], fill=(0, 0, 0))
+        draw.text((20, 20), label, fill=(255, 255, 255))
+
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=88)
+    return buf.getvalue()
+
+
+def _render_demo_compare_frame(item: PhotoItem, side: str, timestamp_sec: float) -> bytes:
+    """Render a clean side-by-side demo frame JPEG for Before/After verification."""
+    import io
+    from PIL import Image, ImageDraw
+    from backend.photos_adapter import render_demo_thumbnail
+
+    base = Image.open(io.BytesIO(render_demo_thumbnail(item))).convert("RGB").resize((960, 540))
+    draw = ImageDraw.Draw(base)
+    tag = (
+        f"BEFORE • ORIGINAL @ {timestamp_sec:.1f}s"
+        if side == "before"
+        else f"AFTER • HEVC SHRUNK @ {timestamp_sec:.1f}s"
+    )
+    bg = (180, 45, 45) if side == "before" else (16, 145, 100)
+    draw.rectangle([16, 16, 16 + len(tag) * 9 + 18, 52], fill=bg)
+    draw.text((26, 26), tag, fill=(255, 255, 255))
+    buf = io.BytesIO()
+    base.save(buf, format="JPEG", quality=88)
+    return buf.getvalue()
+
+
 @dataclass
 class VideoShrinkManager:
     cache: LibraryCache
     _lock: threading.Lock = field(default_factory=threading.Lock)
     _jobs: dict[str, ShrinkJobStatus] = field(default_factory=dict)
+    _pending_files: dict[str, tuple[PhotoItem, Path, Path | None]] = field(default_factory=dict)
 
     def _set(self, uuid: str, **updates: object) -> ShrinkJobStatus:
         with self._lock:
@@ -299,7 +427,34 @@ class VideoShrinkManager:
         with self._lock:
             return self._jobs.get(uuid) or ShrinkJobStatus(uuid=uuid, filename="")
 
-    def start(self, item: PhotoItem, *, preset: ShrinkPreset = "balanced", replace_original: bool = True) -> ShrinkJobStatus:
+    def get_compare_info(self, uuid: str) -> ShrinkCompareInfo | None:
+        with self._lock:
+            job = self._jobs.get(uuid)
+            return job.compare if job is not None else None
+
+    def get_compare_frame(self, item: PhotoItem, side: Literal["before", "after"], timestamp_sec: float = 1.0) -> bytes:
+        source_mode = self.cache.get_source_mode()
+        if source_mode == "demo" or item.uuid.startswith("DEMO-"):
+            return _render_demo_compare_frame(item, side, timestamp_sec)
+        with self._lock:
+            pending = self._pending_files.get(item.uuid)
+        if pending is None:
+            raise FileNotFoundError("No pending compressed video found for comparison.")
+        _, out_path, src_path = pending
+        target = src_path if side == "before" else out_path
+        if target is None or not target.is_file():
+            raise FileNotFoundError(f"Requested {side} video file is not available.")
+        label = "BEFORE • Original" if side == "before" else "AFTER • HEVC Shrunk"
+        return _extract_frame_bytes(target, timestamp_sec=timestamp_sec, label=label)
+
+    def start(
+        self,
+        item: PhotoItem,
+        *,
+        preset: ShrinkPreset = "balanced",
+        replace_original: bool = True,
+        verify_before_replace: bool = False,
+    ) -> ShrinkJobStatus:
         with self._lock:
             cur = self._jobs.get(item.uuid)
             if cur is not None and cur.state in {"queued", "downloading", "compressing", "replacing"}:
@@ -320,16 +475,125 @@ class VideoShrinkManager:
             simulated=False,
             error=None,
             message="",
+            compare=None,
         )
         t = threading.Thread(
             target=self._run,
-            args=(item, preset, replace_original),
+            args=(item, preset, replace_original, verify_before_replace),
             daemon=True,
         )
         t.start()
         return status
 
-    def _run(self, item: PhotoItem, preset: ShrinkPreset, replace_original: bool) -> None:
+    def confirm_replace(self, uuid: str, *, replace_original: bool = True) -> ShrinkJobStatus:
+        with self._lock:
+            job = self._jobs.get(uuid)
+            pending = self._pending_files.get(uuid)
+        if job is None or job.state != "awaiting_verify":
+            raise ValueError("No compressed video is awaiting verification.")
+        if job.simulated:
+            saved = job.saved_bytes
+            pct = job.savings_percent
+            return self._set(
+                uuid,
+                state="done",
+                stage_label="Done (Demo Mode)",
+                progress=1.0,
+                replaced_original=replace_original,
+                message=(
+                    f"Verified & applied (demo): saved {saved / (1024**3):.2f} GB • {pct:.0f}% smaller. "
+                    f"{'Original moved to Recently Deleted.' if replace_original else 'Kept original alongside shrunk copy.'}"
+                ),
+            )
+        if pending is None:
+            raise FileNotFoundError("Temporary compressed file is no longer available.")
+        item, out_path, _ = pending
+        t = threading.Thread(
+            target=self._finalize_replace,
+            args=(item, out_path, replace_original, job.original_bytes, job.compressed_bytes),
+            daemon=True,
+        )
+        t.start()
+        return self._set(
+            uuid,
+            state="replacing",
+            stage_label="Saving verified video to Apple Photos...",
+            progress=0.90,
+        )
+
+    def discard_pending(self, uuid: str) -> ShrinkJobStatus:
+        with self._lock:
+            pending = self._pending_files.pop(uuid, None)
+        if pending is not None:
+            _, out_path, _ = pending
+            try:
+                out_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return self._set(
+            uuid,
+            state="idle",
+            stage_label="Cancelled — original untouched.",
+            progress=0.0,
+            message="Discarded compressed preview; original remains untouched.",
+            compare=None,
+        )
+
+    def _finalize_replace(
+        self,
+        item: PhotoItem,
+        out_path: Path,
+        replace_original: bool,
+        orig_bytes: int,
+        new_bytes: int,
+    ) -> None:
+        saved = max(0, orig_bytes - new_bytes)
+        pct = round((saved / orig_bytes) * 100.0, 1) if orig_bytes > 0 else 0.0
+        try:
+            replaced, note = _replace_video_in_photokit(
+                original_uuid=item.uuid,
+                compressed_path=out_path,
+                item=item,
+                replace_original=replace_original,
+            )
+            with self._lock:
+                self._pending_files.pop(item.uuid, None)
+            try:
+                out_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            self._set(
+                item.uuid,
+                state="done",
+                stage_label="Completed!",
+                progress=1.0,
+                compressed_bytes=new_bytes,
+                saved_bytes=saved,
+                savings_percent=pct,
+                replaced_original=replaced,
+                simulated=False,
+                message=(
+                    f"{orig_bytes / (1024**3):.2f} GB → {new_bytes / (1024**3):.2f} GB "
+                    f"(saved {saved / (1024**3):.2f} GB • {pct:.0f}% smaller). {note}"
+                ),
+            )
+        except Exception as exc:
+            self._set(
+                item.uuid,
+                state="error",
+                stage_label="Replace failed — original is untouched.",
+                progress=0.0,
+                error=str(exc),
+                message=str(exc),
+            )
+
+    def _run(
+        self,
+        item: PhotoItem,
+        preset: ShrinkPreset,
+        replace_original: bool,
+        verify_before_replace: bool,
+    ) -> None:
         source_mode = self.cache.get_source_mode()
         SHRINK_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         out_path: Path | None = None
@@ -337,15 +601,46 @@ class VideoShrinkManager:
         try:
             if source_mode == "demo" or item.uuid.startswith("DEMO-"):
                 self._set(item.uuid, state="downloading", stage_label="Fetching video from iCloud (demo)...", progress=0.25)
-                time.sleep(0.3)
+                time.sleep(0.2)
                 self._set(item.uuid, state="compressing", stage_label="Compressing with Apple HEVC (audio untouched)...", progress=0.65)
-                time.sleep(0.4)
-                self._set(item.uuid, state="replacing", stage_label="Saving shrunk copy to Apple Photos (demo)...", progress=0.90)
                 time.sleep(0.25)
                 low_r, high_r, _ = _PRESET_FACTORS[preset]
                 est_bytes = max(1, int(item.size_bytes * ((low_r + high_r) / 2.0)))
                 saved = max(0, item.size_bytes - est_bytes)
                 pct = round((saved / item.size_bytes) * 100.0, 1) if item.size_bytes > 0 else 0.0
+                cmp_info = ShrinkCompareInfo(
+                    uuid=item.uuid,
+                    filename=item.filename,
+                    original_bytes=item.size_bytes,
+                    compressed_bytes=est_bytes,
+                    saved_bytes=saved,
+                    savings_percent=pct,
+                    duration_sec=42.5,
+                    before_resolution="3840×2160 (4K)",
+                    after_resolution="1920×1080 (HEVC)" if preset != "max_savings" else "1280×720 (HEVC)",
+                    before_codec="H.264 / High-Bitrate",
+                    after_codec="HEVC (hvc1)",
+                    audio_note="Original AAC audio preserved (lossless copy)",
+                    ready=True,
+                    simulated=True,
+                )
+                if verify_before_replace:
+                    self._set(
+                        item.uuid,
+                        state="awaiting_verify",
+                        stage_label="Ready to verify Before vs After (Demo)",
+                        progress=0.88,
+                        compressed_bytes=est_bytes,
+                        saved_bytes=saved,
+                        savings_percent=pct,
+                        simulated=True,
+                        compare=cmp_info,
+                        message="Compare frames & specs below before moving the original to Recently Deleted.",
+                    )
+                    return
+
+                self._set(item.uuid, state="replacing", stage_label="Saving shrunk copy to Apple Photos (demo)...", progress=0.90)
+                time.sleep(0.15)
                 self._set(
                     item.uuid,
                     state="done",
@@ -356,6 +651,7 @@ class VideoShrinkManager:
                     savings_percent=pct,
                     replaced_original=replace_original,
                     simulated=True,
+                    compare=cmp_info,
                     message=(
                         f"Demo simulation: {item.size_bytes / (1024**3):.2f} GB → "
                         f"{est_bytes / (1024**3):.2f} GB (saved {saved / (1024**3):.2f} GB • {pct:.0f}% smaller)."
@@ -417,6 +713,44 @@ class VideoShrinkManager:
 
             saved = orig_bytes - new_bytes
             pct = round((saved / orig_bytes) * 100.0, 1)
+            dur, b_res, b_codec = _probe_video_meta(src_path)
+            _, a_res, a_codec = _probe_video_meta(out_path)
+            cmp_info = ShrinkCompareInfo(
+                uuid=item.uuid,
+                filename=item.filename,
+                original_bytes=orig_bytes,
+                compressed_bytes=new_bytes,
+                saved_bytes=saved,
+                savings_percent=pct,
+                duration_sec=dur,
+                before_resolution=b_res,
+                after_resolution=a_res,
+                before_codec=b_codec,
+                after_codec=a_codec or "HEVC",
+                audio_note="Original audio preserved (-c:a copy)" if use_ffmpeg else "Apple avconvert high-quality audio",
+                ready=True,
+                simulated=False,
+            )
+
+            if verify_before_replace:
+                with self._lock:
+                    self._pending_files[item.uuid] = (item, out_path, src_path)
+                self._set(
+                    item.uuid,
+                    state="awaiting_verify",
+                    stage_label="Ready to verify Before vs After",
+                    progress=0.86,
+                    compressed_bytes=new_bytes,
+                    saved_bytes=saved,
+                    savings_percent=pct,
+                    output_path=str(out_path),
+                    compare=cmp_info,
+                    message=(
+                        f"Compressed to {new_bytes / (1024**2):.1f} MB (saved {pct:.0f}%). "
+                        "Inspect frames below, then confirm replacement."
+                    ),
+                )
+                return
 
             # 3. Replace in Apple Photos via PhotoKit (preserving date, GPS, favorite & albums)
             self._set(
@@ -425,37 +759,11 @@ class VideoShrinkManager:
                 compressed_bytes=new_bytes,
                 saved_bytes=saved,
                 savings_percent=pct,
+                compare=cmp_info,
                 stage_label="Saving shrunk video to Apple Photos (preserving date, location & albums)...",
                 progress=0.86,
             )
-            replaced, note = _replace_video_in_photokit(
-                original_uuid=item.uuid,
-                compressed_path=out_path,
-                item=item,
-                replace_original=replace_original,
-            )
-
-            # Clean up temp shrunk file after verified import
-            try:
-                out_path.unlink(missing_ok=True)
-            except OSError:
-                pass
-
-            self._set(
-                item.uuid,
-                state="done",
-                stage_label="Completed!",
-                progress=1.0,
-                compressed_bytes=new_bytes,
-                saved_bytes=saved,
-                savings_percent=pct,
-                replaced_original=replaced,
-                simulated=False,
-                message=(
-                    f"{orig_bytes / (1024**3):.2f} GB → {new_bytes / (1024**3):.2f} GB "
-                    f"(saved {saved / (1024**3):.2f} GB • {pct:.0f}% smaller). {note}"
-                ),
-            )
+            self._finalize_replace(item, out_path, replace_original, orig_bytes, new_bytes)
         except Exception as exc:
             if out_path is not None and out_path.exists():
                 try:

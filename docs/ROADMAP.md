@@ -100,3 +100,9 @@
 - [x] **Native PyObjC PhotoKit Streaming (`photos_adapter.py`):** Replaced broken `osxphotos.photokit`/`photoscript` imports with `ensure_photokit_authorized()` and `PHAssetResourceManager.writeDataForAssetResource_toFile_...` with live `Downloading from iCloud: X%...` progress, atomic `.part` writes, 30-min timeout, and real error propagation
 - [x] **3 Presets + Live Progress Dialog (`video_shrink_dialog.dart`):** Balanced, High Quality, Max Savings with pre-flight size estimate, safety guard (`< 95%` check), and background status polling
 - [x] **Power Hub Alignment Fix:** Top-aligned `PowerHubView` inside `FScaffold`
+
+## Phase 17 — 1-Click Storage Rescue Suite (Implemented)
+- [x] **Batch Shrink Top Biggest Videos Queue:** Sequential background worker with live progress, skip-on-error safety, and Stop control (`/api/shrink/top-videos`, `/api/shrink/batch/*`)
+- [x] **Live Photo → Sharp Still & Heavy PNG/RAW → HEIC:** Safe metadata/album-preserving PhotoKit replacements with 30-day recovery (`/api/live-photos/shrink-candidates`, `/api/photos/{uuid}/live-to-still-replace`, `/api/photos/heavy-uncompressed`, `/api/photos/{uuid}/convert-heic-replace`)
+- [x] **Auto-Trim Dead Intro/Outro & Old Screen Recordings:** `AVFoundation` luminance detection + safe trim/replace, and 720p HEVC downgrade queue for 90+ day old screen recordings (`/api/photos/{uuid}/detect-dead-segments`, `/api/photos/{uuid}/trim-replace`, `/api/videos/screen-recordings*`)
+- [x] **Smart iCloud Tier Rescue Planner & Before/After Verification:** Zero-regret combined tier rescue plan (`/api/rescue/tier-plan`) + optional `verify_before_replace` frame/spec scrubber in `VideoShrinkDialog` (`shrink-compare*`, `shrink-confirm-replace`, `shrink-discard`)

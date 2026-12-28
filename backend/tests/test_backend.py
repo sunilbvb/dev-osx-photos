@@ -1539,6 +1539,143 @@ class ApiAndCacheTests(unittest.TestCase):
             self.assertGreater(final.saved_bytes, 0)
             self.assertGreater(final.savings_percent, 50.0)
 
+    def test_phase17_storage_rescue_suite_and_verify(self) -> None:
+        import time
+        from backend.storage_rescue import (
+            BatchShrinkStartRequest,
+            SingleReplaceRequest,
+            TierRescueRequest,
+            TrimReplaceRequest,
+        )
+        from backend.video_shrink import ShrinkConfirmRequest, ShrinkReplaceRequest
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "phase17.db"
+            app = create_app(cache_path=db_path)
+            scan_fn = _route_endpoint(app, "/api/scan", "POST")
+            scan_fn(ScanRequest(mode="demo"))
+            cache_direct = LibraryCache(db_path)
+
+            # Inject a PNG screenshot, a screen recording, and ensure a Live Photo exists
+            extra = [
+                PhotoItem(
+                    uuid="DEMO-PNG-1",
+                    filename="Screen_Shot_Heavy.png",
+                    media_type="photo",
+                    date_iso="2024-06-01T10:00:00+00:00",
+                    size_bytes=12_000_000,
+                ),
+                PhotoItem(
+                    uuid="DEMO-SCR-1",
+                    filename="ScreenRecording_Old.mov",
+                    media_type="video",
+                    date_iso="2024-01-10T10:00:00+00:00",
+                    size_bytes=420_000_000,
+                ),
+                PhotoItem(
+                    uuid="DEMO-LIVE-1",
+                    filename="IMG_LIVE_HEAVY.HEIC",
+                    media_type="photo",
+                    date_iso="2025-02-01T10:00:00+00:00",
+                    size_bytes=4_500_000,
+                    is_live_photo=True,
+                    live_video_bytes=6_500_000,
+                ),
+            ]
+            cache_direct.replace_scan(
+                cache_direct.list_photos(bucket="all", limit=200)[0] + extra,
+                source_mode="demo",
+                library_path=None,
+            )
+
+            # 1. Verify-before-replace & Before/After compare frames
+            start_fn = _route_endpoint(app, "/api/photos/{uuid}/shrink-replace", "POST")
+            status_fn = _route_endpoint(app, "/api/photos/{uuid}/shrink-status", "GET")
+            cmp_fn = _route_endpoint(app, "/api/photos/{uuid}/shrink-compare", "GET")
+            frame_fn = _route_endpoint(app, "/api/photos/{uuid}/shrink-compare-frame", "GET")
+            confirm_fn = _route_endpoint(app, "/api/photos/{uuid}/shrink-confirm-replace", "POST")
+
+            start_fn(
+                "DEMO-SCR-1",
+                ShrinkReplaceRequest(preset="balanced", replace_original=True, verify_before_replace=True),
+            )
+            st = status_fn("DEMO-SCR-1")
+            for _ in range(30):
+                if st.state == "awaiting_verify":
+                    break
+                time.sleep(0.05)
+                st = status_fn("DEMO-SCR-1")
+            self.assertEqual(st.state, "awaiting_verify")
+            cmp_info = cmp_fn("DEMO-SCR-1")
+            self.assertTrue(cmp_info.ready)
+            before_jpg = frame_fn("DEMO-SCR-1", side="before", timestamp_sec=1.0)
+            after_jpg = frame_fn("DEMO-SCR-1", side="after", timestamp_sec=1.0)
+            self.assertEqual(before_jpg.media_type, "image/jpeg")
+            self.assertEqual(after_jpg.media_type, "image/jpeg")
+            self.assertGreater(len(before_jpg.body), 500)
+            confirmed = confirm_fn("DEMO-SCR-1", ShrinkConfirmRequest(replace_original=True))
+            self.assertEqual(confirmed.state, "done")
+
+            # 2. Top videos queue & Batch Shrink
+            top_fn = _route_endpoint(app, "/api/shrink/top-videos", "GET")
+            top = top_fn(min_mb=0.0, limit=5)
+            self.assertGreater(top.count, 0)
+
+            b_start = _route_endpoint(app, "/api/shrink/batch/start", "POST")
+            b_status = _route_endpoint(app, "/api/shrink/batch/status", "GET")
+            b_start(BatchShrinkStartRequest(uuids=[top.items[0].uuid], preset="max_savings", replace_original=True))
+            bst = b_status()
+            for _ in range(40):
+                if not bst.running:
+                    break
+                time.sleep(0.1)
+                bst = b_status()
+            self.assertFalse(bst.running)
+            self.assertEqual(bst.succeeded, 1)
+            self.assertGreater(bst.total_saved_bytes, 0)
+
+            # 3. Screen recordings queue
+            scr_fn = _route_endpoint(app, "/api/videos/screen-recordings", "GET")
+            scr = scr_fn(min_age_days=90, limit=10)
+            self.assertGreaterEqual(scr.count, 1)
+
+            # 4. Live Photo -> Still candidate & replace (demo)
+            live_list_fn = _route_endpoint(app, "/api/live-photos/shrink-candidates", "GET")
+            live_rep_fn = _route_endpoint(app, "/api/photos/{uuid}/live-to-still-replace", "POST")
+            lc = live_list_fn(limit=10)
+            self.assertGreaterEqual(lc.count, 1)
+            lr = live_rep_fn("DEMO-LIVE-1", SingleReplaceRequest(replace_original=True))
+            self.assertTrue(lr.simulated)
+            self.assertGreater(lr.saved_bytes, 0)
+
+            # 5. Heavy PNG/RAW -> HEIC candidate & replace (demo)
+            raw_list_fn = _route_endpoint(app, "/api/photos/heavy-uncompressed", "GET")
+            raw_rep_fn = _route_endpoint(app, "/api/photos/{uuid}/convert-heic-replace", "POST")
+            rc = raw_list_fn(min_mb=1.0, limit=10)
+            self.assertGreaterEqual(rc.count, 1)
+            rr = raw_rep_fn("DEMO-PNG-1", SingleReplaceRequest(replace_original=True, quality=85))
+            self.assertTrue(rr.simulated)
+            self.assertGreater(rr.savings_percent, 50.0)
+
+            # 6. Auto-trim dead intro/outro detect & replace (demo)
+            det_fn = _route_endpoint(app, "/api/photos/{uuid}/detect-dead-segments", "POST")
+            trim_rep_fn = _route_endpoint(app, "/api/photos/{uuid}/trim-replace", "POST")
+            det = det_fn("DEMO-SCR-1")
+            self.assertTrue(det.has_dead_segments)
+            tr = trim_rep_fn(
+                "DEMO-SCR-1",
+                TrimReplaceRequest(start_sec=det.suggested_start_sec, end_sec=det.suggested_end_sec, replace_original=True),
+            )
+            self.assertTrue(tr.simulated)
+            self.assertGreater(tr.saved_bytes, 0)
+
+            # 7. Smart iCloud Tier Rescue Plan
+            plan_fn = _route_endpoint(app, "/api/rescue/tier-plan", "POST")
+            plan = plan_fn(TierRescueRequest(target_gb=1.0, include_duplicates=True))
+            self.assertGreaterEqual(len(plan.steps), 4)
+            self.assertGreater(plan.projected_savings_bytes, 0)
+            self.assertIn("zero-regret", plan.summary_text)
+
 
 if __name__ == "__main__":
     unittest.main()

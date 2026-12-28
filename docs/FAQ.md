@@ -153,4 +153,10 @@ Yes. Offloaded videos are streamed straight from iCloud to disk (atomic `.part` 
 Importing `osxphotos.photokit` or `osxphotos.photokit_utils` eagerly loads `photoscript`, which crashes on newer macOS versions with `applescript.ScriptError (-2741)`. Calling Apple's native `PHPhotoLibrary` and `PHAssetResourceManager` directly via PyObjC avoids that crash, enables real-time iCloud download progress callbacks, and surfaces exact Apple error messages if a download or permission fails.
 
 **34. Do I need to install `ffmpeg`?**
-No — the built-in macOS `avconvert` hardware encoder works out of the box. Installing `ffmpeg` (`brew install ffmpeg`) is optional and unlocks lossless `-c:a copy` audio passthrough in **Video Shrink**, **Video Highlight Clipper**, and **1080p MP4 Memories Reels**.
+No — the built-in macOS `avconvert` hardware encoder works out of the box. Installing `ffmpeg` (`brew install ffmpeg`) is optional and unlocks lossless `-c:a copy` audio passthrough in **Video Shrink**, **Auto-Trim Dead Footage**, **Video Highlight Clipper**, and **1080p MP4 Memories Reels**.
+
+**35. Can I visually check the compressed video *before* replacing the giant original?**
+Yes. Inside **1-Click Shrink & Replace**, check **"Verify Before vs After frames & specs before replacing original"**. The dialog will compress first, pause, and display side-by-side Before/After frames with a timestamp scrubber, resolution, codec, audio preservation note, and exact savings before you click **Confirm & Replace Original** (or **Discard & Keep Original**).
+
+**36. How does `Smart iCloud Tier Rescue` save space without deleting memories?**
+In **Workspace → Storage Rescue → iCloud Tier Rescue**, pick your target tier (`50 GB` / `200 GB` / `2 TB`). It builds a zero-regret plan combining HEVC video shrinking, 720p screen recording downgrades, PNG/RAW → HEIC conversion, Live Photo → Still conversion, and verified exact duplicates—keeping every real moment intact.

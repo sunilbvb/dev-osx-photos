@@ -211,12 +211,37 @@ from backend.video_rescue import (
     trim_video_clip,
 )
 from backend.video_shrink import (
+    ShrinkCompareInfo,
+    ShrinkConfirmRequest,
     ShrinkEstimateResponse,
     ShrinkJobStatus,
     ShrinkPreset,
     ShrinkReplaceRequest,
     VideoShrinkManager,
     build_shrink_estimate,
+)
+from backend.storage_rescue import (
+    BatchShrinkManager,
+    BatchShrinkStartRequest,
+    BatchShrinkStatus,
+    DeadSegmentReport,
+    HeavyUncompressedResponse,
+    LiveStillCandidatesResponse,
+    ShrinkQueueResponse,
+    SingleReplaceRequest,
+    SingleReplaceResponse,
+    TierRescuePlanResponse,
+    TierRescueRequest,
+    TrimReplaceRequest,
+    build_icloud_tier_rescue_plan,
+    convert_uncompressed_to_heic_replace,
+    detect_dead_segments,
+    list_heavy_uncompressed,
+    list_live_still_candidates,
+    list_old_screen_recordings,
+    list_top_videos_to_shrink,
+    replace_live_with_still,
+    trim_and_replace_video,
 )
 from backend.photos_adapter import (
     adjust_photo_copy,
@@ -255,6 +280,7 @@ def create_app(
     ensure_phase15_schema(cache)
     indexer = VisualIndexer(cache)
     shrink_manager = VideoShrinkManager(cache)
+    batch_shrink_manager = BatchShrinkManager(cache, shrink_manager)
 
     app = FastAPI(
         title="dev-osx-photos API",
@@ -1814,11 +1840,178 @@ def create_app(
             item,
             preset=request.preset,
             replace_original=request.replace_original,
+            verify_before_replace=request.verify_before_replace,
         )
 
     @app.get("/api/photos/{uuid}/shrink-status", response_model=ShrinkJobStatus)
     def video_shrink_status(uuid: str) -> ShrinkJobStatus:
         return shrink_manager.get_status(uuid)
+
+    @app.post("/api/photos/{uuid}/shrink-confirm-replace", response_model=ShrinkJobStatus)
+    def video_shrink_confirm(uuid: str, request: ShrinkConfirmRequest) -> ShrinkJobStatus:
+        try:
+            return shrink_manager.confirm_replace(uuid, replace_original=request.replace_original)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/photos/{uuid}/shrink-discard", response_model=ShrinkJobStatus)
+    def video_shrink_discard(uuid: str) -> ShrinkJobStatus:
+        return shrink_manager.discard_pending(uuid)
+
+    @app.get("/api/photos/{uuid}/shrink-compare", response_model=ShrinkCompareInfo)
+    def video_shrink_compare(uuid: str) -> ShrinkCompareInfo:
+        info = shrink_manager.get_compare_info(uuid)
+        if info is None:
+            raise HTTPException(status_code=404, detail="No compressed video comparison ready for this item.")
+        return info
+
+    @app.get("/api/photos/{uuid}/shrink-compare-frame")
+    def video_shrink_compare_frame(
+        uuid: str,
+        side: str = Query(default="before"),
+        timestamp_sec: float = Query(default=1.0, ge=0.0),
+    ) -> Response:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        if side not in {"before", "after"}:
+            raise HTTPException(status_code=400, detail="side must be 'before' or 'after'.")
+        try:
+            jpg = shrink_manager.get_compare_frame(item, side, timestamp_sec=timestamp_sec)  # type: ignore[arg-type]
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        return Response(content=jpg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    # --- Phase 17: 1-Click Storage Rescue Suite ---
+
+    @app.get("/api/shrink/top-videos", response_model=ShrinkQueueResponse)
+    def shrink_top_videos(
+        min_mb: float = Query(default=100.0, ge=0.0),
+        limit: int = Query(default=10, ge=1, le=50),
+    ) -> ShrinkQueueResponse:
+        return list_top_videos_to_shrink(cache, min_mb=min_mb, limit=limit)
+
+    @app.post("/api/shrink/batch/start", response_model=BatchShrinkStatus)
+    def shrink_batch_start(request: BatchShrinkStartRequest) -> BatchShrinkStatus:
+        return batch_shrink_manager.start(
+            request.uuids,
+            preset=request.preset,
+            replace_original=request.replace_original,
+        )
+
+    @app.get("/api/shrink/batch/status", response_model=BatchShrinkStatus)
+    def shrink_batch_status() -> BatchShrinkStatus:
+        return batch_shrink_manager.get_status()
+
+    @app.post("/api/shrink/batch/stop", response_model=BatchShrinkStatus)
+    def shrink_batch_stop() -> BatchShrinkStatus:
+        return batch_shrink_manager.stop()
+
+    @app.get("/api/videos/screen-recordings", response_model=ShrinkQueueResponse)
+    def old_screen_recordings(
+        min_age_days: int = Query(default=90, ge=0, le=3650),
+        limit: int = Query(default=30, ge=1, le=100),
+    ) -> ShrinkQueueResponse:
+        return list_old_screen_recordings(cache, min_age_days=min_age_days, limit=limit)
+
+    @app.post("/api/videos/screen-recordings/batch-shrink", response_model=BatchShrinkStatus)
+    def batch_shrink_screen_recordings(
+        min_age_days: int = Query(default=90, ge=0, le=3650),
+        limit: int = Query(default=30, ge=1, le=100),
+        replace_original: bool = Query(default=True),
+    ) -> BatchShrinkStatus:
+        q = list_old_screen_recordings(cache, min_age_days=min_age_days, limit=limit)
+        return batch_shrink_manager.start(
+            [x.uuid for x in q.items],
+            preset="max_savings",
+            replace_original=replace_original,
+        )
+
+    @app.get("/api/live-photos/shrink-candidates", response_model=LiveStillCandidatesResponse)
+    def live_shrink_candidates(limit: int = Query(default=30, ge=1, le=100)) -> LiveStillCandidatesResponse:
+        return list_live_still_candidates(cache, limit=limit)
+
+    @app.post("/api/photos/{uuid}/live-to-still-replace", response_model=SingleReplaceResponse)
+    def live_to_still_replace_route(uuid: str, request: SingleReplaceRequest) -> SingleReplaceResponse:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        try:
+            return replace_live_with_still(
+                item,
+                source_mode=cache.get_source_mode(),
+                replace_original=request.replace_original,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @app.get("/api/photos/heavy-uncompressed", response_model=HeavyUncompressedResponse)
+    def heavy_uncompressed(
+        min_mb: float = Query(default=3.0, ge=0.0),
+        limit: int = Query(default=30, ge=1, le=100),
+    ) -> HeavyUncompressedResponse:
+        return list_heavy_uncompressed(cache, min_mb=min_mb, limit=limit)
+
+    @app.post("/api/photos/{uuid}/convert-heic-replace", response_model=SingleReplaceResponse)
+    def convert_heic_replace_route(uuid: str, request: SingleReplaceRequest) -> SingleReplaceResponse:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        try:
+            return convert_uncompressed_to_heic_replace(
+                item,
+                source_mode=cache.get_source_mode(),
+                quality=request.quality,
+                replace_original=request.replace_original,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @app.post("/api/photos/{uuid}/detect-dead-segments", response_model=DeadSegmentReport)
+    def detect_dead_segments_route(uuid: str) -> DeadSegmentReport:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        try:
+            return detect_dead_segments(item, source_mode=cache.get_source_mode())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @app.post("/api/photos/{uuid}/trim-replace", response_model=SingleReplaceResponse)
+    def trim_replace_route(uuid: str, request: TrimReplaceRequest) -> SingleReplaceResponse:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        try:
+            return trim_and_replace_video(
+                item,
+                source_mode=cache.get_source_mode(),
+                start_sec=request.start_sec,
+                end_sec=request.end_sec,
+                replace_original=request.replace_original,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @app.post("/api/rescue/tier-plan", response_model=TierRescuePlanResponse)
+    def icloud_tier_rescue_plan(request: TierRescueRequest) -> TierRescuePlanResponse:
+        return build_icloud_tier_rescue_plan(
+            cache,
+            target_gb=request.target_gb,
+            include_duplicates=request.include_duplicates,
+        )
 
     @app.post("/api/memories/story", response_model=MemoryStoryResponse)
     def create_memory_story(request: MemoryStoryRequest) -> MemoryStoryResponse:

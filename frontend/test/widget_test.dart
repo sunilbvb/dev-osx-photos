@@ -20,6 +20,7 @@ import 'package:dev_osx_photos/widgets/power_hub_view.dart';
 import 'package:dev_osx_photos/widgets/quick_clean_view.dart';
 import 'package:dev_osx_photos/widgets/skeleton_grid.dart';
 import 'package:dev_osx_photos/widgets/slideshow_dialog.dart';
+import 'package:dev_osx_photos/widgets/storage_rescue_view.dart';
 import 'package:dev_osx_photos/widgets/studio_view.dart';
 import 'package:dev_osx_photos/widgets/trash_review_dialog.dart';
 import 'package:dev_osx_photos/widgets/upload_photos_view.dart';
@@ -1050,5 +1051,27 @@ void main() {
     expect(find.text('High Quality'), findsOneWidget);
     expect(find.text('Max Savings'), findsOneWidget);
     expect(find.text('Shrink & Replace Now'), findsOneWidget);
+    expect(find.text('Detect Dead Footage'), findsOneWidget);
+  });
+
+  testWidgets('StorageRescueView renders all Phase 17 tabs cleanly', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: const FScaffold(
+          child: StorageRescueView(api: PhotosApiClient()),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('1-Click Storage Rescue Suite'), findsOneWidget);
+    expect(find.text('iCloud Tier Rescue'), findsOneWidget);
+    expect(find.text('Batch Shrink Videos'), findsOneWidget);
+    expect(find.text('Old Screen Recordings'), findsOneWidget);
+    expect(find.text('Live → Still'), findsOneWidget);
+    expect(find.text('PNG / RAW → HEIC'), findsOneWidget);
   });
 }

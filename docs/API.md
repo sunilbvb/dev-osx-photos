@@ -1,6 +1,6 @@
 # REST API Reference (`docs/API.md`)
 
-Complete reference for all **125 REST endpoints** exposed by the **dev-osx-photos** FastAPI backend (`backend/src/backend/app.py`), covering Phases 1–16.
+Complete reference for all **142 REST endpoints** exposed by the **dev-osx-photos** FastAPI backend (`backend/src/backend/app.py`), covering Phases 1–17.
 
 - **Base URL:** `http://127.0.0.1:8000` (same-origin `/api/...` when built web UI is served by FastAPI)
 - **Interactive OpenAPI / Swagger UI:** `http://127.0.0.1:8000/docs`
@@ -656,4 +656,23 @@ Safely clears selected local cache directories (never touches Apple Photos).
 - **Response (`200 OK`):** `ShrinkJobStatus` (`state`: `"queued" | "downloading" | "compressing" | "replacing" | "done" | "error"`)
 
 ### `GET /api/photos/{uuid}/shrink-status`
-- **Response (`200 OK`):** Live `ShrinkJobStatus` with `progress` (`0.08–0.48` streams real `Downloading from iCloud: X%...` updates from native `PHAssetResourceManager`), `stage_label`, `original_bytes`, `compressed_bytes`, `saved_bytes`, `savings_percent`, `replaced_original`, `simulated`, and `message`. On failure (`state: "error"`), returns the exact underlying permission, timeout, or Apple `NSError` message rather than a generic fallback.
+- **Response (`200 OK`):** Live `ShrinkJobStatus` with `progress` (`0.08–0.48` streams real `Downloading from iCloud: X%...` updates from native `PHAssetResourceManager`), `stage_label`, `original_bytes`, `compressed_bytes`, `saved_bytes`, `savings_percent`, `replaced_original`, `simulated`, `compare`, and `message`. On failure (`state: "error"`), returns the exact underlying permission, timeout, or Apple `NSError` message rather than a generic fallback.
+
+### Before vs After Shrink Verification
+- `POST /api/photos/{uuid}/shrink-replace` accepts `verify_before_replace: true` to pause at `state: "awaiting_verify"`.
+- `GET /api/photos/{uuid}/shrink-compare` — returns `ShrinkCompareInfo` (sizes, savings %, duration, resolution/codec before & after, audio preservation note).
+- `GET /api/photos/{uuid}/shrink-compare-frame?side=before|after&timestamp_sec=1.0` — returns upright JPEG frame preview (`no-store`).
+- `POST /api/photos/{uuid}/shrink-confirm-replace` (`{ "replace_original": true }`) — commits replacement into Apple Photos.
+- `POST /api/photos/{uuid}/shrink-discard` — discards temp compressed preview without touching the original.
+
+---
+
+## Phase 17 Endpoints (1-Click Storage Rescue Suite: 13 New Routes)
+
+- `GET /api/shrink/top-videos?min_mb=100&limit=10` — ranked biggest video candidates with estimated HEVC savings.
+- `POST /api/shrink/batch/start` (`{ "uuids": [...], "preset": "balanced", "replace_original": true }`) / `GET /api/shrink/batch/status` / `POST /api/shrink/batch/stop` — sequential background batch shrink queue.
+- `GET /api/videos/screen-recordings?min_age_days=90&limit=30` & `POST /api/videos/screen-recordings/batch-shrink` — detect & downgrade old screen recordings to 720p HEVC.
+- `GET /api/live-photos/shrink-candidates?limit=30` & `POST /api/photos/{uuid}/live-to-still-replace` — safely replace heavy Live Photos with sharp still frames.
+- `GET /api/photos/heavy-uncompressed?min_mb=3&limit=30` & `POST /api/photos/{uuid}/convert-heic-replace` (`{ "quality": 85, "replace_original": true }`) — convert heavy PNG/TIFF/BMP/RAW photos to HEIC (`sips`).
+- `POST /api/photos/{uuid}/detect-dead-segments` & `POST /api/photos/{uuid}/trim-replace` (`{ "start_sec": 4.5, "end_sec": 42.0, "replace_original": true }`) — detect dark/pocket intro & outro footage and trim safely.
+- `POST /api/rescue/tier-plan` (`{ "target_gb": 50, "include_duplicates": true }`) — unified zero-regret iCloud tier rescue plan across all categories.

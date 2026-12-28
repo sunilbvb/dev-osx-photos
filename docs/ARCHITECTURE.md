@@ -43,7 +43,8 @@
 | `clustering.py` | Apple Vision feature-print & dHash photo clustering plus duplicate video detection. |
 | `memories.py` | Face-centered status crops (`9:16`/`1:1`/`4:5`), face avatar crops, collages, event packs, and `Then vs Now`. |
 | `video_rescue.py` | `AVFoundation` 6-frame storyboards (with full-frame iCloud poster fallback), 720p H.264 MP4 proxy cache, 1080p HEVC shrink, and `ffmpeg` clip trimmer. |
-| `video_shrink.py` | 1-Click Smart Video Shrink & Replace pipeline: live-progress iCloud download via `PHAssetResourceManager`, `ffmpeg` H.265 (`-c:a copy`) or Apple Silicon `avconvert` HEVC compression, `< 95%` zero-regret guard, metadata/album preservation, and safe replacement into *Recently Deleted*. |
+| `video_shrink.py` | 1-Click Smart Video Shrink & Replace pipeline: live-progress iCloud download via `PHAssetResourceManager`, `ffmpeg` H.265 (`-c:a copy`) or Apple Silicon `avconvert` HEVC compression, optional `verify_before_replace` Before/After frame & spec comparison, `< 95%` zero-regret guard, metadata/album preservation, and safe replacement into *Recently Deleted*. |
+| `storage_rescue.py` | Phase 17 Storage Rescue Suite: `BatchShrinkManager` sequential queue, old screen recordings detector, Live Photo → Still safe replace, heavy PNG/RAW → HEIC converter (`sips`), dead intro/outro frame detector & trimmer, and iCloud Tier Rescue Planner. |
 | `phase15.py` | Year Wrapped PNG, Cloud Backup Hub & Drift Detector, Auto-Organize Plan, Custom Rules Builder, Receipt Expense Extractor, Family Photo Pack, 14-Day Quarantine, Exact Duplicates, Heavy Live Photos, Mood Search, Memories MP4 Reel, Ask One Photo, and Screenshot Redaction. |
 | `trips.py` | Chronological + GPS/place trip clustering. |
 | `nl_search.py` | Natural-language query parser over expressions, lighting, people, albums, dates, situations, and OCR text. |
@@ -83,7 +84,8 @@
 | `GET` | `/api/photos/{uuid}/storyboard` | 6-frame storyboard or full-frame centered iCloud poster. |
 | `GET` | `/api/photos/{uuid}/video` / `/api/photos/{uuid}/video-proxy` | Original video stream or cached 720p H.264 MP4 proxy. |
 | `POST` | `/api/photos/{uuid}/rescue` / `/api/photos/{uuid}/trim` | Archive/compress 1080p HEVC or trim 1–60s highlight clip. |
-| `GET` / `POST` | `/api/photos/{uuid}/shrink-estimate`, `shrink-replace`, `shrink-status` | 1-Click Video Shrink estimate, async download→compress→replace job, and live progress polling. |
+| `GET` / `POST` | `/api/photos/{uuid}/shrink-estimate`, `shrink-replace`, `shrink-status`, `shrink-confirm-replace`, `shrink-discard`, `shrink-compare`, `shrink-compare-frame` | 1-Click Video Shrink estimate, async download→compress→replace job, live progress, and Before/After frame verification. |
+| `GET` / `POST` | `/api/shrink/top-videos`, `/api/shrink/batch/start`, `status`, `stop`, `/api/videos/screen-recordings`, `batch-shrink`, `/api/live-photos/shrink-candidates`, `/api/photos/{uuid}/live-to-still-replace`, `/api/photos/heavy-uncompressed`, `/api/photos/{uuid}/convert-heic-replace`, `/api/photos/{uuid}/detect-dead-segments`, `/api/photos/{uuid}/trim-replace`, `/api/rescue/tier-plan` | Phase 17 1-Click Storage Rescue Suite (batch shrink, screen recs, Live→Still, PNG/RAW→HEIC, auto-trim, tier planner). |
 | `POST` | `/api/photos/{uuid}/export-still` | Safe Live Photo still frame export. |
 | `POST` | `/api/photos/{uuid}/adjust` | Non-destructive rotate / auto-enhance / straighten saved to a JPEG copy. |
 | `GET` / `POST` | `/api/photos/{uuid}/frame` / `grab-frame` | Video frame preview & high-res JPEG still extractor. |
@@ -142,5 +144,6 @@
 | `analytics_goal_view.dart` | Visual Indexer card, Disk Usage Breakdown, Cleanup Rules Dry-Run, Screenshot Categories, Recipes, Goal Mode, Timeline, Trips, Audit Log. |
 | `clusters_view.dart` | Duplicate photo & video cluster cards with AI Pick & Trash Extras. |
 | `command_palette_dialog.dart` / `shortcuts_dialog.dart` | `⌘K` quick launcher & `?` cheat sheet. |
-| `video_shrink_dialog.dart` | 1-Click Smart Video Shrink & Replace dialog with 3 presets, size estimates, live iCloud download/compression progress, and safe replace toggle. |
+| `video_shrink_dialog.dart` | 1-Click Smart Video Shrink & Replace dialog with 3 presets, optional Before vs After frame/spec verification scrubber, auto-trim dead intro/outro detector, live iCloud download/compression progress, and safe replace toggle. |
+| `storage_rescue_view.dart` | Phase 17 1-Click Storage Rescue Suite (iCloud Tier Rescue planner, Batch Shrink Videos queue, Old Screen Recordings downgrade, Live → Still, PNG/RAW → HEIC). |
 | `power_hub_view.dart` | Phase 15 Power Hub (Year Wrapped PNG, Cloud Backup, Auto-Organize, Custom Rules, Receipt Expenses, Quarantine, Exact Duplicates, Heavy Live Photos, Mood Search, Reels). |

@@ -890,15 +890,129 @@ class PhotosApiClient {
     required String uuid,
     String preset = 'balanced',
     bool replaceOriginal = true,
+    bool verifyBeforeReplace = false,
   }) =>
       _requestJson(
         'POST',
         '/api/photos/$uuid/shrink-replace',
-        body: {'preset': preset, 'replace_original': replaceOriginal},
+        body: {
+          'preset': preset,
+          'replace_original': replaceOriginal,
+          'verify_before_replace': verifyBeforeReplace,
+        },
       );
 
   Future<Map<String, dynamic>> getVideoShrinkStatus(String uuid) =>
       _requestJson('GET', '/api/photos/$uuid/shrink-status');
+
+  Future<Map<String, dynamic>> confirmVideoShrinkReplace(
+    String uuid, {
+    bool replaceOriginal = true,
+  }) =>
+      _requestJson(
+        'POST',
+        '/api/photos/$uuid/shrink-confirm-replace',
+        body: {'replace_original': replaceOriginal},
+      );
+
+  Future<Map<String, dynamic>> discardVideoShrink(String uuid) =>
+      _requestJson('POST', '/api/photos/$uuid/shrink-discard');
+
+  Future<Map<String, dynamic>> getVideoShrinkCompare(String uuid) =>
+      _requestJson('GET', '/api/photos/$uuid/shrink-compare');
+
+  String videoShrinkCompareFrameUrl(
+    String uuid, {
+    required String side,
+    double timestampSec = 1.0,
+    int cacheBust = 0,
+  }) =>
+      '$baseUrl/api/photos/$uuid/shrink-compare-frame?side=$side&timestamp_sec=${timestampSec.toStringAsFixed(1)}&v=$cacheBust';
+
+  Future<Map<String, dynamic>> getTopVideosToShrink({double minMb = 100, int limit = 10}) =>
+      _requestJson('GET', '/api/shrink/top-videos?min_mb=$minMb&limit=$limit');
+
+  Future<Map<String, dynamic>> startBatchShrink({
+    required List<String> uuids,
+    String preset = 'balanced',
+    bool replaceOriginal = true,
+  }) =>
+      _requestJson(
+        'POST',
+        '/api/shrink/batch/start',
+        body: {'uuids': uuids, 'preset': preset, 'replace_original': replaceOriginal},
+      );
+
+  Future<Map<String, dynamic>> getBatchShrinkStatus() =>
+      _requestJson('GET', '/api/shrink/batch/status');
+
+  Future<Map<String, dynamic>> stopBatchShrink() =>
+      _requestJson('POST', '/api/shrink/batch/stop');
+
+  Future<Map<String, dynamic>> getOldScreenRecordings({int minAgeDays = 90, int limit = 30}) =>
+      _requestJson('GET', '/api/videos/screen-recordings?min_age_days=$minAgeDays&limit=$limit');
+
+  Future<Map<String, dynamic>> startBatchShrinkScreenRecordings({
+    int minAgeDays = 90,
+    int limit = 30,
+    bool replaceOriginal = true,
+  }) =>
+      _requestJson(
+        'POST',
+        '/api/videos/screen-recordings/batch-shrink?min_age_days=$minAgeDays&limit=$limit&replace_original=$replaceOriginal',
+      );
+
+  Future<Map<String, dynamic>> getLiveShrinkCandidates({int limit = 30}) =>
+      _requestJson('GET', '/api/live-photos/shrink-candidates?limit=$limit');
+
+  Future<Map<String, dynamic>> replaceLiveWithStill(
+    String uuid, {
+    bool replaceOriginal = true,
+  }) =>
+      _requestJson(
+        'POST',
+        '/api/photos/$uuid/live-to-still-replace',
+        body: {'replace_original': replaceOriginal},
+      );
+
+  Future<Map<String, dynamic>> getHeavyUncompressed({double minMb = 3.0, int limit = 30}) =>
+      _requestJson('GET', '/api/photos/heavy-uncompressed?min_mb=$minMb&limit=$limit');
+
+  Future<Map<String, dynamic>> convertUncompressedToHeic(
+    String uuid, {
+    int quality = 85,
+    bool replaceOriginal = true,
+  }) =>
+      _requestJson(
+        'POST',
+        '/api/photos/$uuid/convert-heic-replace',
+        body: {'quality': quality, 'replace_original': replaceOriginal},
+      );
+
+  Future<Map<String, dynamic>> detectDeadSegments(String uuid) =>
+      _requestJson('POST', '/api/photos/$uuid/detect-dead-segments');
+
+  Future<Map<String, dynamic>> trimAndReplaceVideo(
+    String uuid, {
+    required double startSec,
+    required double endSec,
+    bool replaceOriginal = true,
+  }) =>
+      _requestJson(
+        'POST',
+        '/api/photos/$uuid/trim-replace',
+        body: {'start_sec': startSec, 'end_sec': endSec, 'replace_original': replaceOriginal},
+      );
+
+  Future<Map<String, dynamic>> getTierRescuePlan({
+    double targetGb = 50.0,
+    bool includeDuplicates = true,
+  }) =>
+      _requestJson(
+        'POST',
+        '/api/rescue/tier-plan',
+        body: {'target_gb': targetGb, 'include_duplicates': includeDuplicates},
+      );
 
   Future<String> savePhotoNote({required String uuid, required String note}) async {
     final json = await _requestJson(

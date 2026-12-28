@@ -21,6 +21,7 @@ import '../widgets/people_faces_view.dart';
 import '../widgets/photo_card.dart';
 import '../widgets/photo_detail_dialog.dart';
 import '../widgets/power_hub_view.dart';
+import '../widgets/storage_rescue_view.dart';
 import '../widgets/quick_clean_view.dart';
 import '../widgets/shortcuts_dialog.dart';
 import '../widgets/skeleton_grid.dart';
@@ -2392,6 +2393,12 @@ class _DashboardPageState extends State<DashboardPage> {
               onPress: () => _switchSection('power_hub'),
             ),
             FSidebarItem(
+              icon: const Icon(Icons.bolt),
+              label: const Text('Storage Rescue'),
+              selected: _activeSection == 'storage_rescue',
+              onPress: () => _switchSection('storage_rescue'),
+            ),
+            FSidebarItem(
               icon: const Icon(FLucideIcons.folder),
               label: const Text('Switch Library'),
               onPress: _openLibrarySwitcher,
@@ -2662,6 +2669,7 @@ class _DashboardPageState extends State<DashboardPage> {
       'discover' => 'Discover, Vault & Backup',
       'studio' => 'Studio, Stories & Smart Tools',
       'power_hub' => 'Next-Gen Photo OS (Phase 15)',
+      'storage_rescue' => '1-Click Storage Rescue Suite',
       'people' => 'People & Faces Gallery',
       'map' => 'World Map',
       'easy' => 'Easy Wins & Library Health',
@@ -2955,6 +2963,14 @@ class _DashboardPageState extends State<DashboardPage> {
           _fetchBestPhotos(name);
         },
         onOpenInPhotos: _openInPhotos,
+      );
+    }
+
+    if (_activeSection == 'storage_rescue') {
+      return StorageRescueView(
+        api: _api,
+        onLibraryChanged: _fetchPhotos,
+        onBatchTriage: _setBatchTriage,
       );
     }
 

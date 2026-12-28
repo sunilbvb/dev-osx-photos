@@ -34,7 +34,9 @@ Recorded in **Demo Mode** (synthetic library — zero personal photos):
 
 ---
 
-## Highlights (Phases 1–16)
+## Highlights (Phases 1–17)
+
+- **1-Click Storage Rescue Suite (Phase 17):** **iCloud Tier Rescue Planner** (zero-regret plan to stay under `50 GB` / `200 GB` / `2 TB`), **Batch Shrink Top Biggest Videos** queue with live progress & stop control, **Old Screen Recordings Downgrade** (720p HEVC), **Live Photo → Sharp Still** safe replace, **Heavy PNG / RAW → HEIC** conversion, **Auto-Trim Dead Intro/Outro & Pocket Footage**, and **Before vs After Frame & Spec Verification** inside `VideoShrinkDialog`.
 
 - **1-Click Smart Video Shrink & Replace in iCloud (Phase 16):** Shrink giant multi-GB iPhone/iCloud videos (e.g., `5.73 GB` → `~0.8–1.6 GB`) in one click. Streams offloaded originals directly via native PyObjC **`PHAssetResourceManager`** with live download progress (`Downloading from iCloud: X%...`), compresses with **`ffmpeg` H.265 (`-c:a copy`)** or native **Apple Silicon `avconvert` HEVC**, preserves `creationDate`, GPS, Favorite, and album memberships, and safely moves the giant original to *Recently Deleted* (30-day recovery) with a zero-regret `< 95%` size guard.
 
@@ -69,7 +71,8 @@ FastAPI Backend (backend/src/backend/)
   ├── indexer.py         ── Daemon-threaded background visual indexer with live progress & ETA
   ├── memories.py        ── Face-centered status crops, face avatars, collages, event packs & Then-vs-Now
   ├── video_rescue.py    ── AVFoundation storyboards, 720p H.264 proxy cache, 1080p HEVC shrink & trimmer
-  ├── video_shrink.py    ── 1-Click iCloud video shrink & safe replace pipeline (ffmpeg/avconvert + PhotoKit)
+  ├── video_shrink.py    ── 1-Click iCloud video shrink, Before/After frame verification & safe replace pipeline
+  ├── storage_rescue.py  ── Phase 17 Storage Rescue Suite (batch shrink, screen recs, Live→Still, PNG/RAW→HEIC, auto-trim, tier planner)
   ├── phase15.py         ── Wrapped PNG, Cloud Backup Hub, Auto-Organize, Custom Rules, Quarantine & Mood Search
   ├── trips.py           ── Chronological & GPS/place trip clustering
   └── nl_search.py       ── Natural-language filter & visual tag parser
@@ -141,11 +144,11 @@ PYTHONPATH=src .venv/bin/python -m backend --digest --mode auto --notify
 ## Testing
 
 ```bash
-# Backend unit tests (29 tests)
+# Backend unit tests (30 tests)
 cd backend
 PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
 
-# Frontend analysis & widget tests (17 tests)
+# Frontend analysis & widget tests (18 tests)
 cd frontend
 flutter analyze
 flutter test
@@ -154,11 +157,11 @@ flutter test
 ---
 
 ## Documentation
-- **[docs/FEATURES.md](docs/FEATURES.md)** — Complete list of every feature and how it works (Phases 1–16)
-- **[docs/API.md](docs/API.md)** — Complete REST API reference (**125 endpoints**, headers, request & response payloads)
-- **[docs/FAQ.md](docs/FAQ.md)** — Common questions & answers (privacy, iOS sync, popups, Video Shrink, native PhotoKit streaming, Album Suggestions, permissions)
+- **[docs/FEATURES.md](docs/FEATURES.md)** — Complete list of every feature and how it works (Phases 1–17)
+- **[docs/API.md](docs/API.md)** — Complete REST API reference (**142 endpoints**, headers, request & response payloads)
+- **[docs/FAQ.md](docs/FAQ.md)** — Common questions & answers (privacy, iOS sync, popups, Video Shrink, Storage Rescue, native PhotoKit streaming, Album Suggestions, permissions)
 - **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — System design, modules, SQLite schema, and REST API catalog
-- **[docs/ROADMAP.md](docs/ROADMAP.md)** — Phases 1–16 implementation history
+- **[docs/ROADMAP.md](docs/ROADMAP.md)** — Phases 1–17 implementation history
 - **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)** — Docker, Compose, Caddy & macOS `launchd`
 
 ---
