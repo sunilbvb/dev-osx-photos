@@ -210,6 +210,14 @@ from backend.video_rescue import (
     save_video_frame_jpeg,
     trim_video_clip,
 )
+from backend.video_shrink import (
+    ShrinkEstimateResponse,
+    ShrinkJobStatus,
+    ShrinkPreset,
+    ShrinkReplaceRequest,
+    VideoShrinkManager,
+    build_shrink_estimate,
+)
 from backend.photos_adapter import (
     adjust_photo_copy,
     delete_uuids_from_photos,
@@ -246,6 +254,7 @@ def create_app(
     cache = LibraryCache(db_path)
     ensure_phase15_schema(cache)
     indexer = VisualIndexer(cache)
+    shrink_manager = VideoShrinkManager(cache)
 
     app = FastAPI(
         title="dev-osx-photos API",
@@ -1782,6 +1791,34 @@ def create_app(
     @app.post("/api/cloud-backup/run", response_model=CloudBackupRunResponse)
     def cloud_backup_run(request: CloudBackupRequest) -> CloudBackupRunResponse:
         return run_cloud_backup(cache, request)
+
+    # --- 1-Click Smart Video Shrink & Replace in iCloud ---
+
+    @app.get("/api/photos/{uuid}/shrink-estimate", response_model=ShrinkEstimateResponse)
+    def video_shrink_estimate(uuid: str, preset: ShrinkPreset = Query(default="balanced")) -> ShrinkEstimateResponse:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        if item.media_type != "video":
+            raise HTTPException(status_code=400, detail="Only video items can be shrunk.")
+        return build_shrink_estimate(item, cache.get_source_mode(), preset)
+
+    @app.post("/api/photos/{uuid}/shrink-replace", response_model=ShrinkJobStatus)
+    def video_shrink_start(uuid: str, request: ShrinkReplaceRequest) -> ShrinkJobStatus:
+        item = cache.get_photo(uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        if item.media_type != "video":
+            raise HTTPException(status_code=400, detail="Only video items can be shrunk.")
+        return shrink_manager.start(
+            item,
+            preset=request.preset,
+            replace_original=request.replace_original,
+        )
+
+    @app.get("/api/photos/{uuid}/shrink-status", response_model=ShrinkJobStatus)
+    def video_shrink_status(uuid: str) -> ShrinkJobStatus:
+        return shrink_manager.get_status(uuid)
 
     @app.post("/api/memories/story", response_model=MemoryStoryResponse)
     def create_memory_story(request: MemoryStoryRequest) -> MemoryStoryResponse:

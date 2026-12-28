@@ -1503,6 +1503,42 @@ class ApiAndCacheTests(unittest.TestCase):
             ao = ao_fn()
             self.assertGreaterEqual(ao.proposed_albums, 1)
 
+    def test_video_shrink_estimate_and_async_replace_demo(self) -> None:
+        import time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "shrink.db"
+            app = create_app(cache_path=db_path)
+            scan_fn = _route_endpoint(app, "/api/scan", "POST")
+            scan_fn(ScanRequest(mode="demo"))
+            cache_direct = LibraryCache(db_path)
+            vids, _ = cache_direct.list_photos(bucket="all", media_type="video", limit=5)
+            self.assertGreater(len(vids), 0)
+            vid = vids[0]
+
+            est_fn = _route_endpoint(app, "/api/photos/{uuid}/shrink-estimate", "GET")
+            start_fn = _route_endpoint(app, "/api/photos/{uuid}/shrink-replace", "POST")
+            status_fn = _route_endpoint(app, "/api/photos/{uuid}/shrink-status", "GET")
+
+            est = est_fn(vid.uuid, preset="balanced")
+            self.assertEqual(est.engine, "demo")
+            self.assertLess(est.estimated_max_bytes, est.original_bytes)
+
+            from backend.video_shrink import ShrinkReplaceRequest
+            job = start_fn(vid.uuid, ShrinkReplaceRequest(preset="balanced", replace_original=True))
+            self.assertIn(job.state, {"queued", "downloading", "compressing", "replacing", "done"})
+
+            final = job
+            for _ in range(30):
+                time.sleep(0.1)
+                final = status_fn(vid.uuid)
+                if final.state in {"done", "error"}:
+                    break
+            self.assertEqual(final.state, "done")
+            self.assertTrue(final.simulated)
+            self.assertGreater(final.saved_bytes, 0)
+            self.assertGreater(final.savings_percent, 50.0)
+
 
 if __name__ == "__main__":
     unittest.main()

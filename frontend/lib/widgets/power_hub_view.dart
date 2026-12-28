@@ -127,8 +127,10 @@ class _PowerHubViewState extends State<PowerHubView> {
     final colors = context.theme.colors;
     final typography = context.theme.typography;
 
-    return SingleChildScrollView(
-      child: Column(
+    return Align(
+      alignment: Alignment.topCenter,
+      child: SingleChildScrollView(
+        child: Column(
         crossAxisAlignment: .stretch,
         spacing: 14,
         children: [
@@ -194,6 +196,7 @@ class _PowerHubViewState extends State<PowerHubView> {
               _ => _buildMood(context),
             },
         ],
+      ),
       ),
     );
   }

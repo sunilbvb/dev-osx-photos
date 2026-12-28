@@ -94,3 +94,8 @@
 - [x] **Receipt Expense Extractor (CSV) & Sensitive Screenshot Redaction** (`/api/receipts/expenses*`, `/api/photos/{uuid}/redact`)
 - [x] **14-Day Quarantine, Exact Duplicates & Heavy Live Photos** (`/api/quarantine*`, `/api/duplicates/exact`, `/api/live-photos/heavy`)
 - [x] **Family Pack (Zero-Duplicate), Memories MP4 Reel, Ask One Photo, Mood Search & Library Switcher**
+
+## Phase 16 — 1-Click Smart Video Shrink & Replace in iCloud (Implemented)
+- [x] **1-Click Pipeline (`video_shrink.py`):** Auto-downloads offloaded iCloud video, compresses with `ffmpeg` H.265 (`-c:a copy`) or native Apple Silicon `avconvert` HEVC, preserves `creationDate`, GPS `location`, `favorite`, and album memberships, and safely replaces original into *Recently Deleted* (30-day recovery)
+- [x] **3 Presets + Live Progress Dialog (`video_shrink_dialog.dart`):** Balanced, High Quality, Max Savings with pre-flight size estimate, safety guard (`< 95%` check), and background status polling
+- [x] **Power Hub Alignment Fix:** Top-aligned `PowerHubView` inside `FScaffold`

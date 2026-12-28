@@ -31,6 +31,7 @@ import '../widgets/studio_view.dart';
 import '../widgets/thresholds_dialog.dart';
 import '../widgets/trash_review_dialog.dart';
 import '../widgets/upload_photos_view.dart';
+import '../widgets/video_shrink_dialog.dart';
 import '../widgets/world_map_view.dart';
 
 class DashboardPage extends StatefulWidget {
@@ -1112,6 +1113,16 @@ class _DashboardPageState extends State<DashboardPage> {
         },
         onQuarantinePhoto: (uuid) async {
           await _api.addToQuarantine([uuid], days: 14, reason: 'Moved from viewer');
+        },
+        onShrinkVideo: (item) {
+          showFDialog<void>(
+            context: context,
+            builder: (ctx, _, _) => VideoShrinkDialog(
+              item: item,
+              api: _api,
+              onCompleted: _fetchPhotos,
+            ),
+          );
         },
       ),
     );

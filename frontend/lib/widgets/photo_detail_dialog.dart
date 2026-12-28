@@ -43,6 +43,7 @@ class PhotoDetailDialog extends StatefulWidget {
   final Future<String> Function(String uuid, String question)? onAskPhoto;
   final Future<String> Function(String uuid)? onRedactPhoto;
   final Future<void> Function(String uuid)? onQuarantinePhoto;
+  final void Function(PhotoItem item)? onShrinkVideo;
   final bool initialShowInfo;
   final ValueChanged<bool>? onToggleShowInfo;
 
@@ -75,6 +76,7 @@ class PhotoDetailDialog extends StatefulWidget {
     this.onAskPhoto,
     this.onRedactPhoto,
     this.onQuarantinePhoto,
+    this.onShrinkVideo,
     this.initialShowInfo = true,
     this.onToggleShowInfo,
     super.key,
@@ -670,6 +672,15 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                         child: const Text('Quarantine 14d'),
                       ),
                   ] else ...[
+                    if (widget.onShrinkVideo != null)
+                      FButton(
+                        variant: .primary,
+                        size: .xs,
+                        mainAxisSize: .min,
+                        prefix: const Icon(Icons.bolt, size: 13),
+                        onPress: () => widget.onShrinkVideo!(item),
+                        child: const Text('Shrink & Replace'),
+                      ),
                     FButton(
                       variant: .outline,
                       size: .xs,

@@ -209,3 +209,14 @@ Open **Workspace → Power Hub (Phase 15)** (plus new viewer & sidebar actions):
 - **Smart Search Upgrades:** Color/Mood search (`GET /api/search/moods`), **Ask AI** about a single photo in the viewer (`POST /api/photos/{uuid}/ask`), and **Redact Copy** to mask sensitive screenshots (`POST /api/photos/{uuid}/redact`).
 - **Memories MP4 Reel Export:** Renders 1080p MP4 slideshows via `ffmpeg` (with storyboard preview fallback) (`POST /api/memories/reel`).
 - **Multi-Library Quick Switcher:** Sidebar **Switch Library** dialog listing `.photoslibrary` bundles in `~/Pictures/`.
+
+
+---
+
+## 1-Click Smart Video Shrink & Replace in iCloud
+
+Open any video in the **Lightbox Viewer** → click **`Shrink & Replace`**:
+- **1-Click Automatic Pipeline:** Downloads the original video from iCloud (if offloaded), compresses with **`ffmpeg` H.265 (`-c:a copy`, exact original audio)** or native **Apple Silicon `avconvert` HEVC**, preserves the original **`creationDate`**, **GPS location**, **favorite flag**, and **all album memberships** (e.g., `Gadag Office`), and safely moves the giant original to **Recently Deleted (30-day recovery)**.
+- **3 Presets:** **Balanced (`1080p HEVC`, ~75–85% smaller)**, **High Quality (~50–70% smaller)**, and **Max Savings (`1080p/720p`, ~82–92% smaller)**.
+- **Zero-Regret Guard:** Refuses to replace if the compressed file is not meaningfully smaller (`< 95%` of original), and supports **Keep original alongside shrunk copy**.
+- **Endpoints:** `GET /api/photos/{uuid}/shrink-estimate`, `POST /api/photos/{uuid}/shrink-replace`, `GET /api/photos/{uuid}/shrink-status`.

@@ -24,6 +24,7 @@ import 'package:dev_osx_photos/widgets/studio_view.dart';
 import 'package:dev_osx_photos/widgets/trash_review_dialog.dart';
 import 'package:dev_osx_photos/widgets/upload_photos_view.dart';
 import 'package:dev_osx_photos/widgets/video_frame_dialog.dart';
+import 'package:dev_osx_photos/widgets/video_shrink_dialog.dart';
 import 'package:dev_osx_photos/widgets/world_map_view.dart';
 
 class _FakeApiClient extends PhotosApiClient {
@@ -1004,5 +1005,50 @@ void main() {
     expect(find.text('Receipts & Family Pack'), findsOneWidget);
     expect(find.text('Quarantine & Duplicates'), findsOneWidget);
     expect(find.text('Mood & MP4 Reel'), findsOneWidget);
+  });
+
+  testWidgets('VideoShrinkDialog renders presets and 1-click button cleanly', (tester) async {
+    const bigVideo = PhotoItem(
+      uuid: 'VID-BIG-1',
+      filename: 'IMG_2309.MOV',
+      mediaType: 'video',
+      dateIso: '2026-01-29T18:18:47+05:30',
+      sizeBytes: 6151385313,
+      isFavorite: false,
+      isScreenshot: false,
+      isBurst: false,
+      albums: ['Gadag Office'],
+      persons: [],
+      labels: [],
+      scores: ScoreBreakdown(overall: 0.42),
+      qualityBucket: 'keeper',
+      qualityTier: 'average',
+      cleanupReasons: [],
+      protectedReasons: ['In curated album (Gadag Office)'],
+      roiScore: 0.0,
+      triageStatus: 'protect',
+      hasLocalPreview: true,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: const FScaffold(
+          child: VideoShrinkDialog(
+            item: bigVideo,
+            api: PhotosApiClient(),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('1-Click Shrink & Replace'), findsOneWidget);
+    expect(find.text('Balanced (Recommended)'), findsOneWidget);
+    expect(find.text('High Quality'), findsOneWidget);
+    expect(find.text('Max Savings'), findsOneWidget);
+    expect(find.text('Shrink & Replace Now'), findsOneWidget);
   });
 }

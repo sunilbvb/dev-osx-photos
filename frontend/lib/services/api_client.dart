@@ -883,6 +883,23 @@ class PhotosApiClient {
     return (json['libraries'] as List? ?? const []).cast<Map<String, dynamic>>();
   }
 
+  Future<Map<String, dynamic>> getVideoShrinkEstimate(String uuid, {String preset = 'balanced'}) =>
+      _requestJson('GET', '/api/photos/$uuid/shrink-estimate?preset=${Uri.encodeComponent(preset)}');
+
+  Future<Map<String, dynamic>> startVideoShrink({
+    required String uuid,
+    String preset = 'balanced',
+    bool replaceOriginal = true,
+  }) =>
+      _requestJson(
+        'POST',
+        '/api/photos/$uuid/shrink-replace',
+        body: {'preset': preset, 'replace_original': replaceOriginal},
+      );
+
+  Future<Map<String, dynamic>> getVideoShrinkStatus(String uuid) =>
+      _requestJson('GET', '/api/photos/$uuid/shrink-status');
+
   Future<String> savePhotoNote({required String uuid, required String note}) async {
     final json = await _requestJson(
       'POST',

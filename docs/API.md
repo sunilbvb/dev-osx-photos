@@ -641,3 +641,19 @@ Safely clears selected local cache directories (never touches Apple Photos).
 - `GET /api/search/moods?mood=warm_sunset&limit=80` — Mood/color search (`warm_sunset`, `cool_blue`, `dark_mood`, `celebration`, `food_cafe`, `nature_green`).
 - `POST /api/organize/auto-plan` — Dry-run automatic organization plan over un-albumed items.
 - `GET /api/cloud-backup/targets` / `POST /api/cloud-backup/plan` / `POST /api/cloud-backup/run` — Mounted cloud drive discovery (iCloud Drive, Google Drive, OneDrive, Dropbox, Local SSD) & incremental `YYYY/MM/` backup with `manifest.json`.
+
+
+---
+
+## 1-Click Smart Video Shrink & Replace Endpoints
+
+### `GET /api/photos/{uuid}/shrink-estimate?preset=balanced`
+- **Query:** `preset` (`"balanced" | "high" | "max_savings"`, default `"balanced"`)
+- **Response (`200 OK`):** `{ "uuid": "...", "filename": "IMG_2309.MOV", "original_bytes": 6151385313, "preset": "balanced", "estimated_min_bytes": ..., "estimated_max_bytes": ..., "engine": "avconvert", "needs_icloud_download": true, "albums": ["Gadag Office"], "summary_text": "..." }`
+
+### `POST /api/photos/{uuid}/shrink-replace`
+- **Request Body:** `{ "preset": "balanced", "replace_original": true }`
+- **Response (`200 OK`):** `ShrinkJobStatus` (`state`: `"queued" | "downloading" | "compressing" | "replacing" | "done" | "error"`)
+
+### `GET /api/photos/{uuid}/shrink-status`
+- **Response (`200 OK`):** Live `ShrinkJobStatus` with `progress`, `stage_label`, `original_bytes`, `compressed_bytes`, `saved_bytes`, `savings_percent`, `replaced_original`, `simulated`, and `message`.
