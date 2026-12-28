@@ -243,6 +243,23 @@ from backend.storage_rescue import (
     replace_live_with_still,
     trim_and_replace_video,
 )
+from backend.metadata_trust import (
+    BatchDateFixRequest,
+    BatchDateFixResponse,
+    DateRescueListResponse,
+    SetAssetDateRequest,
+    SetAssetDateResponse,
+    ShiftTimezoneRequest,
+    ShrinkHistoryResponse,
+    TimezoneDriftResponse,
+    detect_timezone_drift,
+    ensure_phase18_schema,
+    find_whatsapp_date_candidates,
+    fix_dates_batch,
+    get_shrink_history,
+    set_asset_metadata,
+    shift_timezone_batch,
+)
 from backend.photos_adapter import (
     adjust_photo_copy,
     delete_uuids_from_photos,
@@ -278,6 +295,7 @@ def create_app(
     has_web_ui = (resolved_web_dir / "index.html").is_file()
     cache = LibraryCache(db_path)
     ensure_phase15_schema(cache)
+    ensure_phase18_schema(cache)
     indexer = VisualIndexer(cache)
     shrink_manager = VideoShrinkManager(cache)
     batch_shrink_manager = BatchShrinkManager(cache, shrink_manager)
@@ -2012,6 +2030,46 @@ def create_app(
             target_gb=request.target_gb,
             include_duplicates=request.include_duplicates,
         )
+
+    # --- Phase 18: Metadata Trust, Shrink History, WhatsApp Date Rescue & Timezone Drift ---
+
+    @app.get("/api/shrink/history", response_model=ShrinkHistoryResponse)
+    def shrink_history(limit: int = Query(default=50, ge=1, le=200)) -> ShrinkHistoryResponse:
+        return get_shrink_history(cache, limit=limit)
+
+    @app.post("/api/photos/{uuid}/set-date", response_model=SetAssetDateResponse)
+    def set_photo_date(uuid: str, request: SetAssetDateRequest) -> SetAssetDateResponse:
+        try:
+            return set_asset_metadata(
+                cache,
+                uuid,
+                date_iso=request.date_iso,
+                source_uuid=request.source_uuid,
+                copy_gps=request.copy_gps,
+                copy_albums=request.copy_albums,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    @app.get("/api/metadata/whatsapp-date-candidates", response_model=DateRescueListResponse)
+    def whatsapp_date_candidates(limit: int = Query(default=50, ge=1, le=200)) -> DateRescueListResponse:
+        return find_whatsapp_date_candidates(cache, limit=limit)
+
+    @app.post("/api/metadata/fix-dates-batch", response_model=BatchDateFixResponse)
+    def metadata_fix_dates_batch(request: BatchDateFixRequest) -> BatchDateFixResponse:
+        return fix_dates_batch(cache, request.items)
+
+    @app.get("/api/metadata/timezone-drift", response_model=TimezoneDriftResponse)
+    def metadata_timezone_drift(limit: int = Query(default=50, ge=1, le=200)) -> TimezoneDriftResponse:
+        return detect_timezone_drift(cache, limit=limit)
+
+    @app.post("/api/metadata/shift-timezone", response_model=BatchDateFixResponse)
+    def metadata_shift_timezone(request: ShiftTimezoneRequest) -> BatchDateFixResponse:
+        return shift_timezone_batch(cache, request.uuids, request.offset_hours)
 
     @app.post("/api/memories/story", response_model=MemoryStoryResponse)
     def create_memory_story(request: MemoryStoryRequest) -> MemoryStoryResponse:

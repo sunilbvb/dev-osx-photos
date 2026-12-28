@@ -1721,6 +1721,88 @@ class ApiAndCacheTests(unittest.TestCase):
             self.assertIn("creation_time=2024-06-15T14:30:00.000000Z", captured_ff[0])
             self.assertIn("+faststart+use_metadata_tags", captured_ff[0])
 
+    def test_phase18_metadata_trust_history_whatsapp_and_timezone(self) -> None:
+        from backend.metadata_trust import (
+            BatchDateFixItem,
+            BatchDateFixRequest,
+            SetAssetDateRequest,
+            ShiftTimezoneRequest,
+            record_shrink_history,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "phase18.db"
+            app = create_app(cache_path=db_path)
+            scan_fn = _route_endpoint(app, "/api/scan", "POST")
+            scan_fn(ScanRequest(mode="demo"))
+            cache_direct = LibraryCache(db_path)
+
+            items, _ = cache_direct.list_photos(bucket="all", limit=200)
+            items.extend([
+                PhotoItem(
+                    uuid="DEMO-WA-1",
+                    filename="VID-20230308-WA0004.mp4",
+                    media_type="video",
+                    date_iso="2026-12-28T10:00:00+00:00",
+                    size_bytes=50_000_000,
+                ),
+                PhotoItem(
+                    uuid="DEMO-TZ-1",
+                    filename="IMG_20250510_183000.jpg",
+                    media_type="photo",
+                    date_iso="2025-05-10T13:00:00+00:00",
+                    size_bytes=3_000_000,
+                ),
+            ])
+            cache_direct.replace_scan(items, source_mode="demo", library_path=None)
+
+            # 1. Shrink history log
+            record_shrink_history(
+                cache_direct,
+                original_uuid="DEMO-WA-1",
+                new_uuid="DEMO-WA-1-NEW",
+                filename="VID-20230308-WA0004.mp4",
+                operation="video_shrink",
+                original_bytes=50_000_000,
+                new_bytes=10_000_000,
+                date_preserved=True,
+                gps_preserved=True,
+                albums_restored=["Trip"],
+                simulated=True,
+            )
+            hist_fn = _route_endpoint(app, "/api/shrink/history", "GET")
+            hist = hist_fn(limit=20)
+            self.assertEqual(hist.count, 1)
+            self.assertEqual(hist.total_saved_bytes, 40_000_000)
+            self.assertTrue(hist.entries[0].date_preserved)
+
+            # 2. WhatsApp filename date rescue
+            wa_fn = _route_endpoint(app, "/api/metadata/whatsapp-date-candidates", "GET")
+            wa = wa_fn(limit=50)
+            wa_uuids = {x.uuid for x in wa.items}
+            self.assertIn("DEMO-WA-1", wa_uuids)
+            wa_entry = next(x for x in wa.items if x.uuid == "DEMO-WA-1")
+
+            fix_fn = _route_endpoint(app, "/api/metadata/fix-dates-batch", "POST")
+            fixed = fix_fn(BatchDateFixRequest(items=[BatchDateFixItem(uuid="DEMO-WA-1", suggested_date_iso=wa_entry.suggested_date_iso)]))
+            self.assertEqual(fixed.updated_count, 1)
+            updated_wa = cache_direct.get_photo("DEMO-WA-1")
+            self.assertTrue(updated_wa is not None and updated_wa.date_iso.startswith("2023-03-08"))
+
+            # 3. Single set-date endpoint
+            set_date_fn = _route_endpoint(app, "/api/photos/{uuid}/set-date", "POST")
+            sr = set_date_fn("DEMO-WA-1", SetAssetDateRequest(date_iso="2023-03-08T14:22:00+00:00"))
+            self.assertTrue(sr.simulated)
+            self.assertIn("2023-03-08", sr.applied_date_iso)
+
+            # 4. Timezone drift detect & shift
+            tz_fn = _route_endpoint(app, "/api/metadata/timezone-drift", "GET")
+            tz = tz_fn(limit=50)
+            self.assertIsInstance(tz.items, list)
+            shift_fn = _route_endpoint(app, "/api/metadata/shift-timezone", "POST")
+            shifted = shift_fn(ShiftTimezoneRequest(uuids=["DEMO-TZ-1"], offset_hours=5.5))
+            self.assertEqual(shifted.updated_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

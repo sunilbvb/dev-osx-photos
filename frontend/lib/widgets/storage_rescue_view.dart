@@ -23,7 +23,7 @@ class StorageRescueView extends StatefulWidget {
 }
 
 class _StorageRescueViewState extends State<StorageRescueView> {
-  String _tab = 'tier'; // tier | videos | screen | live | heic
+  String _tab = 'tier'; // tier | videos | screen | live | heic | history | dates
   bool _busy = false;
   String? _statusMsg;
   double _targetGb = 50.0;
@@ -36,6 +36,9 @@ class _StorageRescueViewState extends State<StorageRescueView> {
   Map<String, dynamic>? _liveCands;
   Map<String, dynamic>? _heavyRaw;
   Map<String, dynamic>? _batchStatus;
+  Map<String, dynamic>? _shrinkHistory;
+  Map<String, dynamic>? _waDates;
+  Map<String, dynamic>? _tzDrift;
   final Set<String> _workingUuids = {};
 
   @override
@@ -68,6 +71,15 @@ class _StorageRescueViewState extends State<StorageRescueView> {
         _liveCands = await widget.api.getLiveShrinkCandidates(limit: 30);
       } else if (tab == 'heic') {
         _heavyRaw = await widget.api.getHeavyUncompressed(minMb: 2.0, limit: 30);
+      } else if (tab == 'history') {
+        _shrinkHistory = await widget.api.getShrinkHistory(limit: 50);
+      } else if (tab == 'dates') {
+        final results = await Future.wait([
+          widget.api.getWhatsappDateCandidates(limit: 50),
+          widget.api.getTimezoneDrift(limit: 50),
+        ]);
+        _waDates = results[0];
+        _tzDrift = results[1];
       }
     } catch (e) {
       _statusMsg = 'Error: $e';
@@ -156,6 +168,8 @@ class _StorageRescueViewState extends State<StorageRescueView> {
                           ('screen', 'Old Screen Recordings'),
                           ('live', 'Live → Still'),
                           ('heic', 'PNG / RAW → HEIC'),
+                          ('history', 'Shrink History'),
+                          ('dates', 'Date & Timezone Rescue'),
                         ])
                           FButton(
                             variant: _tab == key ? .primary : .outline,
@@ -193,7 +207,11 @@ class _StorageRescueViewState extends State<StorageRescueView> {
             else if (_tab == 'live')
               _buildLiveTab(context)
             else if (_tab == 'heic')
-              _buildHeicTab(context),
+              _buildHeicTab(context)
+            else if (_tab == 'history')
+              _buildHistoryTab(context)
+            else if (_tab == 'dates')
+              _buildDatesTab(context),
           ],
         ),
       ),
@@ -590,6 +608,179 @@ class _StorageRescueViewState extends State<StorageRescueView> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildHistoryTab(BuildContext context) {
+    final typography = context.theme.typography;
+    final colors = context.theme.colors;
+    final entries = (_shrinkHistory?['entries'] as List? ?? const []).cast<Map<String, dynamic>>();
+    final totalSaved = (_shrinkHistory?['total_saved_bytes'] as num?)?.toInt() ?? 0;
+
+    return FCard(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: .stretch,
+          spacing: 10,
+          children: [
+            Text(
+              'Shrink & Replace History (${entries.length}) • All-time saved: ${formatBytes(totalSaved)}',
+              style: typography.body.sm.copyWith(fontWeight: .w700),
+            ),
+            if (entries.isEmpty)
+              Text(
+                'No videos or photos replaced yet. Every verified shrink records date, GPS, album & savings proof here.',
+                style: typography.body.xs.copyWith(color: colors.mutedForeground),
+              )
+            else
+              for (final e in entries)
+                Row(
+                  spacing: 8,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: .start,
+                        children: [
+                          Text('${e['filename']} • ${e['operation']}', style: typography.body.xs.copyWith(fontWeight: .w600)),
+                          Text(
+                            '${formatBytes((e['original_bytes'] as num?)?.toInt() ?? 0)} → ${formatBytes((e['new_bytes'] as num?)?.toInt() ?? 0)} (-${e['savings_percent']}%)'
+                            '${e['date_preserved'] == true ? ' • Date ✓' : ''}'
+                            '${e['gps_preserved'] == true ? ' • GPS ✓' : ''}'
+                            '${((e['albums_restored'] as List?) ?? const []).isNotEmpty ? ' • Albums ✓' : ''}',
+                            style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      '-${formatBytes((e['saved_bytes'] as num?)?.toInt() ?? 0)}',
+                      style: typography.body.xs.copyWith(color: const Color(0xFF10B981), fontWeight: .w700),
+                    ),
+                  ],
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDatesTab(BuildContext context) {
+    final typography = context.theme.typography;
+    final colors = context.theme.colors;
+    final waItems = (_waDates?['items'] as List? ?? const []).cast<Map<String, dynamic>>();
+    final tzItems = (_tzDrift?['items'] as List? ?? const []).cast<Map<String, dynamic>>();
+
+    return Column(
+      crossAxisAlignment: .stretch,
+      spacing: 12,
+      children: [
+        FCard(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: .stretch,
+              spacing: 10,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: .center,
+                  children: [
+                    Text('WhatsApp & Filename Date Rescue (${waItems.length})', style: typography.body.sm.copyWith(fontWeight: .w700)),
+                    if (waItems.isNotEmpty)
+                      FButton(
+                        variant: .primary,
+                        size: .xs,
+                        mainAxisSize: .min,
+                        onPress: () async {
+                          final payload = waItems
+                              .map((e) => {
+                                    'uuid': e['uuid'].toString(),
+                                    'suggested_date_iso': e['suggested_date_iso'].toString(),
+                                  })
+                              .toList();
+                          final res = await widget.api.fixDatesBatch(payload);
+                          if (mounted) {
+                            setState(() => _statusMsg = res['message']?.toString());
+                            await _loadTab('dates');
+                          }
+                        },
+                        child: Text('Fix All ${waItems.length} Dates'),
+                      ),
+                  ],
+                ),
+                if (waItems.isEmpty)
+                  Text('No mismatched WhatsApp/filename dates detected.', style: typography.body.xs.copyWith(color: colors.mutedForeground))
+                else
+                  for (final it in waItems.take(25))
+                    Row(
+                      spacing: 8,
+                      children: [
+                        Expanded(child: Text('${it['filename']} — ${it['reason']}', style: typography.body.xs)),
+                        FButton(
+                          variant: .outline,
+                          size: .xs,
+                          mainAxisSize: .min,
+                          onPress: () async {
+                            final res = await widget.api.setAssetDate(
+                              uuid: it['uuid'].toString(),
+                              dateIso: it['suggested_date_iso'].toString(),
+                              copyGps: false,
+                              copyAlbums: false,
+                            );
+                            if (mounted) {
+                              setState(() => _statusMsg = res['message']?.toString());
+                              await _loadTab('dates');
+                            }
+                          },
+                          child: const Text('Fix'),
+                        ),
+                      ],
+                    ),
+              ],
+            ),
+          ),
+        ),
+        FCard(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: .stretch,
+              spacing: 10,
+              children: [
+                Text('Timezone Drift Detector (${tzItems.length})', style: typography.body.sm.copyWith(fontWeight: .w700)),
+                if (tzItems.isEmpty)
+                  Text('No timezone-shifted timestamps detected.', style: typography.body.xs.copyWith(color: colors.mutedForeground))
+                else
+                  for (final it in tzItems.take(25))
+                    Row(
+                      spacing: 8,
+                      children: [
+                        Expanded(child: Text('${it['filename']} — ${it['reason']}', style: typography.body.xs)),
+                        FButton(
+                          variant: .outline,
+                          size: .xs,
+                          mainAxisSize: .min,
+                          onPress: () async {
+                            final res = await widget.api.shiftTimezoneBatch(
+                              uuids: [it['uuid'].toString()],
+                              offsetHours: (it['suggested_offset_hours'] as num?)?.toDouble() ?? 0.0,
+                            );
+                            if (mounted) {
+                              setState(() => _statusMsg = res['message']?.toString());
+                              await _loadTab('dates');
+                            }
+                          },
+                          child: Text('Shift ${it['suggested_offset_hours']}h'),
+                        ),
+                      ],
+                    ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

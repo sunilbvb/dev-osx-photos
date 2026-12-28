@@ -106,3 +106,8 @@
 - [x] **Live Photo → Sharp Still & Heavy PNG/RAW → HEIC:** Safe metadata/album-preserving PhotoKit replacements with 30-day recovery (`/api/live-photos/shrink-candidates`, `/api/photos/{uuid}/live-to-still-replace`, `/api/photos/heavy-uncompressed`, `/api/photos/{uuid}/convert-heic-replace`)
 - [x] **Auto-Trim Dead Intro/Outro & Old Screen Recordings:** `AVFoundation` luminance detection + safe trim/replace, and 720p HEVC downgrade queue for 90+ day old screen recordings (`/api/photos/{uuid}/detect-dead-segments`, `/api/photos/{uuid}/trim-replace`, `/api/videos/screen-recordings*`)
 - [x] **Smart iCloud Tier Rescue Planner & Before/After Verification:** Zero-regret combined tier rescue plan (`/api/rescue/tier-plan`) + optional `verify_before_replace` frame/spec scrubber in `VideoShrinkDialog` (`shrink-compare*`, `shrink-confirm-replace`, `shrink-discard`)
+
+## Phase 18 — Metadata Trust, Shrink History & Date Rescue (Implemented)
+- [x] **4-Layer Timestamp Lock & 2-Step Pre-Delete Verification:** `avconvert --disableMetadataFilter`, `ffmpeg creation_time`, `os.utime`/`SetFile`, post-import PhotoKit verification (non-zero duration, matching date `<= 2s`), `isHidden` & `user_note` carry-over before touching originals
+- [x] **Shrink History Log (`shrink_history`):** Persistent record of every replaced asset with all-time saved GB and `Date ✓`/`GPS ✓`/`Albums ✓` badges (`/api/shrink/history`)
+- [x] **1-Click Date Repair, WhatsApp Date Rescue & Timezone Drift:** Fix single/batch mismatched timestamps and timezone offsets via native PhotoKit (`/api/photos/{uuid}/set-date`, `/api/metadata/whatsapp-date-candidates`, `/api/metadata/fix-dates-batch`, `/api/metadata/timezone-drift`, `/api/metadata/shift-timezone`)

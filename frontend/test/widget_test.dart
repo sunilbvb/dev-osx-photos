@@ -1073,5 +1073,7 @@ void main() {
     expect(find.text('Old Screen Recordings'), findsOneWidget);
     expect(find.text('Live → Still'), findsOneWidget);
     expect(find.text('PNG / RAW → HEIC'), findsOneWidget);
+    expect(find.text('Shrink History'), findsOneWidget);
+    expect(find.text('Date & Timezone Rescue'), findsOneWidget);
   });
 }

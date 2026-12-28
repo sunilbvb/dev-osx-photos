@@ -1,6 +1,6 @@
 # REST API Reference (`docs/API.md`)
 
-Complete reference for all **142 REST endpoints** exposed by the **dev-osx-photos** FastAPI backend (`backend/src/backend/app.py`), covering Phases 1–17.
+Complete reference for all **148 REST endpoints** exposed by the **dev-osx-photos** FastAPI backend (`backend/src/backend/app.py`), covering Phases 1–18.
 
 - **Base URL:** `http://127.0.0.1:8000` (same-origin `/api/...` when built web UI is served by FastAPI)
 - **Interactive OpenAPI / Swagger UI:** `http://127.0.0.1:8000/docs`
@@ -676,3 +676,14 @@ Safely clears selected local cache directories (never touches Apple Photos).
 - `GET /api/photos/heavy-uncompressed?min_mb=3&limit=30` & `POST /api/photos/{uuid}/convert-heic-replace` (`{ "quality": 85, "replace_original": true }`) — convert heavy PNG/TIFF/BMP/RAW photos to HEIC (`sips`).
 - `POST /api/photos/{uuid}/detect-dead-segments` & `POST /api/photos/{uuid}/trim-replace` (`{ "start_sec": 4.5, "end_sec": 42.0, "replace_original": true }`) — detect dark/pocket intro & outro footage and trim safely.
 - `POST /api/rescue/tier-plan` (`{ "target_gb": 50, "include_duplicates": true }`) — unified zero-regret iCloud tier rescue plan across all categories.
+
+---
+
+## Phase 18 Endpoints (Metadata Trust, History & Date Rescue: 6 New Routes)
+
+- `GET /api/shrink/history?limit=50` — all-time `shrink_history` entries with `total_original_bytes`, `total_saved_bytes`, and per-item `date_preserved`, `gps_preserved`, and `albums_restored` flags.
+- `POST /api/photos/{uuid}/set-date` (`{ "date_iso": "...", "source_uuid": null, "copy_gps": true, "copy_albums": true }`) — updates an asset's timestamp in Apple Photos via PhotoKit (and optionally copies GPS, favorite & albums from `source_uuid`).
+- `GET /api/metadata/whatsapp-date-candidates?limit=50` — detects WhatsApp / forwarded / filename-dated media whose stored Photos date drifts `>= 1.5 days`.
+- `POST /api/metadata/fix-dates-batch` (`{ "items": [{ "uuid": "...", "suggested_date_iso": "..." }] }`) — batch-fixes mismatched timestamps via PhotoKit.
+- `GET /api/metadata/timezone-drift?limit=50` — detects media whose clock hour drifts `1.0–13.5h` from its filename timestamp.
+- `POST /api/metadata/shift-timezone` (`{ "uuids": [...], "offset_hours": 5.5 }`) — shifts capture timestamps cleanly by `offset_hours`.

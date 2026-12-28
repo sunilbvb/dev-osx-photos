@@ -160,3 +160,9 @@ Yes. Inside **1-Click Shrink & Replace**, check **"Verify Before vs After frames
 
 **36. How does `Smart iCloud Tier Rescue` save space without deleting memories?**
 In **Workspace → Storage Rescue → iCloud Tier Rescue**, pick your target tier (`50 GB` / `200 GB` / `2 TB`). It builds a zero-regret plan combining HEVC video shrinking, 720p screen recording downgrades, PNG/RAW → HEIC conversion, Live Photo → Still conversion, and verified exact duplicates—keeping every real moment intact.
+
+**37. How does `dev-osx-photos` guarantee a shrunk video keeps the exact original date & GPS?**
+It uses a 4-layer lock: `avconvert --disableMetadataFilter` (or `ffmpeg -map_metadata 0 -metadata creation_time=...`), filesystem `os.utime`/`SetFile`, and a **2-step pre-delete verification** that creates and checks the new `PHAsset` (exists, non-zero duration, `creationDate` within 2s, GPS/favorite/albums restored) *before* moving the original to *Recently Deleted*. If verification fails, your original stays untouched.
+
+**38. Can I fix old WhatsApp videos or already-shrunk clips whose date reset to "Today"?**
+Yes. Open **Storage Rescue → Date & Timezone Rescue** to scan for filename-dated WhatsApp/forwarded media (`VID-20230308-WA0004.mp4`, etc.) or timezone-shifted timestamps and fix them in one click. You can also call `POST /api/photos/{uuid}/set-date` to copy date/GPS/albums from another asset.

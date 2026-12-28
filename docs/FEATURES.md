@@ -233,3 +233,12 @@ Open **Workspace → Storage Rescue** (plus upgraded **`VideoShrinkDialog`**):
 - **Heavy PNG / RAW → HEIC:** Converts bulky uncompressed images via macOS `sips` with the `< 95%` zero-regret guard and metadata preservation.
 - **Auto-Trim Dead Intro/Outro & Pocket Footage:** Scans sampled frames via `AVFoundation` inside `VideoShrinkDialog` to detect dark intros/outros and trim them in 1 click.
 - **Before vs After Frame & Spec Verification:** Optional checkbox in `VideoShrinkDialog` pauses before replacement to compare side-by-side frames, resolution, codec, audio preservation, and byte savings.
+
+---
+
+## 14. Metadata Trust, Shrink History & Date Rescue (Phase 18)
+
+- **4-Layer Timestamp & Metadata Lock:** Every shrink/replace/archive uses `avconvert --disableMetadataFilter`, `ffmpeg -map_metadata 0 -metadata creation_time=... -movflags +faststart+use_metadata_tags`, filesystem `os.utime`/`SetFile`, and a post-import PhotoKit double-lock preserving `creationDate`, GPS, `isFavorite`, `isHidden`, `albums`, and local `user_note`.
+- **2-Step Pre-Delete Verification:** Imports and verifies the new asset *first* (exists, non-zero duration, matching `creationDate` within 2s) before ever moving the original to *Recently Deleted*.
+- **Shrink History Log:** Persistent `shrink_history` table in **Storage Rescue → Shrink History** showing all-time space saved plus `Date ✓`, `GPS ✓`, and `Albums ✓` badges (`GET /api/shrink/history`).
+- **Date & Timezone Rescue:** In **Storage Rescue → Date & Timezone Rescue**, fix WhatsApp/filename-mismatched dates in 1 click, shift timezone-drifted timestamps cleanly, or repair any single asset's date/GPS/albums via `POST /api/photos/{uuid}/set-date`.

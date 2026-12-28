@@ -1050,7 +1050,7 @@ def trim_and_replace_video(
             raise RuntimeError("Trimmed video was not meaningfully smaller than original. Kept original untouched.")
         saved = orig_bytes - new_bytes
         pct = round((saved / orig_bytes) * 100.0, 1)
-        replaced, note = _replace_video_in_photokit(
+        replaced, note, _meta = _replace_video_in_photokit(
             original_uuid=item.uuid,
             compressed_path=out_path,
             item=item,

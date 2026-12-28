@@ -1014,6 +1014,46 @@ class PhotosApiClient {
         body: {'target_gb': targetGb, 'include_duplicates': includeDuplicates},
       );
 
+  Future<Map<String, dynamic>> getShrinkHistory({int limit = 50}) =>
+      _requestJson('GET', '/api/shrink/history?limit=$limit');
+
+  Future<Map<String, dynamic>> setAssetDate({
+    required String uuid,
+    String? dateIso,
+    String? sourceUuid,
+    bool copyGps = true,
+    bool copyAlbums = true,
+  }) =>
+      _requestJson(
+        'POST',
+        '/api/photos/$uuid/set-date',
+        body: {
+          'date_iso': ?dateIso,
+          'source_uuid': ?sourceUuid,
+          'copy_gps': copyGps,
+          'copy_albums': copyAlbums,
+        },
+      );
+
+  Future<Map<String, dynamic>> getWhatsappDateCandidates({int limit = 50}) =>
+      _requestJson('GET', '/api/metadata/whatsapp-date-candidates?limit=$limit');
+
+  Future<Map<String, dynamic>> fixDatesBatch(List<Map<String, String>> items) =>
+      _requestJson('POST', '/api/metadata/fix-dates-batch', body: {'items': items});
+
+  Future<Map<String, dynamic>> getTimezoneDrift({int limit = 50}) =>
+      _requestJson('GET', '/api/metadata/timezone-drift?limit=$limit');
+
+  Future<Map<String, dynamic>> shiftTimezoneBatch({
+    required List<String> uuids,
+    required double offsetHours,
+  }) =>
+      _requestJson(
+        'POST',
+        '/api/metadata/shift-timezone',
+        body: {'uuids': uuids, 'offset_hours': offsetHours},
+      );
+
   Future<String> savePhotoNote({required String uuid, required String note}) async {
     final json = await _requestJson(
       'POST',

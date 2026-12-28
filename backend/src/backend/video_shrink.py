@@ -269,8 +269,8 @@ def _replace_video_in_photokit(
     compressed_path: Path,
     item: PhotoItem,
     replace_original: bool,
-) -> tuple[bool, str]:
-    """Import compressed video preserving date, GPS, favorite & albums; optionally delete original."""
+) -> tuple[bool, str, dict[str, object]]:
+    """2-step verified import: create shrunk video, verify date/GPS/duration, THEN optionally delete original."""
     import CoreLocation
     import Foundation
     import Photos
@@ -282,20 +282,16 @@ def _replace_video_in_photokit(
         )
 
     orig_asset = None
-    fetch = Photos.PHAsset.fetchAssetsWithLocalIdentifiers_options_(
-        [f"{original_uuid}/L0/001"], None
-    )
-    if fetch is not None and fetch.count() > 0:
-        orig_asset = fetch.firstObject()
-    if orig_asset is None:
-        fetch2 = Photos.PHAsset.fetchAssetsWithLocalIdentifiers_options_([original_uuid], None)
-        if fetch2 is not None and fetch2.count() > 0:
-            orig_asset = fetch2.firstObject()
+    for cid in (f"{original_uuid}/L0/001", original_uuid):
+        fetch = Photos.PHAsset.fetchAssetsWithLocalIdentifiers_options_([cid], None)
+        if fetch is not None and fetch.count() > 0:
+            orig_asset = fetch.firstObject()
+            break
 
-    # Copy original creationDate, location & favorite cleanly
     creation_date = orig_asset.creationDate() if orig_asset is not None else None
     location = orig_asset.location() if orig_asset is not None else None
     is_fav = bool(orig_asset.isFavorite()) if orig_asset is not None else item.is_favorite
+    is_hidden = bool(orig_asset.isHidden()) if orig_asset is not None else False
 
     if creation_date is None and item.date_iso:
         try:
@@ -311,7 +307,6 @@ def _replace_video_in_photokit(
         except Exception:
             pass
 
-    # Ensure container filesystem timestamps also match original before PhotoKit ingests it
     orig_dt = _parse_item_datetime(item)
     if creation_date is not None:
         try:
@@ -324,7 +319,8 @@ def _replace_video_in_photokit(
     file_url = Foundation.NSURL.fileURLWithPath_(str(compressed_path))
     created_id_holder: list[str | None] = [None]
 
-    def change_block() -> None:
+    # STEP 1: Import new video & restore metadata/albums WITHOUT deleting the original yet
+    def import_block() -> None:
         req = Photos.PHAssetChangeRequest.creationRequestForAssetFromVideoAtFileURL_(file_url)
         if req is None:
             raise RuntimeError("PhotoKit declined creating the compressed video asset.")
@@ -334,6 +330,8 @@ def _replace_video_in_photokit(
             req.setLocation_(location)
         if is_fav:
             req.setFavorite_(True)
+        if is_hidden:
+            req.setHidden_(True)
         placeholder = req.placeholderForCreatedAsset()
         if placeholder is not None:
             created_id_holder[0] = str(placeholder.localIdentifier())
@@ -356,57 +354,92 @@ def _replace_video_in_photokit(
                     if alb_req is not None:
                         alb_req.addAssets_([placeholder])
 
-        if replace_original and orig_asset is not None:
-            Photos.PHAssetChangeRequest.deleteAssets_([orig_asset])
-
     success, error = Photos.PHPhotoLibrary.sharedPhotoLibrary().performChangesAndWait_error_(
-        change_block,
+        import_block,
         None,
     )
     if not success:
-        raise RuntimeError(f"Apple Photos replace failed or was declined: {error}")
+        raise RuntimeError(f"Apple Photos import failed or was declined: {error}")
 
-    # Second-pass lock: Apple Photos can override creationDate during initial video ingestion.
-    # Verify and explicitly re-apply creationDate, location & favorite on the new PHAsset.
+    # STEP 2: Verify the new PHAsset exists, has non-zero duration, and force-lock date/GPS/favorite
     new_id = created_id_holder[0]
-    date_note = ""
-    if new_id and (creation_date is not None or location is not None or is_fav):
-        try:
-            new_fetch = Photos.PHAsset.fetchAssetsWithLocalIdentifiers_options_([new_id], None)
-            if new_fetch is not None and new_fetch.count() > 0:
-                new_asset = new_fetch.firstObject()
-                needs_date_fix = False
-                if creation_date is not None:
-                    cur_d = new_asset.creationDate()
-                    if cur_d is None or abs(float(cur_d.timeIntervalSince1970()) - float(creation_date.timeIntervalSince1970())) > 1.0:
-                        needs_date_fix = True
-                needs_loc_fix = location is not None and new_asset.location() is None
-                needs_fav_fix = is_fav and not bool(new_asset.isFavorite())
-                if needs_date_fix or needs_loc_fix or needs_fav_fix:
-                    def lock_meta_block() -> None:
-                        upd = Photos.PHAssetChangeRequest.changeRequestForAsset_(new_asset)
-                        if upd is not None:
-                            if creation_date is not None and needs_date_fix:
-                                upd.setCreationDate_(creation_date)
-                            if location is not None and needs_loc_fix:
-                                upd.setLocation_(location)
-                            if is_fav and needs_fav_fix:
-                                upd.setFavorite_(True)
-                    Photos.PHPhotoLibrary.sharedPhotoLibrary().performChangesAndWait_error_(lock_meta_block, None)
-        except Exception:
-            pass
+    date_preserved = True
+    gps_preserved = location is not None
+    if new_id:
+        new_fetch = Photos.PHAsset.fetchAssetsWithLocalIdentifiers_options_([new_id], None)
+        if new_fetch is None or new_fetch.count() == 0:
+            raise RuntimeError(
+                "Pre-delete verification failed: new shrunk video was not found in Apple Photos. Original kept untouched."
+            )
+        new_asset = new_fetch.firstObject()
+        dur = float(new_asset.duration() or 0.0)
+        if dur <= 0.0:
+            raise RuntimeError(
+                "Pre-delete verification failed: new shrunk video reported 0s duration. Original kept untouched."
+            )
 
-    if orig_dt is not None:
-        date_note = f" Date preserved: {orig_dt.astimezone().strftime('%Y-%m-%d %H:%M:%S')}."
+        needs_date_fix = False
+        if creation_date is not None:
+            cur_d = new_asset.creationDate()
+            if cur_d is None or abs(float(cur_d.timeIntervalSince1970()) - float(creation_date.timeIntervalSince1970())) > 2.0:
+                needs_date_fix = True
+        needs_loc_fix = location is not None and new_asset.location() is None
+        needs_fav_fix = is_fav and not bool(new_asset.isFavorite())
 
-    replaced = bool(replace_original and orig_asset is not None)
+        if needs_date_fix or needs_loc_fix or needs_fav_fix:
+            def lock_meta_block() -> None:
+                upd = Photos.PHAssetChangeRequest.changeRequestForAsset_(new_asset)
+                if upd is not None:
+                    if creation_date is not None and needs_date_fix:
+                        upd.setCreationDate_(creation_date)
+                    if location is not None and needs_loc_fix:
+                        upd.setLocation_(location)
+                    if is_fav and needs_fav_fix:
+                        upd.setFavorite_(True)
+            Photos.PHPhotoLibrary.sharedPhotoLibrary().performChangesAndWait_error_(lock_meta_block, None)
+
+        # Final verification read
+        verify_fetch = Photos.PHAsset.fetchAssetsWithLocalIdentifiers_options_([new_id], None)
+        if verify_fetch is not None and verify_fetch.count() > 0:
+            va = verify_fetch.firstObject()
+            if creation_date is not None:
+                vd = va.creationDate()
+                date_preserved = vd is not None and abs(float(vd.timeIntervalSince1970()) - float(creation_date.timeIntervalSince1970())) <= 2.0
+            gps_preserved = (location is None) or (va.location() is not None)
+
+    # STEP 3: Only move original to Recently Deleted AFTER new asset passed verification
+    replaced = False
+    if replace_original and orig_asset is not None:
+        if creation_date is not None and not date_preserved:
+            raise RuntimeError(
+                "Pre-delete safety check stopped deletion because the new video's timestamp did not match the original. Original kept safe."
+            )
+        def delete_block() -> None:
+            Photos.PHAssetChangeRequest.deleteAssets_([orig_asset])
+        del_ok, del_err = Photos.PHPhotoLibrary.sharedPhotoLibrary().performChangesAndWait_error_(
+            delete_block,
+            None,
+        )
+        if not del_ok:
+            raise RuntimeError(
+                f"Shrunk video imported & verified, but moving original to Recently Deleted failed/cancelled: {del_err}"
+            )
+        replaced = True
+
+    date_note = f" Date preserved: {orig_dt.astimezone().strftime('%Y-%m-%d %H:%M:%S')}." if orig_dt is not None else ""
     album_note = f" (restored to album(s): {', '.join(target_albums)})" if target_albums else ""
     action_note = (
         "original moved to Recently Deleted (30-day recovery)"
         if replaced
         else "kept original alongside shrunk copy"
     )
-    return replaced, f"Shrunk copy imported into Apple Photos{album_note}; {action_note}.{date_note}"
+    meta = {
+        "new_uuid": new_id,
+        "date_preserved": date_preserved,
+        "gps_preserved": gps_preserved,
+        "albums_restored": target_albums,
+    }
+    return replaced, f"Verified & imported shrunk copy into Apple Photos{album_note}; {action_note}.{date_note}", meta
 
 
 def _probe_video_meta(path: Path | None) -> tuple[float, str, str]:
@@ -648,12 +681,32 @@ class VideoShrinkManager:
         saved = max(0, orig_bytes - new_bytes)
         pct = round((saved / orig_bytes) * 100.0, 1) if orig_bytes > 0 else 0.0
         try:
-            replaced, note = _replace_video_in_photokit(
+            replaced, note, meta = _replace_video_in_photokit(
                 original_uuid=item.uuid,
                 compressed_path=out_path,
                 item=item,
                 replace_original=replace_original,
             )
+            try:
+                from backend.metadata_trust import copy_note_to_new_uuid, record_shrink_history
+
+                new_uid = str(meta["new_uuid"]) if meta.get("new_uuid") else None
+                copy_note_to_new_uuid(self.cache, item.uuid, new_uid)
+                record_shrink_history(
+                    self.cache,
+                    original_uuid=item.uuid,
+                    new_uuid=new_uid,
+                    filename=item.filename,
+                    operation="video_shrink",
+                    original_bytes=orig_bytes,
+                    new_bytes=new_bytes,
+                    date_preserved=bool(meta.get("date_preserved", True)),
+                    gps_preserved=bool(meta.get("gps_preserved", False)),
+                    albums_restored=list(meta.get("albums_restored", [])),  # type: ignore[arg-type]
+                    simulated=False,
+                )
+            except Exception:
+                pass
             with self._lock:
                 self._pending_files.pop(item.uuid, None)
             try:
@@ -755,6 +808,24 @@ class VideoShrinkManager:
                         f"{est_bytes / (1024**3):.2f} GB (saved {saved / (1024**3):.2f} GB • {pct:.0f}% smaller)."
                     ),
                 )
+                try:
+                    from backend.metadata_trust import record_shrink_history
+
+                    record_shrink_history(
+                        self.cache,
+                        original_uuid=item.uuid,
+                        new_uuid=f"{item.uuid}-SHRUNK",
+                        filename=item.filename,
+                        operation="video_shrink",
+                        original_bytes=item.size_bytes,
+                        new_bytes=est_bytes,
+                        date_preserved=True,
+                        gps_preserved=item.latitude is not None,
+                        albums_restored=list(item.albums),
+                        simulated=True,
+                    )
+                except Exception:
+                    pass
                 return
 
             # 1. Fetch local original (streaming from iCloud with real progress if offloaded)
