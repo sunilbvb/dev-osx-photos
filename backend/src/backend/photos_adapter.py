@@ -205,7 +205,10 @@ def get_full_image_jpeg(item: PhotoItem, source_mode: str, *, download: bool = T
     # Prefer full original on disk first, otherwise fetch from iCloud via PhotoKit if requested.
     src = _first_existing_path(item.original_path)
     if src is None and download and item.media_type == "photo":
-        src = _download_asset_via_photokit(item.uuid, dest_dir=FULL_CACHE_DIR, is_video=False)
+        try:
+            src = _download_asset_via_photokit(item.uuid, dest_dir=FULL_CACHE_DIR, is_video=False)
+        except Exception:
+            src = None
 
     if src is None:
         src = _first_existing_path(item.preview_path)
@@ -219,8 +222,38 @@ def get_full_image_jpeg(item: PhotoItem, source_mode: str, *, download: bool = T
     return _render_icloud_placeholder(item)
 
 
-def get_video_file_path(item: PhotoItem, source_mode: str, *, download: bool = True) -> tuple[Path, str]:
-    """Locate or fetch a playable local video file for streaming in the detail viewer."""
+def ensure_photokit_authorized(timeout_sec: float = 30.0) -> bool:
+    """Authorize read/write access to Apple Photos via native PyObjC PhotoKit (no photoscript)."""
+    import threading
+    import Photos
+
+    # PHAccessLevelReadWrite = 2; PHAuthorizationStatusAuthorized = 3, Limited = 4
+    status = Photos.PHPhotoLibrary.authorizationStatusForAccessLevel_(2)
+    if status in (3, 4):
+        return True
+    if status in (1, 2):  # Restricted / Denied
+        return False
+
+    done = threading.Event()
+    result = [status]
+
+    def handler(new_status: int) -> None:
+        result[0] = new_status
+        done.set()
+
+    Photos.PHPhotoLibrary.requestAuthorizationForAccessLevel_handler_(2, handler)
+    done.wait(timeout=timeout_sec)
+    return result[0] in (3, 4)
+
+
+def get_video_file_path(
+    item: PhotoItem,
+    source_mode: str,
+    *,
+    download: bool = True,
+    progress_callback: object | None = None,
+) -> tuple[Path, str]:
+    """Locate or fetch a playable local video file for streaming or compression."""
     if source_mode == "demo" or item.uuid.startswith("DEMO-"):
         raise FileNotFoundError("Demo mode items do not contain real video streams.")
     if item.media_type != "video":
@@ -232,7 +265,12 @@ def get_video_file_path(item: PhotoItem, source_mode: str, *, download: bool = T
         if cached is not None:
             src = cached
         elif download:
-            src = _download_asset_via_photokit(item.uuid, dest_dir=VIDEO_CACHE_DIR, is_video=True)
+            src = _download_asset_via_photokit(
+                item.uuid,
+                dest_dir=VIDEO_CACHE_DIR,
+                is_video=True,
+                progress_callback=progress_callback,
+            )
 
     if src is None or not src.is_file():
         raise FileNotFoundError(
@@ -263,40 +301,110 @@ def _find_cached_media(cache_dir: Path, uuid: str) -> Path | None:
     return None
 
 
-def _download_asset_via_photokit(uuid: str, *, dest_dir: Path, is_video: bool) -> Path | None:
-    """Fetch a single offloaded photo/video from iCloud using Apple's PhotoKit."""
+def _download_asset_via_photokit(
+    uuid: str,
+    *,
+    dest_dir: Path,
+    is_video: bool,
+    progress_callback: object | None = None,
+) -> Path | None:
+    """Stream an offloaded photo/video from iCloud directly to disk via native PHAssetResourceManager."""
     cached = _find_cached_media(dest_dir, uuid)
     if cached is not None:
         return cached
 
-    try:
-        from osxphotos.photokit import PhotoLibrary
-        from osxphotos.photokit_utils import wait_for_photokit_authorization
+    import threading
+    import Foundation
+    import Photos
 
-        if not wait_for_photokit_authorization():
-            return None
+    if not ensure_photokit_authorized():
+        raise PermissionError(
+            "Photos permission is required to download from iCloud. Allow Photos access for Terminal in "
+            "System Settings → Privacy & Security → Photos."
+        )
 
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        photolib = PhotoLibrary()
-        asset = None
-        for candidate_id in (uuid, f"{uuid}/L0/001"):
-            try:
-                asset = photolib.fetch_uuid(candidate_id)
+    base_uuid = uuid.split("/")[0]
+    fetch_opts = Photos.PHFetchOptions.alloc().init()
+    res = Photos.PHAsset.fetchAssetsWithLocalIdentifiers_options_(
+        [f"{base_uuid}/L0/001", base_uuid],
+        fetch_opts,
+    )
+    if res is None or res.count() == 0:
+        raise FileNotFoundError(f"Asset {uuid} was not found in Apple Photos via PhotoKit.")
+
+    ph_asset = res.firstObject()
+    resources = Photos.PHAssetResource.assetResourcesForAsset_(ph_asset)
+    if resources is None or len(resources) == 0:
+        raise FileNotFoundError(f"No downloadable resources exposed by PhotoKit for {uuid}.")
+
+    preferred_types = (
+        (Photos.PHAssetResourceTypeFullSizeVideo, Photos.PHAssetResourceTypeVideo)
+        if is_video
+        else (Photos.PHAssetResourceTypeFullSizePhoto, Photos.PHAssetResourceTypePhoto)
+    )
+    chosen = None
+    for ptype in preferred_types:
+        for r in resources:
+            if int(r.type()) == int(ptype):
+                chosen = r
                 break
+        if chosen is not None:
+            break
+    if chosen is None:
+        chosen = resources[0]
+
+    orig_name = str(chosen.originalFilename() or "")
+    ext = Path(orig_name).suffix.lower() or (".mov" if is_video else ".jpg")
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    final_path = dest_dir / f"{base_uuid}{ext}"
+    tmp_path = dest_dir / f".{base_uuid}.part{ext}"
+    if tmp_path.exists():
+        tmp_path.unlink(missing_ok=True)
+
+    options = Photos.PHAssetResourceRequestOptions.alloc().init()
+    options.setNetworkAccessAllowed_(True)
+
+    if callable(progress_callback):
+        def _on_progress(fraction: float) -> None:
+            try:
+                progress_callback(float(fraction))
             except Exception:
-                continue
+                pass
+        options.setProgressHandler_(_on_progress)
 
-        if asset is None:
-            return None
+    done = threading.Event()
+    err_holder: list[object | None] = [None]
 
-        exported = asset.export(str(dest_dir), filename=f"{uuid}.bin", overwrite=True, video=is_video)
-        if exported:
-            exported_path = Path(exported[0])
-            if exported_path.is_file():
-                return exported_path
-    except Exception:
-        return None
-    return None
+    def _on_complete(err: object | None) -> None:
+        err_holder[0] = err
+        done.set()
+
+    file_url = Foundation.NSURL.fileURLWithPath_(str(tmp_path))
+    mgr = Photos.PHAssetResourceManager.defaultManager()
+    mgr.writeDataForAssetResource_toFile_options_completionHandler_(
+        chosen,
+        file_url,
+        options,
+        _on_complete,
+    )
+
+    finished = done.wait(timeout=1800.0)
+    if not finished:
+        tmp_path.unlink(missing_ok=True)
+        raise TimeoutError(
+            "Timed out waiting for iCloud download (30 min). Check your internet connection or download the video in Photos.app first."
+        )
+
+    if err_holder[0] is not None:
+        tmp_path.unlink(missing_ok=True)
+        raise RuntimeError(f"iCloud download failed: {err_holder[0]}")
+
+    if not tmp_path.is_file() or tmp_path.stat().st_size == 0:
+        tmp_path.unlink(missing_ok=True)
+        raise RuntimeError("iCloud download finished but produced an empty file.")
+
+    tmp_path.replace(final_path)
+    return final_path
 
 
 def _load_or_transcode_jpeg(
@@ -348,9 +456,8 @@ def _render_icloud_placeholder(item: PhotoItem) -> bytes:
 def _fetch_photokit_assets(uuids: list[str]) -> list[object]:
     """Fetch PHAsset objects via native PhotoKit (expanding /L0/001 identifiers cleanly)."""
     import Photos
-    from osxphotos.photokit_utils import wait_for_photokit_authorization
 
-    if not wait_for_photokit_authorization():
+    if not ensure_photokit_authorized():
         raise PermissionError(
             "Photos permission is required. "
             "Allow Photos access for Terminal in System Settings → Privacy & Security → Photos."
@@ -648,9 +755,8 @@ def import_files_to_photos(
 
     import Foundation
     import Photos
-    from osxphotos.photokit_utils import wait_for_photokit_authorization
 
-    if not wait_for_photokit_authorization():
+    if not ensure_photokit_authorized():
         raise PermissionError(
             "Photos permission is denied for the process running the backend. "
             "Allow Photos access for Terminal (or your launcher app) in "

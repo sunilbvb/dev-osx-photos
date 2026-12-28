@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from backend.cache import LibraryCache
 from backend.models import PhotoItem
-from backend.photos_adapter import CACHE_ROOT, get_video_file_path
+from backend.photos_adapter import CACHE_ROOT, ensure_photokit_authorized, get_video_file_path
 
 SHRINK_CACHE_DIR = CACHE_ROOT / "shrink"
 
@@ -189,9 +189,8 @@ def _replace_video_in_photokit(
     import CoreLocation
     import Foundation
     import Photos
-    from osxphotos.photokit_utils import wait_for_photokit_authorization
 
-    if not wait_for_photokit_authorization():
+    if not ensure_photokit_authorized():
         raise PermissionError(
             "Photos permission is required to replace videos. Allow Photos access for Terminal in "
             "System Settings → Privacy & Security → Photos."
@@ -364,14 +363,29 @@ class VideoShrinkManager:
                 )
                 return
 
-            # 1. Fetch local original (downloading from iCloud if offloaded)
+            # 1. Fetch local original (streaming from iCloud with real progress if offloaded)
             self._set(
                 item.uuid,
                 state="downloading",
-                stage_label="Downloading original video from iCloud (may take a minute for multi-GB clips)...",
-                progress=0.18,
+                stage_label="Downloading original video from iCloud...",
+                progress=0.08,
             )
-            src_path, _ = get_video_file_path(item, source_mode, download=True)
+
+            def _dl_progress(frac: float) -> None:
+                clamped = max(0.0, min(1.0, frac))
+                self._set(
+                    item.uuid,
+                    state="downloading",
+                    stage_label=f"Downloading from iCloud: {int(round(clamped * 100))}%...",
+                    progress=0.08 + clamped * 0.40,
+                )
+
+            src_path, _ = get_video_file_path(
+                item,
+                source_mode,
+                download=True,
+                progress_callback=_dl_progress,
+            )
             orig_bytes = max(item.size_bytes, src_path.stat().st_size)
 
             # 2. Compress with ffmpeg (if available) or native Apple Silicon avconvert
