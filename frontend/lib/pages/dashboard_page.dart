@@ -155,7 +155,6 @@ class _DashboardPageState extends State<DashboardPage> {
   static const int _pageSize = 120;
   bool _scanning = false;
   bool _analyzingBatch = false;
-  bool _indexingLibrary = false;
   bool _skipDeleteConfirm = false;
   String? _connectionError;
   Timer? _searchDebounce;
@@ -791,41 +790,6 @@ class _DashboardPageState extends State<DashboardPage> {
         context: context,
         variant: .destructive,
         title: const Text('AI analysis failed'),
-        description: Text(e.toString()),
-      );
-    }
-  }
-
-  Future<void> _indexVisualLibrary() async {
-    if (_indexingLibrary) return;
-    setState(() => _indexingLibrary = true);
-    try {
-      final res = await _api.indexVisualLibrary(
-        config: _aiConfig,
-        onlyUnindexed: true,
-        limit: 30,
-      );
-      if (!mounted) return;
-      final byUuid = {for (final i in res.items) i.uuid: i};
-      setState(() {
-        _items = _items.map((i) => byUuid[i.uuid] ?? i).toList();
-        _indexingLibrary = false;
-      });
-      await _fetchFacets();
-      if (!mounted) return;
-      showFToast(
-        context: context,
-        icon: const Icon(FLucideIcons.sparkles),
-        title: Text('Indexed ${res.indexedCount} photo(s) (${res.provider})'),
-        description: const Text('Facial expressions, lighting, scenes & captions saved.'),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _indexingLibrary = false);
-      showFToast(
-        context: context,
-        variant: .destructive,
-        title: const Text('Visual indexing failed'),
         description: Text(e.toString()),
       );
     }
@@ -2147,7 +2111,6 @@ class _DashboardPageState extends State<DashboardPage> {
     final showSidebar = width >= 920;
     final hasActiveJob = _scanning ||
         _analyzingBatch ||
-        _indexingLibrary ||
         _clustersBuilding ||
         (_indexJob?.running ?? false);
 
@@ -3796,14 +3759,44 @@ class _DashboardPageState extends State<DashboardPage> {
               onPress: _analyzingBatch ? null : () => _analyzeBatch(),
               child: Text(_analyzingBatch ? 'Running OCR/AI...' : 'Run OCR/AI (Top 12)'),
             ),
-            FButton(
-              variant: .outline,
-              size: .xs,
-              mainAxisSize: .min,
-              prefix: const Icon(FLucideIcons.layers, size: 12),
-              onPress: _indexingLibrary ? null : _indexVisualLibrary,
-              child: Text(_indexingLibrary ? 'Indexing Visuals...' : 'Index Visual Tags (30)'),
-            ),
+            if (_indexJob?.running == true) ...[
+              FBadge(
+                variant: .secondary,
+                child: Text(
+                  'Indexing ${_indexJob!.processed}/${_indexJob!.total} (${_indexJob!.percent.toStringAsFixed(1)}%)'
+                  '${_indexJob!.etaSeconds != null ? ' • ETA ${_indexJob!.etaSeconds!.round()}s' : ''}',
+                ),
+              ),
+              FButton(
+                variant: .destructive,
+                size: .xs,
+                mainAxisSize: .min,
+                prefix: const Icon(FLucideIcons.square, size: 12),
+                onPress: _stopIndexJob,
+                child: const Text('Stop'),
+              ),
+            ] else ...[
+              FButton(
+                variant: .outline,
+                size: .xs,
+                mainAxisSize: .min,
+                prefix: const Icon(FLucideIcons.layers, size: 12),
+                onPress: () => _startIndexJob(500),
+                child: Text(
+                  _visualStats != null
+                      ? 'Index 500 (${_visualStats!.indexedPhotos}/${_visualStats!.totalPhotos})'
+                      : 'Index 500',
+                ),
+              ),
+              FButton(
+                variant: .secondary,
+                size: .xs,
+                mainAxisSize: .min,
+                prefix: const Icon(FLucideIcons.sparkles, size: 12),
+                onPress: () => _startIndexJob(0),
+                child: const Text('Index All Photos'),
+              ),
+            ],
             const SizedBox(width: 4),
             Text(
               'Ask Examples:',

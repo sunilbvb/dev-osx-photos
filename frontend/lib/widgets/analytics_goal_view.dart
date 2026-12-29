@@ -507,7 +507,7 @@ class _AnalyticsGoalViewState extends State<AnalyticsGoalView> {
                         size: .xs,
                         mainAxisSize: .min,
                         onPress: () => widget.onStartIndexJob!(0),
-                        child: const Text('Index All Cached'),
+                        child: const Text('Index All Photos'),
                       ),
                     ],
                   ],
