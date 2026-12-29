@@ -399,6 +399,14 @@ def natural_language_search(
         interpreted.append("non_camera:true")
     if want_one_eye_closed:
         interpreted.append("visual:one_eye_closed")
+        try:
+            vs = cache.get_visual_stats()
+            if vs.total_photos > 0 and vs.indexed_percent < 50.0:
+                interpreted.append(
+                    f"notice:only {vs.indexed_photos}/{vs.total_photos} ({vs.indexed_percent:.1f}%) indexed — run Visual Indexer to scan more"
+                )
+        except Exception:
+            pass
     if want_eyes_closed:
         interpreted.append("visual:eyes_closed")
     if want_smiling:
@@ -509,14 +517,16 @@ def natural_language_search(
         metrics = item.face_metrics
 
         if want_one_eye_closed:
+            asym_val = metrics.get("eye_asymmetry", 0.0)
+            min_val = metrics.get("min_eye_ratio", 1.0)
+            rel_val = metrics.get("min_eye_rel_ratio", 1.0)
             hit = (
                 "one_eye_closed" in tags_lower
                 or "wink_or_half_blink" in tags_lower
                 or "one eye" in reason_lower
-                or (
-                    metrics.get("eye_asymmetry", 0.0) >= 0.07
-                    and metrics.get("min_eye_ratio", 1.0) < 0.20
-                )
+                or (asym_val >= 0.065 and min_val < 0.22)
+                or (asym_val >= 0.09 and min_val < 0.25)
+                or (rel_val <= 0.68 and asym_val >= 0.055 and min_val < 0.26)
             )
             if not hit:
                 continue

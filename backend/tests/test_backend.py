@@ -1803,6 +1803,59 @@ class ApiAndCacheTests(unittest.TestCase):
             shifted = shift_fn(ShiftTimezoneRequest(uuids=["DEMO-TZ-1"], offset_hours=5.5))
             self.assertEqual(shifted.updated_count, 1)
 
+    def test_one_eye_closed_relative_metrics_and_indexer_skips_neutral(self) -> None:
+        from backend.nl_search import natural_language_search
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "one_eye.db"
+            cache = LibraryCache(db_path)
+            items = [
+                PhotoItem(
+                    uuid="EYE-1",
+                    filename="wide_wink.jpg",
+                    media_type="photo",
+                    date_iso="2025-01-10T10:00:00+00:00",
+                    size_bytes=2_000_000,
+                    has_local_preview=True,
+                    face_metrics={
+                        "eye_asymmetry": 0.14,
+                        "min_eye_ratio": 0.22,
+                        "min_eye_rel_ratio": 0.61,
+                    },
+                ),
+                PhotoItem(
+                    uuid="EYE-NEUTRAL",
+                    filename="already_scanned_neutral.jpg",
+                    media_type="photo",
+                    date_iso="2025-01-11T10:00:00+00:00",
+                    size_bytes=2_000_000,
+                    has_local_preview=True,
+                    visual_tags=[],
+                    face_metrics={"mean_luma": 150.0},
+                ),
+                PhotoItem(
+                    uuid="EYE-UNSCANNED",
+                    filename="never_scanned.jpg",
+                    media_type="photo",
+                    date_iso="2025-01-12T10:00:00+00:00",
+                    size_bytes=2_000_000,
+                    has_local_preview=True,
+                    visual_tags=[],
+                    face_metrics={},
+                ),
+            ]
+            cache.replace_scan(items, source_mode="demo", library_path=None)
+
+            # Neutral photo with face_metrics is counted as indexed and skipped by list_index_candidates
+            cands = cache.list_index_candidates(only_unindexed=True, limit=10)
+            self.assertEqual([c.uuid for c in cands], ["EYE-UNSCANNED"])
+            stats = cache.get_visual_stats()
+            self.assertEqual(stats.indexed_photos, 2)
+
+            # Relative eye asymmetry matches wide_wink.jpg even with min_eye_ratio=0.22
+            res = natural_language_search(cache, "one eye closed", limit=20)
+            self.assertEqual([i.uuid for i in res.items], ["EYE-1"])
+
 
 if __name__ == "__main__":
     unittest.main()

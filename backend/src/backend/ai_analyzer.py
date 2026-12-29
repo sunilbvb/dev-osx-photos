@@ -255,12 +255,16 @@ def analyze_visual_signals_apple_vision(
                 tags.append("group_shot")
             min_eye = 1.0
             max_asym = 0.0
+            min_rel_ratio = 1.0
+            best_pair: tuple[float, float] | None = None
+            max_yaw = 0.0
             for face in results:
+                face_yaw = 0.0
                 yaw_val = getattr(face, "yaw", lambda: None)()
                 if yaw_val is not None:
-                    yaw_deg = round(abs(float(yaw_val)) * 57.2958, 1)
-                    metrics["yaw_deg"] = yaw_deg
-                    if yaw_deg >= 28.0:
+                    face_yaw = round(abs(float(yaw_val)) * 57.2958, 1)
+                    max_yaw = max(max_yaw, face_yaw)
+                    if face_yaw >= 28.0:
                         tags.append("looking_away")
 
                 lm = face.landmarks()
@@ -269,17 +273,31 @@ def analyze_visual_signals_apple_vision(
                 left_ar = _eye_aspect_ratio(lm.leftEye())
                 right_ar = _eye_aspect_ratio(lm.rightEye())
                 if left_ar is not None and right_ar is not None:
-                    metrics["left_eye_ratio"] = left_ar
-                    metrics["right_eye_ratio"] = right_ar
-                    min_eye = min(min_eye, left_ar, right_ar)
-                    asym = round(abs(left_ar - right_ar), 4)
-                    max_asym = max(max_asym, asym)
+                    lo, hi = min(left_ar, right_ar), max(left_ar, right_ar)
+                    min_eye = min(min_eye, lo)
+                    asym = round(hi - lo, 4)
+                    rel = round(lo / hi, 4) if hi > 1e-6 else 1.0
+                    # Ignore extreme side-profiles for eye asymmetry where perspective hides the far eye.
+                    is_frontalish = face_yaw < 38.0
+                    if is_frontalish:
+                        if asym > max_asym:
+                            max_asym = asym
+                            best_pair = (left_ar, right_ar)
+                        if rel < min_rel_ratio:
+                            min_rel_ratio = rel
+                    elif best_pair is None:
+                        best_pair = (left_ar, right_ar)
+
                     if left_ar < 0.16 and right_ar < 0.16:
                         tags.append("eyes_closed")
-                    elif min(left_ar, right_ar) < 0.18 and max(left_ar, right_ar) >= 0.21 and asym >= 0.07:
+                    elif is_frontalish and (
+                        (lo < 0.18 and hi >= 0.21 and asym >= 0.065)
+                        or (rel <= 0.68 and asym >= 0.055 and lo < 0.26)
+                        or (asym >= 0.09 and lo < 0.24)
+                    ):
                         tags.extend(["one_eye_closed", "wink_or_half_blink"])
-                    elif asym >= 0.10 and min(left_ar, right_ar) < 0.22:
-                        tags.append("one_eye_closed")
+                    elif lo < 0.15 and hi >= 0.20 and asym >= 0.06:
+                        tags.extend(["one_eye_closed", "wink_or_half_blink"])
 
                 mouth_curve, mouth_open = _lip_geometry(lm.outerLips(), lm.innerLips())
                 if mouth_curve is not None:
@@ -296,10 +314,17 @@ def analyze_visual_signals_apple_vision(
                         tags.append("mouth_open")
                         if mouth_curve is not None and mouth_curve >= 0.022:
                             tags.append("laughing")
+            if max_yaw > 0.0:
+                metrics["yaw_deg"] = max_yaw
+            if best_pair is not None:
+                metrics["left_eye_ratio"] = best_pair[0]
+                metrics["right_eye_ratio"] = best_pair[1]
             if min_eye < 1.0:
                 metrics["min_eye_ratio"] = min_eye
             if max_asym > 0.0:
                 metrics["eye_asymmetry"] = max_asym
+            if min_rel_ratio < 1.0:
+                metrics["min_eye_rel_ratio"] = min_rel_ratio
     except Exception:
         pass
 

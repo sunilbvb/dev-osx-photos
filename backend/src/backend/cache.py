@@ -1921,7 +1921,9 @@ class LibraryCache:
         """Select local-preview photos prioritized for fast background visual indexing."""
         clauses = ["media_type = 'photo'", "has_local_preview = 1"]
         if only_unindexed:
-            clauses.append("(visual_tags_json = '[]' AND (ai_caption IS NULL OR ai_caption = ''))")
+            clauses.append(
+                "(visual_tags_json = '[]' AND face_metrics_json = '{}' AND (ai_caption IS NULL OR ai_caption = ''))"
+            )
         where_sql = "WHERE " + " AND ".join(clauses)
         order_sql = (
             "CASE WHEN persons_json != '[]' THEN 0 ELSE 1 END, "
@@ -1944,7 +1946,7 @@ class LibraryCache:
                 """
                 SELECT
                     COUNT(*) AS total_photos,
-                    COALESCE(SUM(CASE WHEN visual_tags_json != '[]' OR (ai_caption IS NOT NULL AND ai_caption != '') THEN 1 ELSE 0 END), 0) AS indexed_photos
+                    COALESCE(SUM(CASE WHEN visual_tags_json != '[]' OR face_metrics_json != '{}' OR (ai_caption IS NOT NULL AND ai_caption != '') THEN 1 ELSE 0 END), 0) AS indexed_photos
                 FROM photos
                 WHERE media_type = 'photo'
                 """
