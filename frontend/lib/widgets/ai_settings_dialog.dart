@@ -105,6 +105,14 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                       ),
                     ),
                     FBadge(
+                      variant: _status!.lmstudioRunning ? .primary : .secondary,
+                      child: Text(
+                        _status!.lmstudioRunning
+                            ? 'LM Studio: Running (${_status!.lmstudioModels.length} model(s))'
+                            : 'LM Studio: Offline',
+                      ),
+                    ),
+                    FBadge(
                       variant: _status!.ollamaRunning ? .primary : .secondary,
                       child: Text(
                         _status!.ollamaRunning
@@ -134,12 +142,28 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                 runSpacing: 8,
                 children: [
                   _providerChip('apple_vision', 'Apple Vision OCR (Offline)'),
+                  _providerChip('lmstudio', 'LM Studio (Local VLM)'),
                   _providerChip('ollama', 'Ollama (Local VLM)'),
                   _providerChip('mlx_vlm', 'MLX-VLM (Apple Silicon)'),
                   _providerChip('gemini', 'Gemini (Opt-In)'),
                   _providerChip('openai', 'OpenAI (Opt-In)'),
                 ],
               ),
+              if (_provider == 'lmstudio' && _status != null && _status!.lmstudioModels.isNotEmpty)
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final m in _status!.lmstudioModels.take(8))
+                      FButton(
+                        variant: _modelController.text == m ? .primary : .outline,
+                        size: .xs,
+                        mainAxisSize: .min,
+                        onPress: () => setState(() => _modelController.text = m),
+                        child: Text(m),
+                      ),
+                  ],
+                ),
               if (_provider == 'ollama') ...[
                 FTextField(
                   control: .managed(controller: _ollamaUrlController),
@@ -167,6 +191,7 @@ class _AiSettingsDialogState extends State<AiSettingsDialog> {
                   control: .managed(controller: _modelController),
                   label: const Text('Model Name (optional override)'),
                   hint: switch (_provider) {
+                    'lmstudio' => 'google/gemma-4-e4b',
                     'ollama' => 'qwen2.5vl:7b',
                     'mlx_vlm' => 'mlx-community/Qwen2.5-VL-7B-Instruct-4bit',
                     'gemini' => 'gemini-2.5-flash',

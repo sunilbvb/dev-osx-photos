@@ -3831,6 +3831,58 @@ class _DashboardPageState extends State<DashboardPage> {
               ),
           ],
         ),
+      if (_nlSearchActive)
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          crossAxisAlignment: .center,
+          children: [
+            Text(
+              'Outfit Color:',
+              style: context.theme.typography.body.xs.copyWith(color: context.theme.colors.mutedForeground),
+            ),
+            for (final (label, swatch) in const [
+              ('Orange', Color(0xFFF97316)),
+              ('Red', Color(0xFFEF4444)),
+              ('Yellow', Color(0xFFEAB308)),
+              ('Green', Color(0xFF22C55E)),
+              ('Blue', Color(0xFF3B82F6)),
+              ('Pink', Color(0xFFEC4899)),
+              ('Purple', Color(0xFFA855F7)),
+              ('Black', Color(0xFF1F2937)),
+              ('White', Color(0xFFF8FAFC)),
+              ('Brown', Color(0xFF92400E)),
+              ('Grey', Color(0xFF6B7280)),
+            ])
+              FButton(
+                variant: .outline,
+                size: .xs,
+                mainAxisSize: .min,
+                prefix: Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(
+                    color: swatch,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white24),
+                  ),
+                ),
+                onPress: () {
+                  final colorWord = label.toLowerCase();
+                  final q = _selectedPerson != 'all'
+                      ? '$_selectedPerson $colorWord shirt'
+                      : '$colorWord shirt';
+                  setState(() {
+                    _nlSearchActive = true;
+                    _searchQuery = q;
+                    _searchController.text = q;
+                  });
+                  _fetchPhotos();
+                },
+                child: Text(label),
+              ),
+          ],
+        ),
       if (_nlSearchActive && _nlInterpreted.isNotEmpty)
         Wrap(
           spacing: 6,

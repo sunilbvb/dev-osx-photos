@@ -249,7 +249,7 @@ class ClusterListResponse(BaseModel):
     total_recoverable_bytes: int
 
 
-AiProvider = Literal["apple_vision", "mlx_vlm", "ollama", "gemini", "openai"]
+AiProvider = Literal["apple_vision", "lmstudio", "mlx_vlm", "ollama", "gemini", "openai"]
 
 
 class AiAnalyzeRequest(BaseModel):
@@ -284,9 +284,11 @@ class AiClusterPickRequest(BaseModel):
 
 
 class AiStatusResponse(BaseModel):
-    """Availability status of local Apple Vision, MLX-VLM, Ollama, and macOS video tools."""
+    """Availability status of local Apple Vision, LM Studio, MLX-VLM, Ollama, and macOS video tools."""
 
     apple_vision_available: bool
+    lmstudio_running: bool = False
+    lmstudio_models: list[str] = Field(default_factory=list)
     mlx_vlm_available: bool = False
     ollama_running: bool
     ollama_models: list[str] = Field(default_factory=list)

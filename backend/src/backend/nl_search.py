@@ -389,6 +389,21 @@ def natural_language_search(
     want_tilted = any(p in lower for p in ("tilt", "crooked", "horizon"))
     want_pocket = any(p in lower for p in ("pocket", "floor", "accidental", "finger"))
 
+    _color_map = {
+        "orange": "orange", "red": "red", "crimson": "red", "maroon": "maroon",
+        "yellow": "yellow", "green": "green", "teal": "teal", "blue": "blue",
+        "navy": "navy", "purple": "purple", "pink": "pink", "brown": "brown",
+        "beige": "beige", "cream": "beige", "white": "white", "black": "black",
+        "grey": "grey", "gray": "grey",
+    }
+    _garment_words = {
+        "shirt", "tshirt", "t-shirt", "tee", "kurta", "saree", "dress",
+        "jacket", "hoodie", "top", "coat", "outfit", "wearing", "cloth", "clothes",
+    }
+    q_words = set(re.findall(r"[a-z]+", lower))
+    want_outfit_colors = sorted({_color_map[w] for w in q_words if w in _color_map})
+    outfit_tokens = (set(_color_map) | _garment_words | {"t"}) if want_outfit_colors else set()
+
     if want_videos and not want_photos:
         interpreted.append("type:video")
     elif want_photos and not want_videos:
@@ -425,6 +440,16 @@ def natural_language_search(
         interpreted.append("visual:tilted_horizon")
     if want_pocket:
         interpreted.append("visual:pocket_or_floor")
+    if want_outfit_colors:
+        interpreted.extend(f"outfit:{c}" for c in want_outfit_colors)
+        try:
+            vs = cache.get_visual_stats()
+            if vs.total_photos > 0 and vs.indexed_percent < 50.0:
+                interpreted.append(
+                    f"notice:only {vs.indexed_photos}/{vs.total_photos} ({vs.indexed_percent:.1f}%) indexed — run Index All Photos to tag shirt colors"
+                )
+        except Exception:
+            pass
     if want_blurry:
         interpreted.append("blurry")
     if want_worst:
@@ -453,7 +478,7 @@ def natural_language_search(
     interpreted.extend(f"exclude_person:{p}" for p in exclude_persons)
     interpreted.extend(date_labels)
 
-    handled_all = _STOP_WORDS | _HANDLED_KEYWORDS | album_tokens | person_tokens | date_tokens
+    handled_all = _STOP_WORDS | _HANDLED_KEYWORDS | album_tokens | person_tokens | date_tokens | outfit_tokens
     tokens = [
         t
         for t in re.findall(r"[a-z0-9_-]+", lower)
@@ -561,6 +586,16 @@ def natural_language_search(
                 or (item.quality_tier == "worst" and not item.persons)
             )
             if not hit:
+                continue
+
+        if want_outfit_colors:
+            caption_lower = (item.ai_caption or "").lower()
+            reason_and_note = f"{reason_lower} {caption_lower} {labels_lower} {(item.user_note or '').lower()}"
+            color_hit = any(
+                f"outfit_{c}" in tags_lower or c in reason_and_note
+                for c in want_outfit_colors
+            )
+            if not color_hit:
                 continue
 
         if want_smiling:

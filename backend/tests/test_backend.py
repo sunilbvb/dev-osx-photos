@@ -1856,6 +1856,80 @@ class ApiAndCacheTests(unittest.TestCase):
             res = natural_language_search(cache, "one eye closed", limit=20)
             self.assertEqual([i.uuid for i in res.items], ["EYE-1"])
 
+    def test_outfit_color_detection_person_search_and_lmstudio_provider(self) -> None:
+        import io
+        from PIL import Image
+        from backend.ai_analyzer import (
+            _classify_rgb_outfit_color,
+            detect_torso_outfit_colors,
+            probe_lmstudio,
+        )
+        from backend.nl_search import natural_language_search
+
+        self.assertEqual(_classify_rgb_outfit_color(240, 120, 15), "orange")
+        self.assertEqual(_classify_rgb_outfit_color(20, 80, 220), "blue")
+        self.assertEqual(_classify_rgb_outfit_color(15, 15, 15), "black")
+        self.assertEqual(_classify_rgb_outfit_color(248, 248, 248), "white")
+
+        # Synthetic image: neutral background, bright orange shirt in lower half
+        img = Image.new("RGB", (200, 300), (240, 240, 240))
+        for y in range(110, 280):
+            for x in range(40, 160):
+                img.putpixel((x, y), (245, 115, 10))
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG")
+        # Face box in Vision bottom-left coords: top-ish centered (x=0.35, y=0.65, w=0.30, h=0.20)
+        tags = detect_torso_outfit_colors(buf.getvalue(), [(0.35, 0.65, 0.30, 0.20)])
+        self.assertIn("outfit_orange", tags)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = LibraryCache(Path(tmp) / "outfit.db")
+            items = [
+                PhotoItem(
+                    uuid="O1",
+                    filename="anjali_orange.jpg",
+                    media_type="photo",
+                    date_iso="2025-04-10T10:00:00+00:00",
+                    size_bytes=2_000_000,
+                    persons=["Anjali"],
+                    visual_tags=["outfit_orange"],
+                ),
+                PhotoItem(
+                    uuid="O2",
+                    filename="kartik_blue.jpg",
+                    media_type="photo",
+                    date_iso="2025-04-10T10:00:00+00:00",
+                    size_bytes=2_000_000,
+                    persons=["Kartik"],
+                    visual_tags=["outfit_blue"],
+                ),
+            ]
+            cache.replace_scan(items, source_mode="demo", library_path=None)
+
+            r_orange = natural_language_search(cache, "orange t shirt", limit=10)
+            self.assertEqual([i.uuid for i in r_orange.items], ["O1"])
+
+            r_combo = natural_language_search(cache, "anjali orange shirt", limit=10)
+            self.assertEqual([i.uuid for i in r_combo.items], ["O1"])
+
+            r_mismatch = natural_language_search(cache, "kartik orange shirt", limit=10)
+            self.assertEqual(r_mismatch.items, [])
+
+        class _FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+            def read(self):
+                return b'{"data":[{"id":"google/gemma-4-e4b"},{"id":"text-embedding-nomic-embed-text-v1.5"}]}'
+
+        with patch("backend.ai_analyzer.urllib.request.urlopen", return_value=_FakeResp()):
+            ok, models = probe_lmstudio("http://127.0.0.1:1234")
+        self.assertTrue(ok)
+        self.assertEqual(models, ["google/gemma-4-e4b"])
+
 
 if __name__ == "__main__":
     unittest.main()

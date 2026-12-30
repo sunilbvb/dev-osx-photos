@@ -20,6 +20,7 @@ from backend.ai_analyzer import (
     is_apple_vision_available,
     is_mlx_vlm_available,
     pick_best_cluster_with_ai,
+    probe_lmstudio,
     probe_ollama,
 )
 from backend.cache import LibraryCache
@@ -1153,8 +1154,11 @@ def create_app(
     @app.get("/api/ai/status", response_model=AiStatusResponse)
     def ai_status(ollama_url: str = Query(default="http://127.0.0.1:11434")) -> AiStatusResponse:
         ollama_ok, ollama_models = probe_ollama(ollama_url)
+        lms_ok, lms_models = probe_lmstudio()
         return AiStatusResponse(
             apple_vision_available=is_apple_vision_available(),
+            lmstudio_running=lms_ok,
+            lmstudio_models=lms_models,
             ollama_running=ollama_ok,
             ollama_models=ollama_models,
             mlx_vlm_available=is_mlx_vlm_available(),

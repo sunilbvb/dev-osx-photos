@@ -531,6 +531,8 @@ class AiConfig {
 
 class AiStatus {
   final bool appleVisionAvailable;
+  final bool lmstudioRunning;
+  final List<String> lmstudioModels;
   final bool ollamaRunning;
   final List<String> ollamaModels;
   final bool mlxVlmAvailable;
@@ -538,6 +540,8 @@ class AiStatus {
 
   const AiStatus({
     required this.appleVisionAvailable,
+    this.lmstudioRunning = false,
+    this.lmstudioModels = const [],
     required this.ollamaRunning,
     required this.ollamaModels,
     this.mlxVlmAvailable = false,
@@ -546,6 +550,8 @@ class AiStatus {
 
   factory AiStatus.fromJson(Map<String, dynamic> json) => AiStatus(
     appleVisionAvailable: json['apple_vision_available'] as bool? ?? false,
+    lmstudioRunning: json['lmstudio_running'] as bool? ?? false,
+    lmstudioModels: (json['lmstudio_models'] as List? ?? const []).map((e) => e.toString()).toList(),
     ollamaRunning: json['ollama_running'] as bool? ?? false,
     ollamaModels: (json['ollama_models'] as List? ?? const []).map((e) => e.toString()).toList(),
     mlxVlmAvailable: json['mlx_vlm_available'] as bool? ?? false,

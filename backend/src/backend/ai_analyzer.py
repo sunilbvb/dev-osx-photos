@@ -59,6 +59,153 @@ def probe_ollama(ollama_url: str = "http://127.0.0.1:11434") -> tuple[bool, list
         return False, []
 
 
+def probe_lmstudio(lmstudio_url: str = "http://127.0.0.1:1234") -> tuple[bool, list[str]]:
+    """Check if a local LM Studio OpenAI-compatible server is running and list vision/chat models."""
+    try:
+        req = urllib.request.Request(f"{lmstudio_url.rstrip('/')}/v1/models", method="GET")
+        with urllib.request.urlopen(req, timeout=1.5) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        models = [
+            str(m["id"])
+            for m in payload.get("data", [])
+            if isinstance(m, dict) and m.get("id") and "embed" not in str(m["id"]).lower()
+        ]
+        return True, models
+    except Exception:
+        return False, []
+
+
+_OUTFIT_COLOR_ALIASES: dict[str, str] = {
+    "orange": "orange",
+    "red": "red",
+    "crimson": "red",
+    "maroon": "maroon",
+    "burgundy": "maroon",
+    "yellow": "yellow",
+    "gold": "yellow",
+    "green": "green",
+    "olive": "green",
+    "teal": "teal",
+    "cyan": "teal",
+    "turquoise": "teal",
+    "blue": "blue",
+    "navy": "navy",
+    "purple": "purple",
+    "violet": "purple",
+    "lavender": "purple",
+    "pink": "pink",
+    "magenta": "pink",
+    "brown": "brown",
+    "beige": "beige",
+    "cream": "beige",
+    "tan": "beige",
+    "khaki": "beige",
+    "white": "white",
+    "black": "black",
+    "grey": "grey",
+    "gray": "grey",
+    "silver": "grey",
+}
+
+
+def _classify_rgb_outfit_color(r: int, g: int, b: int) -> str | None:
+    """Classify an RGB pixel into a human-friendly clothing color, skipping likely skin tones."""
+    import colorsys
+
+    h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+    hue = h * 360.0
+
+    # Achromatic colors
+    if v < 0.20:
+        return "black"
+    if s < 0.16:
+        if v >= 0.80:
+            return "white"
+        if v <= 0.34:
+            return "black"
+        return "grey"
+
+    # Skip warm mid-saturation skin tones so face/neck pixels don't pollute shirt color.
+    if 12.0 <= hue <= 42.0 and 0.18 <= s <= 0.58 and 0.35 <= v <= 0.90:
+        return None
+
+    if hue < 15.0 or hue >= 340.0:
+        return "maroon" if v < 0.45 else ("pink" if s < 0.55 and v > 0.65 else "red")
+    if hue < 42.0:
+        if v < 0.48:
+            return "brown"
+        if s < 0.38 and v > 0.65:
+            return "beige"
+        return "orange"
+    if hue < 68.0:
+        if s < 0.35 and v > 0.68:
+            return "beige"
+        if v < 0.48:
+            return "brown"
+        return "yellow"
+    if hue < 165.0:
+        return "green"
+    if hue < 198.0:
+        return "teal"
+    if hue < 252.0:
+        return "navy" if v < 0.42 else "blue"
+    if hue < 300.0:
+        return "purple"
+    return "pink"
+
+
+def detect_torso_outfit_colors(
+    image_bytes: bytes,
+    face_boxes: list[tuple[float, float, float, float]],
+) -> list[str]:
+    """Sample upper-torso regions below each detected Vision face box (origin bottom-left).
+
+    Returns sorted `outfit_<color>` tags representing dominant shirt/t-shirt/top colors.
+    """
+    if not face_boxes:
+        return []
+    try:
+        from collections import Counter
+
+        with Image.open(io.BytesIO(image_bytes)) as img:
+            rgb = img.convert("RGB")
+            iw, ih = rgb.size
+            if iw < 16 or ih < 16:
+                return []
+            tags: list[str] = []
+            for bx, by, bw, bh in face_boxes:
+                # Vision coords: (0,0) is bottom-left. Flip to PIL top-left.
+                top_face = (1.0 - (by + bh)) * ih
+                bot_face = (1.0 - by) * ih
+                face_h = max(1.0, bot_face - top_face)
+                face_w = max(1.0, bw * iw)
+                cx = (bx + bw * 0.5) * iw
+
+                x0 = int(max(0, cx - face_w * 0.80))
+                x1 = int(min(iw, cx + face_w * 0.80))
+                y0 = int(max(0, bot_face + face_h * 0.12))
+                y1 = int(min(ih, bot_face + face_h * 1.65))
+                if x1 - x0 < 8 or y1 - y0 < 8:
+                    continue
+
+                crop = rgb.crop((x0, y0, x1, y1)).resize((24, 24))
+                counts: Counter[str] = Counter()
+                total = 0
+                for px in crop.get_flattened_data():
+                    label = _classify_rgb_outfit_color(px[0], px[1], px[2])
+                    if label is not None:
+                        counts[label] += 1
+                        total += 1
+                if total < 20:
+                    continue
+                for color_name, cnt in counts.most_common(2):
+                    if cnt / total >= 0.24:
+                        tags.append(f"outfit_{color_name}")
+            return sorted(set(tags))
+    except Exception:
+        return []
+
+
 _MLX_CACHE: dict[str, tuple[object, object, object]] = {}
 
 
@@ -258,7 +405,15 @@ def analyze_visual_signals_apple_vision(
             min_rel_ratio = 1.0
             best_pair: tuple[float, float] | None = None
             max_yaw = 0.0
+            face_boxes: list[tuple[float, float, float, float]] = []
             for face in results:
+                try:
+                    bb = face.boundingBox()
+                    face_boxes.append(
+                        (float(bb.origin.x), float(bb.origin.y), float(bb.size.width), float(bb.size.height))
+                    )
+                except Exception:
+                    pass
                 face_yaw = 0.0
                 yaw_val = getattr(face, "yaw", lambda: None)()
                 if yaw_val is not None:
@@ -325,6 +480,8 @@ def analyze_visual_signals_apple_vision(
                 metrics["eye_asymmetry"] = max_asym
             if min_rel_ratio < 1.0:
                 metrics["min_eye_rel_ratio"] = min_rel_ratio
+            if face_boxes:
+                tags.extend(detect_torso_outfit_colors(image_bytes, face_boxes))
     except Exception:
         pass
 
@@ -613,6 +770,13 @@ def _match_local_visual_question(item: PhotoItem, question: str) -> tuple[bool, 
         if hit:
             return True, 0.82, ["looking_away"], item.ai_reason or "Subject turned or looking away from camera."
         return False, 0.0, [], ""
+
+    for word, canonical in _OUTFIT_COLOR_ALIASES.items():
+        if word in q:
+            target_tag = f"outfit_{canonical}"
+            if target_tag in tags or word in caption_lower or word in labels:
+                return True, 0.84, [target_tag], f"Detected {canonical} outfit/shirt color on subject."
+            return False, 0.0, [], ""
 
     if any(k in q for k in ("ugly", "awkward", "unflattering", "bad face")):
         hit = (
@@ -938,6 +1102,7 @@ def _resize_for_vlm(image_bytes: bytes, max_edge: int = 768) -> bytes:
 def _default_model_for(provider: AiProvider) -> str:
     return {
         "apple_vision": "apple-vision-ocr",
+        "lmstudio": "google/gemma-4-e4b",
         "ollama": "qwen2.5vl:7b",
         "mlx_vlm": "mlx-community/Qwen2.5-VL-7B-Instruct-4bit",
         "gemini": "gemini-2.5-flash",
@@ -989,6 +1154,37 @@ def _call_vlm(
                 verbose=False,
             )
         return str(getattr(output, "text", output))
+
+    if provider == "lmstudio":
+        lm_base = (
+            ollama_url.rstrip("/")
+            if ("1234" in ollama_url or "/v1" in ollama_url)
+            else "http://127.0.0.1:1234"
+        )
+        endpoint = f"{lm_base}/chat/completions" if lm_base.endswith("/v1") else f"{lm_base}/v1/chat/completions"
+        payload = {
+            "model": chosen_model,
+            "temperature": 0.1,
+            "max_tokens": 220,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+                    ],
+                }
+            ],
+        }
+        req = urllib.request.Request(
+            endpoint,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return str(data["choices"][0]["message"]["content"])
 
     if provider == "ollama":
         payload = {
