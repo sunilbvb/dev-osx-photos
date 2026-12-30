@@ -281,7 +281,7 @@ def parse_filename_date(filename: str) -> tuple[datetime | None, str, bool]:
 
 
 def find_whatsapp_date_candidates(cache: LibraryCache, *, limit: int = 50) -> DateRescueListResponse:
-    items, _ = cache.list_photos(bucket="all", sort="newest", limit=1500)
+    items = cache.list_all_photos()
     found: list[DateRescueCandidate] = []
     for it in items:
         parsed, src_label, has_time = parse_filename_date(it.filename)
@@ -311,7 +311,7 @@ def find_whatsapp_date_candidates(cache: LibraryCache, *, limit: int = 50) -> Da
 
 
 def detect_timezone_drift(cache: LibraryCache, *, limit: int = 50) -> TimezoneDriftResponse:
-    items, _ = cache.list_photos(bucket="all", sort="newest", limit=1500)
+    items = cache.list_all_photos()
     found: list[TimezoneDriftCandidate] = []
     for it in items:
         parsed, _, has_time = parse_filename_date(it.filename)

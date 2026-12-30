@@ -477,21 +477,35 @@ def run_custom_rule(cache: LibraryCache, rule_id: int) -> CustomRuleRunResponse 
     )
 
 
-_AMOUNT_RE = re.compile(r"(?:(₹|INR|Rs\.?|\$|USD|EUR|€)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?))", re.IGNORECASE)
+_AMOUNT_RE = re.compile(
+    r"(?:(₹|INR|Rs\.?|\$|USD|EUR|€)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?))",
+    re.IGNORECASE,
+)
+_TOTAL_NUM_RE = re.compile(
+    r"(?:grand\s+total|net\s+total|amount\s+due|total\s+amount|total)\s*[:=\-]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)",
+    re.IGNORECASE,
+)
 
 
 def extract_receipt_expenses(cache: LibraryCache) -> ExpenseSummaryResponse:
-    items, _ = cache.list_photos(bucket="all", limit=5000)
+    with cache._connect() as conn:
+        raw_rows = conn.execute(
+            "SELECT * FROM photos WHERE ocr_text IS NOT NULL AND ocr_text != '' ORDER BY date_iso DESC"
+        ).fetchall()
+    items = [cache._row_to_item(r) for r in raw_rows]
     rows: list[ExpenseRow] = []
     total = 0.0
     for it in items:
         text = (it.ocr_text or "").strip()
         is_receipt = (it.doc_category or "") in {"receipt", "invoice", "bill"} or any(
-            k in text.lower() for k in ("total", "invoice", "receipt", "subtotal", "tax", "gst")
+            k in text.lower() for k in ("total", "invoice", "receipt", "subtotal", "tax", "gst", "amount paid", "bill no")
         )
         if not text or not is_receipt:
             continue
-        matches = _AMOUNT_RE.findall(text)
+        matches = list(_AMOUNT_RE.findall(text))
+        if not matches:
+            for amt_str in _TOTAL_NUM_RE.findall(text):
+                matches.append(("INR", amt_str))
         if not matches:
             continue
         # Pick the largest currency amount found on the receipt (usually Grand Total)

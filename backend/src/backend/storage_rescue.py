@@ -742,13 +742,16 @@ def list_heavy_uncompressed(
     min_mb: float = 3.0,
     limit: int = 30,
 ) -> HeavyUncompressedResponse:
-    items, _ = cache.list_photos(bucket="all", media_type="photo", sort="size", limit=max(limit * 10, 400))
+    ext_clauses = " OR ".join(f"LOWER(filename) LIKE '%{e}'" for e in sorted(_UNCOMPRESSED_EXTS))
+    with cache._connect() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM photos WHERE media_type = 'photo' AND triage_status != 'trash' AND ({ext_clauses}) ORDER BY size_bytes DESC"
+        ).fetchall()
+    items = [cache._row_to_item(r) for r in rows]
     source_mode = cache.get_source_mode()
     min_bytes = int(min_mb * 1024 * 1024)
     selected: list[HeavyUncompressedCandidate] = []
     for it in items:
-        if it.triage_status == "trash":
-            continue
         ext = Path(it.filename).suffix.lower()
         if ext not in _UNCOMPRESSED_EXTS:
             continue

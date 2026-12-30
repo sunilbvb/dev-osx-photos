@@ -646,9 +646,8 @@ def natural_language_search(
             caption_lower = (item.ai_caption or "").lower()
             is_low_light = (
                 bool({"very_dark", "underexposed"} & tags_lower)
-                or metrics.get("mean_luma", 255.0) < 52.0
-                or metrics.get("dark_fraction", 0.0) >= 0.72
-                or (item.scores.low_light is not None and item.scores.low_light < 0.25)
+                or metrics.get("mean_luma", 255.0) < 65.0
+                or metrics.get("dark_fraction", 0.0) >= 0.65
                 or "night" in labels_lower
                 or "dark" in labels_lower
                 or "low light" in labels_lower
