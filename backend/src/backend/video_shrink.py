@@ -558,6 +558,24 @@ class VideoShrinkManager:
         with self._lock:
             return self._jobs.get(uuid) or ShrinkJobStatus(uuid=uuid, filename="")
 
+    def list_jobs(self) -> list[ShrinkJobStatus]:
+        with self._lock:
+            jobs = list(self._jobs.values())
+        active_states = {"queued", "downloading", "compressing", "awaiting_verify", "replacing"}
+        jobs.sort(key=lambda j: (j.state not in active_states, j.updated_at or ""), reverse=False)
+        # Put active first, then newest updated_at first within each group
+        active = sorted(
+            [j for j in jobs if j.state in active_states],
+            key=lambda j: j.updated_at or "",
+            reverse=True,
+        )
+        other = sorted(
+            [j for j in jobs if j.state not in active_states and j.state != "idle"],
+            key=lambda j: j.updated_at or "",
+            reverse=True,
+        )
+        return [*active, *other[:15]]
+
     def get_compare_info(self, uuid: str) -> ShrinkCompareInfo | None:
         with self._lock:
             job = self._jobs.get(uuid)

@@ -1629,6 +1629,25 @@ def create_app(
     def index_job_status() -> VisualIndexJobStatus:
         return indexer.status()
 
+    @app.get("/api/jobs")
+    def list_background_jobs() -> dict[str, object]:
+        idx_status = indexer.status()
+        batch_status = batch_shrink_manager.get_status()
+        shrink_jobs = shrink_manager.list_jobs()
+        active_shrink_states = {"queued", "downloading", "compressing", "awaiting_verify", "replacing"}
+        active_shrinks = sum(1 for j in shrink_jobs if j.state in active_shrink_states)
+        running_count = (
+            (1 if idx_status.running else 0)
+            + (1 if batch_status.running else 0)
+            + active_shrinks
+        )
+        return {
+            "running_count": running_count,
+            "visual_indexer": idx_status.model_dump(),
+            "batch_shrink": batch_status.model_dump(),
+            "video_shrinks": [j.model_dump() for j in shrink_jobs],
+        }
+
     @app.post("/api/ai/index-job/stop", response_model=VisualIndexJobStatus)
     def stop_index_job() -> VisualIndexJobStatus:
         return indexer.stop()

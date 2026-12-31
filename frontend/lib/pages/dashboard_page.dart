@@ -10,6 +10,7 @@ import '../services/file_download.dart';
 import '../widgets/ai_settings_dialog.dart';
 import '../widgets/album_suggestions_view.dart';
 import '../widgets/analytics_goal_view.dart';
+import '../widgets/background_jobs_dialog.dart';
 import '../widgets/best_moments_view.dart';
 import '../widgets/clusters_view.dart';
 import '../widgets/command_palette_dialog.dart';
@@ -96,6 +97,7 @@ class _DashboardPageState extends State<DashboardPage> {
   SpaceImpactOutcome? _spaceImpact;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   bool _sidebarCollapsed = false;
+  int _backendRunningJobs = 0;
   TripSummary? _activeTrip;
   bool _nlSearchActive = false;
   List<String> _nlInterpreted = const [];
@@ -888,6 +890,26 @@ class _DashboardPageState extends State<DashboardPage> {
     );
   }
 
+  void _openBackgroundJobs() {
+    showFDialog<void>(
+      context: context,
+      builder: (ctx, _, _) => BackgroundJobsDialog(
+        api: _api,
+        scanning: _scanning,
+        clustering: _clustersBuilding,
+        analyzingBatch: _analyzingBatch,
+        onStartIndexAll: () => _startIndexJob(50000),
+        onOpenStorageRescue: () => _switchSection('storage_rescue'),
+        onStopIndexer: _stopIndexJob,
+        onRunningCountChanged: (count) {
+          if (mounted && _backendRunningJobs != count) {
+            setState(() => _backendRunningJobs = count);
+          }
+        },
+      ),
+    );
+  }
+
   void _openCommandPalette() {
     const outfitColors = <(String, Color)>[
       ('Orange', Color(0xFFF97316)),
@@ -1015,6 +1037,16 @@ class _DashboardPageState extends State<DashboardPage> {
         icon: FLucideIcons.slidersHorizontal,
         keywords: 'ai model lmstudio lm studio ollama gemini openai settings',
         onRun: _openAiSettingsDialog,
+      ),
+      CommandAction(
+        label: 'Background Processes & Jobs',
+        subtitle: _backendRunningJobs > 0 || (_indexJob?.running ?? false)
+            ? 'View live progress & stop running background tasks (Cmd + J)'
+            : 'Monitor visual indexer, video shrinks, batch jobs & recent runs (Cmd + J)',
+        icon: FLucideIcons.activity,
+        keywords:
+            'background process processes job jobs task tasks queue activity running progress status monitor indexer shrink batch',
+        onRun: _openBackgroundJobs,
       ),
       CommandAction(
         label: 'Toggle Sidebar',
@@ -2429,6 +2461,10 @@ class _DashboardPageState extends State<DashboardPage> {
       _toggleSidebar();
       return .handled;
     }
+    if (isCmdOrCtrl && key == LogicalKeyboardKey.keyJ) {
+      _openBackgroundJobs();
+      return .handled;
+    }
 
     if (_isTextInputFocused() || isCmdOrCtrl || pressed.isAltPressed) {
       return .ignored;
@@ -2453,7 +2489,8 @@ class _DashboardPageState extends State<DashboardPage> {
     final hasActiveJob = _scanning ||
         _analyzingBatch ||
         _clustersBuilding ||
-        (_indexJob?.running ?? false);
+        (_indexJob?.running ?? false) ||
+        _backendRunningJobs > 0;
 
     return Focus(
       autofocus: true,
@@ -2496,25 +2533,30 @@ class _DashboardPageState extends State<DashboardPage> {
                 ? 'Clustering similar shots...'
                 : _analyzingBatch
                     ? 'Running AI / OCR...'
-                    : 'Indexing visuals...';
-    return FCard(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: Row(
-          mainAxisSize: .min,
-          spacing: 8,
-          children: [
-            const SizedBox(width: 14, height: 14, child: FCircularProgress()),
-            Text(label, style: context.theme.typography.body.xs.copyWith(fontWeight: .w600)),
-            if (_indexJob?.running ?? false)
-              FButton(
-                variant: .ghost,
-                size: .xs,
-                mainAxisSize: .min,
-                onPress: _stopIndexJob,
-                child: const Text('Stop'),
-              ),
-          ],
+                    : _backendRunningJobs > 0
+                        ? '$_backendRunningJobs background job(s) running'
+                        : 'Indexing visuals...';
+    return FTappable(
+      onPress: _openBackgroundJobs,
+      child: FCard(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            mainAxisSize: .min,
+            spacing: 8,
+            children: [
+              const SizedBox(width: 14, height: 14, child: FCircularProgress()),
+              Text(label, style: context.theme.typography.body.xs.copyWith(fontWeight: .w600)),
+              if (_indexJob?.running ?? false)
+                FButton(
+                  variant: .ghost,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  onPress: _stopIndexJob,
+                  child: const Text('Stop'),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -2702,6 +2744,15 @@ class _DashboardPageState extends State<DashboardPage> {
               label: const Text('Storage Rescue'),
               selected: _activeSection == 'storage_rescue',
               onPress: () => _switchSection('storage_rescue'),
+            ),
+            FSidebarItem(
+              icon: const Icon(FLucideIcons.activity),
+              label: Text(
+                (_indexJob?.running ?? false) || _backendRunningJobs > 0
+                    ? 'Background Jobs (${(_indexJob?.running ?? false) ? 1 : _backendRunningJobs})'
+                    : 'Background Jobs',
+              ),
+              onPress: _openBackgroundJobs,
             ),
             FSidebarItem(
               icon: const Icon(FLucideIcons.folder),
@@ -3044,6 +3095,32 @@ class _DashboardPageState extends State<DashboardPage> {
             onPress: _openSlideshow,
             child: const Icon(Icons.slideshow, size: 16),
           ),
+        showDrawerButton
+            ? FButton.icon(
+                variant: ((_indexJob?.running ?? false) || _backendRunningJobs > 0)
+                    ? .primary
+                    : .outline,
+                size: .sm,
+                semanticsLabel: 'Background Processes & Jobs (Cmd+J)',
+                onPress: _openBackgroundJobs,
+                child: const Icon(FLucideIcons.activity, size: 15),
+              )
+            : FButton(
+                variant: ((_indexJob?.running ?? false) || _backendRunningJobs > 0)
+                    ? .primary
+                    : .outline,
+                size: .sm,
+                mainAxisSize: .min,
+                prefix: ((_indexJob?.running ?? false) || _backendRunningJobs > 0)
+                    ? const SizedBox(width: 12, height: 12, child: FCircularProgress())
+                    : const Icon(FLucideIcons.activity, size: 14),
+                onPress: _openBackgroundJobs,
+                child: Text(
+                  ((_indexJob?.running ?? false) || _backendRunningJobs > 0)
+                      ? 'Jobs (${(_indexJob?.running ?? false) ? 1 : _backendRunningJobs})'
+                      : 'Jobs',
+                ),
+              ),
         showDrawerButton
             ? FButton.icon(
                 variant: .outline,

@@ -12,6 +12,7 @@ class ShortcutsDialog extends StatelessWidget {
     const rows = [
       ('Cmd + K / Cmd + Shift + K', 'Open Universal Search & Command Palette (outfit colors, people, albums, actions)'),
       ('Cmd + B', 'Collapse / expand left navigation sidebar'),
+      ('Cmd + J', 'Open Background Processes & Jobs monitor'),
       ('Z', 'Undo last Keep / Trash / Protect triage action'),
       ('K', 'Mark current photo as Keep and advance'),
       ('D', 'Mark current photo as Trash and advance'),

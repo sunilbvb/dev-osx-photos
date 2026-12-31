@@ -1002,6 +1002,8 @@ class PhotosApiClient {
   Future<Map<String, dynamic>> getBatchShrinkStatus() =>
       _requestJson('GET', '/api/shrink/batch/status');
 
+  Future<Map<String, dynamic>> getBackgroundJobs() => _requestJson('GET', '/api/jobs');
+
   Future<Map<String, dynamic>> stopBatchShrink() =>
       _requestJson('POST', '/api/shrink/batch/stop');
 

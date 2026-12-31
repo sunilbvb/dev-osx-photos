@@ -2098,6 +2098,16 @@ class ApiAndCacheTests(unittest.TestCase):
             self.assertEqual([i.uuid for i in r_broad.items], ["B1"])
             self.assertIn("broad_match:any_term", r_broad.interpreted_filters)
 
+    def test_background_jobs_endpoint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app = create_app(cache_path=Path(tmp) / "jobs.db")
+            jobs_fn = _route_endpoint(app, "/api/jobs", "GET")
+            snap = jobs_fn()
+            self.assertEqual(snap["running_count"], 0)
+            self.assertIn("visual_indexer", snap)
+            self.assertIn("batch_shrink", snap)
+            self.assertIsInstance(snap["video_shrinks"], list)
+
 
 if __name__ == "__main__":
     unittest.main()
