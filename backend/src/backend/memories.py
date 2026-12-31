@@ -229,11 +229,38 @@ def render_face_avatar_jpeg(
     *,
     source_mode: str,
     size: int = 256,
+    face_cx: float | None = None,
+    face_cy: float | None = None,
+    face_size: float | None = None,
 ) -> bytes:
-    """Return a square cropped face avatar using Apple Vision when available."""
+    """Return a tightly cropped square face portrait using exact Apple Photos bbox or Vision."""
     raw = get_thumbnail_jpeg(item, source_mode)
     with Image.open(io.BytesIO(raw)) as img:
         rgb = ImageOps.exif_transpose(img).convert("RGB")
+        src_w, src_h = rgb.size
+
+        if (
+            face_cx is not None
+            and face_cy is not None
+            and 0.0 <= face_cx <= 1.0
+            and 0.0 <= face_cy <= 1.0
+        ):
+            # Zoom tightly onto THIS exact face with natural headroom (like iOS Photos.app bubbles).
+            ref_size = float(face_size) if (face_size is not None and face_size > 0.02) else 0.22
+            crop_side = max(48, int(round(max(src_w, src_h) * min(0.92, max(0.16, ref_size * 2.1)))))
+            crop_side = min(crop_side, src_w, src_h)
+            cx_px = face_cx * src_w
+            cy_px = face_cy * src_h
+            x0 = int(round(max(0, min(src_w - crop_side, cx_px - crop_side / 2))))
+            y0 = int(round(max(0, min(src_h - crop_side, cy_px - crop_side / 2))))
+            avatar = rgb.crop((x0, y0, x0 + crop_side, y0 + crop_side)).resize(
+                (size, size),
+                Image.Resampling.LANCZOS,
+            )
+            buf = io.BytesIO()
+            avatar.save(buf, format="JPEG", quality=88)
+            return buf.getvalue()
+
         center_norm = _detect_primary_face_center(raw) if source_mode != "demo" else None
         # Focus tighter on the upper center where faces usually sit if Vision finds none.
         fallback_center = center_norm if center_norm is not None else (0.5, 0.36)

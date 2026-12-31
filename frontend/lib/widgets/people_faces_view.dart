@@ -6,26 +6,40 @@ import '../models/photo_models.dart';
 
 class PeopleFacesView extends StatefulWidget {
   final PeopleGalleryOutcome? gallery;
+  final Map<String, dynamic>? faceClusters;
+  final bool discoveringFaces;
   final bool includeUnknown;
   final bool loading;
   final String Function(String uuid) faceUrlBuilder;
+  final String Function(String clusterId)? clusterAvatarUrlBuilder;
+  final String Function(String uuid)? thumbnailUrlBuilder;
   final ValueChanged<bool> onToggleIncludeUnknown;
   final Future<void> Function(String name, String visibility) onSetVisibility;
   final Future<void> Function(String name, bool iosSynced)? onSetIosSynced;
   final Future<void> Function(String oldName, String newName)? onRenamePerson;
+  final Future<void> Function()? onDiscoverFaces;
+  final Future<void> Function(String clusterId, String name)? onNameCluster;
+  final Future<void> Function(String clusterId)? onSkipCluster;
   final VoidCallback? onOpenLibraryToTag;
   final ValueChanged<String> onOpenBestMoments;
   final ValueChanged<String> onOpenInPhotos;
 
   const PeopleFacesView({
     required this.gallery,
+    this.faceClusters,
+    this.discoveringFaces = false,
     required this.includeUnknown,
     required this.loading,
     required this.faceUrlBuilder,
+    this.clusterAvatarUrlBuilder,
+    this.thumbnailUrlBuilder,
     required this.onToggleIncludeUnknown,
     required this.onSetVisibility,
     this.onSetIosSynced,
     this.onRenamePerson,
+    this.onDiscoverFaces,
+    this.onNameCluster,
+    this.onSkipCluster,
     this.onOpenLibraryToTag,
     required this.onOpenBestMoments,
     required this.onOpenInPhotos,
@@ -37,9 +51,10 @@ class PeopleFacesView extends StatefulWidget {
 }
 
 class _PeopleFacesViewState extends State<PeopleFacesView> {
-  String _tab = 'visible'; // 'visible' | 'hidden'
+  String _tab = 'visible'; // 'faces' | 'visible' | 'hidden'
   final TextEditingController _searchCtrl = TextEditingController();
   String _query = '';
+  bool _autoSwitchedTab = false;
 
   @override
   void dispose() {
@@ -54,6 +69,21 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
     final gallery = widget.gallery;
     final allPeople = gallery?.people ?? const [];
     final q = _query.trim().toLowerCase();
+
+    final unnamedClusters = ((widget.faceClusters?['clusters'] as List?) ?? const [])
+        .whereType<Map>()
+        .map((m) => m.cast<String, dynamic>())
+        .toList();
+    final unnamedCount = (widget.faceClusters?['unnamed_count'] as num?)?.toInt() ?? unnamedClusters.length;
+
+    // Auto-open the iOS-style cropped face bubbles tab whenever unnamed clusters exist
+    // and the user hasn't yet named most people (just like iOS Photos.app People & Pets).
+    if (!_autoSwitchedTab && widget.faceClusters != null) {
+      _autoSwitchedTab = true;
+      if (unnamedCount > 0 && (gallery?.visibleCount ?? 0) <= 2) {
+        _tab = 'faces';
+      }
+    }
 
     final filtered = allPeople.where((p) {
       final matchesTab = _tab == 'hidden' ? p.isHidden : !p.isHidden;
@@ -108,6 +138,14 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
                           ),
                         ),
                         FButton(
+                          variant: _tab == 'faces' ? .primary : .outline,
+                          size: .sm,
+                          mainAxisSize: .min,
+                          prefix: const Icon(FLucideIcons.userPlus, size: 14),
+                          onPress: () => setState(() => _tab = 'faces'),
+                          child: Text('Faces to Name ($unnamedCount)'),
+                        ),
+                        FButton(
                           variant: _tab == 'visible' ? .primary : .outline,
                           size: .sm,
                           mainAxisSize: .min,
@@ -122,13 +160,25 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
                           onPress: () => setState(() => _tab = 'hidden'),
                           child: Text('Hidden Persons (${gallery?.hiddenCount ?? 0})'),
                         ),
-                        FButton(
-                          variant: widget.includeUnknown ? .secondary : .outline,
-                          size: .xs,
-                          mainAxisSize: .min,
-                          onPress: () => widget.onToggleIncludeUnknown(!widget.includeUnknown),
-                          child: Text(widget.includeUnknown ? 'Showing Unnamed' : 'Show Unnamed'),
-                        ),
+                        if (widget.onDiscoverFaces != null)
+                          FButton(
+                            variant: .outline,
+                            size: .xs,
+                            mainAxisSize: .min,
+                            prefix: widget.discoveringFaces
+                                ? const SizedBox(width: 12, height: 12, child: FCircularProgress())
+                                : const Icon(FLucideIcons.refreshCw, size: 12),
+                            onPress: widget.discoveringFaces ? null : () => widget.onDiscoverFaces!(),
+                            child: Text(widget.discoveringFaces ? 'Discovering...' : 'Discover Faces'),
+                          ),
+                        if (_tab != 'faces')
+                          FButton(
+                            variant: widget.includeUnknown ? .secondary : .outline,
+                            size: .xs,
+                            mainAxisSize: .min,
+                            onPress: () => widget.onToggleIncludeUnknown(!widget.includeUnknown),
+                            child: Text(widget.includeUnknown ? 'Showing Unnamed' : 'Show Unnamed'),
+                          ),
                       ],
                     ),
                   ],
@@ -137,6 +187,86 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
             ),
           ),
         ),
+        if (_tab == 'faces') ...[
+          if (widget.discoveringFaces)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(child: FCircularProgress()),
+            )
+          else if (unnamedClusters.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 520),
+                    child: FCard(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          mainAxisSize: .min,
+                          crossAxisAlignment: .start,
+                          spacing: 10,
+                          children: [
+                            Text(
+                              'Individual Face Bubbles (Like iOS Photos.app)',
+                              style: typography.body.sm.copyWith(fontWeight: .w700),
+                            ),
+                            Text(
+                              'Click "Discover Faces" to read every distinct person cluster that Apple Photos already detected (strictly read-only). '
+                              'Each person gets their own tightly cropped face portrait — type a name once to tag all of their photos in one click!',
+                              style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                            ),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                if (widget.onDiscoverFaces != null)
+                                  FButton(
+                                    variant: .primary,
+                                    size: .sm,
+                                    mainAxisSize: .min,
+                                    prefix: const Icon(FLucideIcons.scanFace, size: 14),
+                                    onPress: () => widget.onDiscoverFaces!(),
+                                    child: const Text('Discover Faces from Apple Photos'),
+                                  ),
+                                if ((gallery?.visibleCount ?? 0) > 0)
+                                  FButton(
+                                    variant: .outline,
+                                    size: .sm,
+                                    mainAxisSize: .min,
+                                    onPress: () => setState(() => _tab = 'visible'),
+                                    child: Text('View Named People (${gallery?.visibleCount ?? 0})'),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            )
+          else
+            SliverLayoutBuilder(
+              builder: (context, constraints) {
+                final cols = (constraints.crossAxisExtent / 210).floor().clamp(1, 5);
+                return SliverGrid.builder(
+                  itemCount: unnamedClusters.length,
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: cols,
+                    crossAxisSpacing: 12,
+                    mainAxisSpacing: 12,
+                    childAspectRatio: 0.78,
+                  ),
+                  itemBuilder: (context, idx) =>
+                      _buildUnnamedClusterCard(context, unnamedClusters[idx], idx + 1),
+                );
+              },
+            ),
+        ] else ...[
         if (_tab == 'hidden' && (gallery?.hiddenCount ?? 0) > 0)
           SliverToBoxAdapter(
             child: Padding(
@@ -241,6 +371,7 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
               );
             },
           ),
+        ],
         const SliverToBoxAdapter(child: SizedBox(height: 20)),
       ],
     );
@@ -462,6 +593,310 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
                 ],
               ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildUnnamedClusterCard(
+    BuildContext context,
+    Map<String, dynamic> cluster,
+    int rank,
+  ) {
+    final colors = context.theme.colors;
+    final typography = context.theme.typography;
+    final clusterId = cluster['cluster_id']?.toString() ?? '';
+    final photoCount = (cluster['photo_count'] as num?)?.toInt() ?? 0;
+    final sampleUuid = cluster['sample_uuid']?.toString() ?? '';
+    final sampleUuids = ((cluster['sample_uuids'] as List?) ?? const [])
+        .map((e) => e.toString())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    final avatarUrl = widget.clusterAvatarUrlBuilder?.call(clusterId) ??
+        (sampleUuid.isNotEmpty ? widget.faceUrlBuilder(sampleUuid) : null);
+
+    return FCard(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          mainAxisAlignment: .spaceBetween,
+          crossAxisAlignment: .center,
+          spacing: 8,
+          children: [
+            FTappable(
+              onPress: sampleUuids.isNotEmpty
+                  ? () => _openClusterPreviewDialog(context, clusterId, photoCount, sampleUuids)
+                  : null,
+              child: ClipOval(
+                child: SizedBox(
+                  width: 112,
+                  height: 112,
+                  child: avatarUrl != null
+                      ? Image.network(
+                          avatarUrl,
+                          fit: .cover,
+                          errorBuilder: (_, _, _) => ColoredBox(
+                            color: colors.muted,
+                            child: const Icon(FLucideIcons.user, size: 36),
+                          ),
+                        )
+                      : ColoredBox(
+                          color: colors.muted,
+                          child: const Icon(FLucideIcons.user, size: 36),
+                        ),
+                ),
+              ),
+            ),
+            Column(
+              spacing: 2,
+              children: [
+                Text(
+                  'Person #$rank',
+                  maxLines: 1,
+                  overflow: .ellipsis,
+                  style: typography.body.sm.copyWith(fontWeight: .w700),
+                ),
+                Text(
+                  '$photoCount ${photoCount == 1 ? 'photo' : 'photos'}',
+                  style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                ),
+              ],
+            ),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              alignment: .center,
+              children: [
+                if (widget.onNameCluster != null)
+                  FButton(
+                    variant: .primary,
+                    size: .xs,
+                    mainAxisSize: .min,
+                    prefix: const Icon(FLucideIcons.userPlus, size: 12),
+                    onPress: () => _openNameClusterDialog(context, clusterId, photoCount, avatarUrl),
+                    child: const Text('Name'),
+                  ),
+                if (sampleUuids.isNotEmpty)
+                  FButton(
+                    variant: .outline,
+                    size: .xs,
+                    mainAxisSize: .min,
+                    onPress: () =>
+                        _openClusterPreviewDialog(context, clusterId, photoCount, sampleUuids),
+                    child: const Text('Samples'),
+                  ),
+                if (widget.onSkipCluster != null)
+                  FButton(
+                    variant: .ghost,
+                    size: .xs,
+                    mainAxisSize: .min,
+                    onPress: () => widget.onSkipCluster!(clusterId),
+                    child: const Text('Skip'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openClusterPreviewDialog(
+    BuildContext context,
+    String clusterId,
+    int photoCount,
+    List<String> sampleUuids,
+  ) {
+    showFDialog<void>(
+      context: context,
+      builder: (ctx, _, _) => FDialog(
+        constraints: const BoxConstraints(minWidth: 420, maxWidth: 640),
+        builder: (dCtx, _) => Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            mainAxisSize: .min,
+            crossAxisAlignment: .stretch,
+            spacing: 12,
+            children: [
+              Row(
+                mainAxisAlignment: .spaceBetween,
+                children: [
+                  Text(
+                    'Who is this? ($photoCount ${photoCount == 1 ? 'photo' : 'photos'})',
+                    style: dCtx.theme.typography.display.sm.copyWith(fontWeight: .w700),
+                  ),
+                  FButton.icon(
+                    variant: .ghost,
+                    size: .xs,
+                    onPress: () => Navigator.of(ctx).pop(),
+                    child: const Icon(FLucideIcons.x, size: 16),
+                  ),
+                ],
+              ),
+              SizedBox(
+                height: 280,
+                child: GridView.builder(
+                  itemCount: sampleUuids.length,
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 3,
+                    crossAxisSpacing: 8,
+                    mainAxisSpacing: 8,
+                  ),
+                  itemBuilder: (_, idx) {
+                    final uid = sampleUuids[idx];
+                    final url = widget.thumbnailUrlBuilder?.call(uid) ?? widget.faceUrlBuilder(uid);
+                    return ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.network(url, fit: .cover),
+                    );
+                  },
+                ),
+              ),
+              Row(
+                mainAxisAlignment: .end,
+                spacing: 8,
+                children: [
+                  FButton(
+                    variant: .outline,
+                    size: .sm,
+                    mainAxisSize: .min,
+                    onPress: () => Navigator.of(ctx).pop(),
+                    child: const Text('Close'),
+                  ),
+                  if (widget.onNameCluster != null)
+                    FButton(
+                      variant: .primary,
+                      size: .sm,
+                      mainAxisSize: .min,
+                      onPress: () {
+                        Navigator.of(ctx).pop();
+                        _openNameClusterDialog(
+                          context,
+                          clusterId,
+                          photoCount,
+                          widget.clusterAvatarUrlBuilder?.call(clusterId),
+                        );
+                      },
+                      child: Text('Name All $photoCount Photos'),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openNameClusterDialog(
+    BuildContext context,
+    String clusterId,
+    int photoCount,
+    String? avatarUrl,
+  ) {
+    final ctrl = TextEditingController();
+    final existingNames = (widget.gallery?.people ?? const [])
+        .where((p) => p.name != '_UNKNOWN_')
+        .map((p) => p.displayName)
+        .toList();
+
+    showFDialog<void>(
+      context: context,
+      builder: (ctx, _, _) => StatefulBuilder(
+        builder: (ctx, setModalState) => FDialog(
+          constraints: const BoxConstraints(minWidth: 360, maxWidth: 460),
+          builder: (dCtx, _) => Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: .min,
+              crossAxisAlignment: .stretch,
+              spacing: 12,
+              children: [
+                Row(
+                  spacing: 12,
+                  children: [
+                    if (avatarUrl != null)
+                      ClipOval(
+                        child: SizedBox(
+                          width: 64,
+                          height: 64,
+                          child: Image.network(avatarUrl, fit: .cover),
+                        ),
+                      ),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: .start,
+                        spacing: 2,
+                        children: [
+                          Text(
+                            'Name This Face',
+                            style: dCtx.theme.typography.display.sm.copyWith(fontWeight: .w700),
+                          ),
+                          Text(
+                            'Tags all $photoCount ${photoCount == 1 ? 'photo' : 'photos'} of this person in one click!',
+                            style: dCtx.theme.typography.body.xs.copyWith(
+                              color: dCtx.theme.colors.mutedForeground,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                FTextField(
+                  autofocus: true,
+                  control: .managed(controller: ctrl),
+                  hint: 'e.g. Mom, Anjali, Kartik',
+                  onSubmit: (_) async {
+                    final next = ctrl.text.trim();
+                    if (next.isEmpty || next == '_UNKNOWN_') return;
+                    Navigator.of(ctx).pop();
+                    await widget.onNameCluster!(clusterId, next);
+                  },
+                ),
+                if (existingNames.isNotEmpty)
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final n in existingNames.take(8))
+                        FButton(
+                          variant: .outline,
+                          size: .xs,
+                          mainAxisSize: .min,
+                          onPress: () => setModalState(() => ctrl.text = n),
+                          child: Text(n),
+                        ),
+                    ],
+                  ),
+                Row(
+                  mainAxisAlignment: .end,
+                  spacing: 8,
+                  children: [
+                    FButton(
+                      variant: .outline,
+                      size: .sm,
+                      mainAxisSize: .min,
+                      onPress: () => Navigator.of(ctx).pop(),
+                      child: const Text('Cancel'),
+                    ),
+                    FButton(
+                      variant: .primary,
+                      size: .sm,
+                      mainAxisSize: .min,
+                      onPress: () async {
+                        final next = ctrl.text.trim();
+                        if (next.isEmpty || next == '_UNKNOWN_') return;
+                        Navigator.of(ctx).pop();
+                        await widget.onNameCluster!(clusterId, next);
+                      },
+                      child: Text('Name All $photoCount'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

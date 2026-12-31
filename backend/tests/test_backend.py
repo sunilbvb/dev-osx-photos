@@ -2108,6 +2108,56 @@ class ApiAndCacheTests(unittest.TestCase):
             self.assertIn("batch_shrink", snap)
             self.assertIsInstance(snap["video_shrinks"], list)
 
+    def test_face_clusters_discover_avatar_name_and_skip(self) -> None:
+        from backend.models import TagPersonRequest
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "clusters.db"
+            app = create_app(cache_path=db_path)
+            cache = LibraryCache(db_path)
+            scan_fn = _route_endpoint(app, "/api/scan", "POST")
+            scan_fn(ScanRequest(mode="demo"))
+
+            # Seed an unnamed face cluster spanning 2 demo photos
+            all_items = cache.list_all_photos()[:2]
+            cache.upsert_face_clusters(
+                [
+                    {
+                        "cluster_id": "ZPERSON-ANON-1",
+                        "original_name": "",
+                        "sample_uuid": all_items[0].uuid,
+                        "face_cx": 0.5,
+                        "face_cy": 0.35,
+                        "face_size": 0.28,
+                        "photo_count": 2,
+                        "photo_uuids": [all_items[0].uuid, all_items[1].uuid],
+                        "sample_uuids": [all_items[0].uuid, all_items[1].uuid],
+                    }
+                ]
+            )
+
+            list_fn = _route_endpoint(app, "/api/people/clusters", "GET")
+            avatar_fn = _route_endpoint(app, "/api/people/cluster-avatar/{cluster_id}", "GET")
+            name_fn = _route_endpoint(app, "/api/people/clusters/{cluster_id}/name", "POST")
+            skip_fn = _route_endpoint(app, "/api/people/clusters/{cluster_id}/skip", "POST")
+
+            listing = list_fn(include_named=False, include_skipped=False, limit=50)
+            self.assertGreaterEqual(listing["unnamed_count"], 1)
+            self.assertTrue(any(c["cluster_id"] == "ZPERSON-ANON-1" for c in listing["clusters"]))
+
+            avatar = avatar_fn("ZPERSON-ANON-1")
+            self.assertEqual(avatar.media_type, "image/jpeg")
+            self.assertGreater(len(avatar.body), 400)
+
+            res = name_fn("ZPERSON-ANON-1", TagPersonRequest(name="Anjali"))
+            self.assertEqual(res["updated_count"], 2)
+            self.assertIn("Anjali", cache.get_photo(all_items[0].uuid).persons)
+            self.assertIn("Anjali", cache.get_photo(all_items[1].uuid).persons)
+
+            skip_fn("ZPERSON-ANON-1", skipped=True)
+            after = list_fn(include_named=False, include_skipped=False, limit=50)
+            self.assertFalse(any(c["cluster_id"] == "ZPERSON-ANON-1" for c in after["clusters"]))
+
 
 if __name__ == "__main__":
     unittest.main()

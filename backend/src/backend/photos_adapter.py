@@ -103,6 +103,127 @@ def scan_photos_library(
         return build_demo_items(thresholds), "demo", None, warning
 
 
+def extract_face_clusters(
+    *,
+    source_mode: str,
+    library_path: str | None = None,
+    demo_items: list[PhotoItem] | None = None,
+) -> list[dict[str, object]]:
+    """Extract individual Apple Photos ZPERSON face clusters (named + unnamed) read-only."""
+    if source_mode == "demo":
+        items = demo_items or []
+        by_person: dict[str, list[PhotoItem]] = {}
+        for it in items:
+            for p in it.persons:
+                if p:
+                    by_person.setdefault(p, []).append(it)
+        clusters: list[dict[str, object]] = []
+        for idx, (pname, pitems) in enumerate(
+            sorted(by_person.items(), key=lambda kv: -len(kv[1]))
+        ):
+            pitems_sorted = sorted(
+                pitems,
+                key=lambda x: (not x.is_favorite, -(x.scores.overall or 0.0)),
+            )
+            clusters.append(
+                {
+                    "cluster_id": f"DEMO-CLUSTER-{idx + 1}",
+                    "original_name": "" if pname == "_UNKNOWN_" else pname,
+                    "sample_uuid": pitems_sorted[0].uuid,
+                    "face_cx": 0.5,
+                    "face_cy": 0.38,
+                    "face_size": 0.36,
+                    "photo_count": len(pitems_sorted),
+                    "photo_uuids": [x.uuid for x in pitems_sorted],
+                    "sample_uuids": [x.uuid for x in pitems_sorted[:6]],
+                }
+            )
+        return clusters
+
+    import osxphotos  # Lazy import; strictly read-only.
+
+    db = osxphotos.PhotosDB(dbfile=library_path) if library_path else osxphotos.PhotosDB()
+    clusters: list[dict[str, object]] = []
+    for person in db.person_info:
+        try:
+            pid = str(getattr(person, "uuid", "") or "").strip()
+            if not pid:
+                continue
+            raw_name = str(getattr(person, "name", "") or "").strip()
+            if raw_name == "_UNKNOWN_":
+                raw_name = ""
+
+            face_infos = list(getattr(person, "face_info", None) or [])
+            seen_uuids: list[str] = []
+            seen_set: set[str] = set()
+            best_face = None
+            for fi in face_infos:
+                au = str(getattr(fi, "asset_uuid", "") or "").strip()
+                if not au:
+                    continue
+                if au not in seen_set:
+                    seen_set.add(au)
+                    seen_uuids.append(au)
+                if best_face is None:
+                    best_face = fi
+
+            if not seen_uuids:
+                for ph in getattr(person, "photos", None) or []:
+                    pu = str(getattr(ph, "uuid", "") or "").strip()
+                    if pu and pu not in seen_set:
+                        seen_set.add(pu)
+                        seen_uuids.append(pu)
+
+            if not seen_uuids:
+                continue
+
+            sample_uuid = seen_uuids[0]
+            face_cx: float | None = None
+            face_cy: float | None = None
+            face_size: float | None = None
+            if best_face is not None:
+                sample_uuid = str(getattr(best_face, "asset_uuid", None) or sample_uuid)
+                try:
+                    area = best_face.mwg_rs_area
+                    ax, ay, ah, aw = float(area.x), float(area.y), float(area.h), float(area.w)
+                    if 0.0 <= ax <= 1.0 and 0.0 <= ay <= 1.0 and max(aw, ah) > 0.0:
+                        face_cx = round(ax, 4)
+                        face_cy = round(ay, 4)
+                        face_size = round(max(aw, ah), 4)
+                except Exception:
+                    pass
+                if face_cx is None:
+                    try:
+                        cx = float(getattr(best_face, "center_x", 0.5))
+                        cy = float(getattr(best_face, "center_y", 0.5))
+                        sz = float(getattr(best_face, "size", 0.25))
+                        if 0.0 <= cx <= 1.0 and 0.0 <= cy <= 1.0:
+                            face_cx = round(cx, 4)
+                            face_cy = round(1.0 - cy, 4)
+                            face_size = round(max(0.08, min(0.9, sz)), 4)
+                    except Exception:
+                        pass
+
+            clusters.append(
+                {
+                    "cluster_id": pid,
+                    "original_name": raw_name,
+                    "sample_uuid": sample_uuid,
+                    "face_cx": face_cx,
+                    "face_cy": face_cy,
+                    "face_size": face_size,
+                    "photo_count": len(seen_uuids),
+                    "photo_uuids": seen_uuids,
+                    "sample_uuids": seen_uuids[:6],
+                }
+            )
+        except Exception:
+            continue
+
+    clusters.sort(key=lambda c: int(c["photo_count"]), reverse=True)
+    return clusters
+
+
 def _pick_local_original_path(photo: object) -> str | None:
     """Return local edited or original file path if present on disk."""
     for attr in ("path_edited", "path"):

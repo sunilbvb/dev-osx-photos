@@ -244,6 +244,21 @@ class LibraryCache:
                     updated_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS detected_face_clusters (
+                    cluster_id TEXT PRIMARY KEY,
+                    original_name TEXT NOT NULL DEFAULT '',
+                    assigned_name TEXT NOT NULL DEFAULT '',
+                    skipped INTEGER NOT NULL DEFAULT 0,
+                    sample_uuid TEXT NOT NULL DEFAULT '',
+                    face_cx REAL,
+                    face_cy REAL,
+                    face_size REAL,
+                    photo_count INTEGER NOT NULL DEFAULT 0,
+                    photo_uuids_json TEXT NOT NULL DEFAULT '[]',
+                    sample_uuids_json TEXT NOT NULL DEFAULT '[]',
+                    updated_at TEXT NOT NULL
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_photos_bucket ON photos(quality_bucket);
                 CREATE INDEX IF NOT EXISTS idx_photos_triage ON photos(triage_status);
                 CREATE INDEX IF NOT EXISTS idx_photos_roi ON photos(roi_score DESC);
@@ -1681,6 +1696,155 @@ class LibraryCache:
                 conn.execute("DELETE FROM person_prefs WHERE name = ?", (old_clean,))
             conn.commit()
         return updated
+
+    def upsert_face_clusters(self, clusters: list[dict[str, object]]) -> int:
+        """Persist Apple Photos ZPERSON face clusters while keeping user-assigned names & skips."""
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            for c in clusters:
+                cid = str(c["cluster_id"]).strip()
+                if not cid:
+                    continue
+                photo_uuids = list(c.get("photo_uuids") or [])
+                sample_uuids = list(c.get("sample_uuids") or photo_uuids[:6])
+                conn.execute(
+                    """
+                    INSERT INTO detected_face_clusters (
+                        cluster_id, original_name, assigned_name, skipped,
+                        sample_uuid, face_cx, face_cy, face_size,
+                        photo_count, photo_uuids_json, sample_uuids_json, updated_at
+                    ) VALUES (?, ?, '', 0, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(cluster_id) DO UPDATE SET
+                        original_name = excluded.original_name,
+                        sample_uuid = excluded.sample_uuid,
+                        face_cx = excluded.face_cx,
+                        face_cy = excluded.face_cy,
+                        face_size = excluded.face_size,
+                        photo_count = excluded.photo_count,
+                        photo_uuids_json = excluded.photo_uuids_json,
+                        sample_uuids_json = excluded.sample_uuids_json,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        cid,
+                        str(c.get("original_name") or ""),
+                        str(c.get("sample_uuid") or ""),
+                        c.get("face_cx"),
+                        c.get("face_cy"),
+                        c.get("face_size"),
+                        int(c.get("photo_count") or len(photo_uuids)),
+                        json.dumps(photo_uuids),
+                        json.dumps(sample_uuids),
+                        now,
+                    ),
+                )
+            conn.commit()
+        return len(clusters)
+
+    def get_face_cluster(self, cluster_id: str) -> dict[str, object] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM detected_face_clusters WHERE cluster_id = ?",
+                (cluster_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "cluster_id": str(row["cluster_id"]),
+            "original_name": str(row["original_name"] or ""),
+            "assigned_name": str(row["assigned_name"] or ""),
+            "skipped": bool(row["skipped"]),
+            "sample_uuid": str(row["sample_uuid"] or ""),
+            "face_cx": row["face_cx"],
+            "face_cy": row["face_cy"],
+            "face_size": row["face_size"],
+            "photo_count": int(row["photo_count"] or 0),
+            "photo_uuids": json.loads(row["photo_uuids_json"] or "[]"),
+            "sample_uuids": json.loads(row["sample_uuids_json"] or "[]"),
+        }
+
+    def list_face_clusters(
+        self,
+        *,
+        include_named: bool = False,
+        include_skipped: bool = False,
+        limit: int = 80,
+    ) -> dict[str, object]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM detected_face_clusters ORDER BY photo_count DESC"
+            ).fetchall()
+        unnamed_count = 0
+        named_count = 0
+        skipped_count = 0
+        items: list[dict[str, object]] = []
+        for r in rows:
+            orig = str(r["original_name"] or "").strip()
+            assigned = str(r["assigned_name"] or "").strip()
+            is_skipped = bool(r["skipped"])
+            effective_name = assigned or orig
+            is_named = bool(effective_name and effective_name != "_UNKNOWN_")
+            if is_skipped:
+                skipped_count += 1
+            elif is_named:
+                named_count += 1
+            else:
+                unnamed_count += 1
+
+            if is_skipped and not include_skipped:
+                continue
+            if is_named and not include_named:
+                continue
+            if len(items) < limit:
+                items.append(
+                    {
+                        "cluster_id": str(r["cluster_id"]),
+                        "display_name": effective_name,
+                        "is_named": is_named,
+                        "skipped": is_skipped,
+                        "sample_uuid": str(r["sample_uuid"] or ""),
+                        "face_cx": r["face_cx"],
+                        "face_cy": r["face_cy"],
+                        "face_size": r["face_size"],
+                        "photo_count": int(r["photo_count"] or 0),
+                        "sample_uuids": json.loads(r["sample_uuids_json"] or "[]"),
+                    }
+                )
+        return {
+            "total_clusters": len(rows),
+            "unnamed_count": unnamed_count,
+            "named_count": named_count,
+            "skipped_count": skipped_count,
+            "clusters": items,
+        }
+
+    def name_face_cluster(self, cluster_id: str, name: str) -> tuple[str, int]:
+        """Assign a name to a detected face cluster and tag all of its photos in one click."""
+        clean_name = name.strip()
+        if not clean_name or clean_name == "_UNKNOWN_":
+            raise ValueError("Please enter a real person name.")
+        cluster = self.get_face_cluster(cluster_id)
+        if cluster is None:
+            raise KeyError(cluster_id)
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE detected_face_clusters SET assigned_name = ?, skipped = 0, updated_at = ? WHERE cluster_id = ?",
+                (clean_name, now, cluster_id),
+            )
+            conn.commit()
+        photo_uuids = list(cluster["photo_uuids"])
+        updated_count, _ = self.tag_person(photo_uuids, clean_name, replace_unknown=True)
+        return clean_name, updated_count
+
+    def skip_face_cluster(self, cluster_id: str, *, skipped: bool = True) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE detected_face_clusters SET skipped = ?, updated_at = ? WHERE cluster_id = ?",
+                (1 if skipped else 0, now, cluster_id),
+            )
+            conn.commit()
 
     def list_people_profiles(self, *, include_unknown: bool = False) -> list[PersonProfile]:
         """Build person profiles with best sample photo UUID, counts, alias, and hide state."""

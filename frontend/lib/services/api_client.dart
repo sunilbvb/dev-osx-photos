@@ -48,6 +48,38 @@ class PhotosApiClient {
 
   String personFaceUrl(String uuid) => '$baseUrl/api/people/face/$uuid';
 
+  String clusterAvatarUrl(String clusterId) =>
+      '$baseUrl/api/people/cluster-avatar/${Uri.encodeComponent(clusterId)}';
+
+  Future<Map<String, dynamic>> getFaceClusters({
+    bool includeNamed = false,
+    bool includeSkipped = false,
+    int limit = 80,
+  }) => _requestJson(
+    'GET',
+    '/api/people/clusters?include_named=$includeNamed&include_skipped=$includeSkipped&limit=$limit',
+  );
+
+  Future<Map<String, dynamic>> discoverFaceClusters() =>
+      _requestJson('POST', '/api/people/discover-faces');
+
+  Future<Map<String, dynamic>> nameFaceCluster({
+    required String clusterId,
+    required String name,
+  }) => _requestJson(
+    'POST',
+    '/api/people/clusters/${Uri.encodeComponent(clusterId)}/name',
+    body: {'name': name, 'replace_unknown': true},
+  );
+
+  Future<Map<String, dynamic>> skipFaceCluster({
+    required String clusterId,
+    bool skipped = true,
+  }) => _requestJson(
+    'POST',
+    '/api/people/clusters/${Uri.encodeComponent(clusterId)}/skip?skipped=$skipped',
+  );
+
   String storyboardUrl(String uuid) => '$baseUrl/api/photos/$uuid/storyboard';
 
   String uploadPreviewUrl(String filePath, {int maxEdge = 480}) =>

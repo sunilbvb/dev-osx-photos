@@ -150,6 +150,8 @@ class _DashboardPageState extends State<DashboardPage> {
   bool _studioLoading = false;
 
   PeopleGalleryOutcome? _peopleGallery;
+  Map<String, dynamic>? _faceClusters;
+  bool _discoveringFaces = false;
   bool _includeUnknownPeople = false;
   bool _peopleLoading = false;
 
@@ -1771,15 +1773,80 @@ class _DashboardPageState extends State<DashboardPage> {
       _peopleLoading = true;
     });
     try {
-      final gal = await _api.getPeopleGallery(includeUnknown: showUnknown);
+      final results = await Future.wait<Object?>([
+        _api.getPeopleGallery(includeUnknown: showUnknown),
+        _api.getFaceClusters(includeNamed: false, includeSkipped: false, limit: 80),
+      ]);
       if (!mounted) return;
       setState(() {
-        _peopleGallery = gal;
+        _peopleGallery = results[0] as PeopleGalleryOutcome;
+        _faceClusters = results[1] as Map<String, dynamic>;
         _peopleLoading = false;
       });
     } catch (_) {
       if (mounted) setState(() => _peopleLoading = false);
     }
+  }
+
+  Future<void> _discoverFaceClusters() async {
+    setState(() => _discoveringFaces = true);
+    try {
+      final res = await _api.discoverFaceClusters();
+      if (!mounted) return;
+      setState(() {
+        _faceClusters = res;
+        _discoveringFaces = false;
+      });
+      final unnamed = (res['unnamed_count'] as num?)?.toInt() ?? 0;
+      final total = (res['discovered_clusters'] as num?)?.toInt() ?? 0;
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.check),
+        title: Text('Discovered $total face cluster(s)'),
+        description: Text('$unnamed unnamed person(s) ready to name with cropped face bubbles.'),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _discoveringFaces = false);
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Could not discover faces'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  Future<void> _nameFaceCluster(String clusterId, String name) async {
+    try {
+      final res = await _api.nameFaceCluster(clusterId: clusterId, name: name);
+      if (!mounted) return;
+      await Future.wait([_fetchPeopleGallery(), _fetchFacets(), _fetchPhotos()]);
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.check),
+        title: Text(res['message']?.toString() ?? 'Named "$name"!'),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Could not name face'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  Future<void> _skipFaceCluster(String clusterId) async {
+    try {
+      await _api.skipFaceCluster(clusterId: clusterId, skipped: true);
+      if (!mounted) return;
+      final next = await _api.getFaceClusters(includeNamed: false, includeSkipped: false, limit: 80);
+      if (!mounted) return;
+      setState(() => _faceClusters = next);
+    } catch (_) {}
   }
 
   Future<void> _setPersonIosSynced(String name, bool iosSynced) async {
@@ -3365,16 +3432,23 @@ class _DashboardPageState extends State<DashboardPage> {
     if (_activeSection == 'people') {
       return PeopleFacesView(
         gallery: _peopleGallery,
+        faceClusters: _faceClusters,
+        discoveringFaces: _discoveringFaces,
         includeUnknown: _includeUnknownPeople,
         loading: _peopleLoading,
         faceUrlBuilder: _api.personFaceUrl,
+        clusterAvatarUrlBuilder: _api.clusterAvatarUrl,
+        thumbnailUrlBuilder: _api.thumbnailUrl,
         onToggleIncludeUnknown: (val) => _fetchPeopleGallery(includeUnknown: val),
         onSetVisibility: _setPersonVisibility,
         onSetIosSynced: _setPersonIosSynced,
         onRenamePerson: _renamePerson,
+        onDiscoverFaces: _discoverFaceClusters,
+        onNameCluster: _nameFaceCluster,
+        onSkipCluster: _skipFaceCluster,
         onOpenLibraryToTag: () {
           setState(() {
-            _activeSection = 'library';
+            _activeSection = 'triage';
             _bucket = 'all';
             _selectMode = true;
           });

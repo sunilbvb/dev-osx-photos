@@ -272,6 +272,7 @@ from backend.photos_adapter import (
     delete_uuids_from_photos,
     discover_photos_libraries,
     export_live_photo_still,
+    extract_face_clusters,
     get_full_image_jpeg,
     get_local_upload_media_response,
     get_local_upload_preview_jpeg,
@@ -359,6 +360,15 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         cache.replace_scan(items, source_mode=resolved_mode, library_path=resolved_path)
+        try:
+            clusters = extract_face_clusters(
+                source_mode=resolved_mode,
+                library_path=resolved_path,
+                demo_items=items if resolved_mode == "demo" else None,
+            )
+            cache.upsert_face_clusters(clusters)
+        except Exception:
+            pass
         return ScanResponse(summary=cache.get_summary(), warning=warning)
 
     @app.get("/api/photos", response_model=PhotoListResponse)
@@ -1765,6 +1775,91 @@ def create_app(
             media_type="image/jpeg",
             headers={"Cache-Control": "public, max-age=86400"},
         )
+
+    @app.get("/api/people/clusters")
+    def people_face_clusters(
+        include_named: bool = Query(default=False),
+        include_skipped: bool = Query(default=False),
+        limit: int = Query(default=80, ge=1, le=300),
+    ) -> dict[str, object]:
+        return cache.list_face_clusters(
+            include_named=include_named is True,
+            include_skipped=include_skipped is True,
+            limit=limit,
+        )
+
+    @app.post("/api/people/discover-faces")
+    def discover_people_faces() -> dict[str, object]:
+        source_mode = cache.get_source_mode()
+        lib_path = cache.get_library_path() if hasattr(cache, "get_library_path") else None
+        try:
+            clusters = extract_face_clusters(
+                source_mode=source_mode,
+                library_path=lib_path,
+                demo_items=cache.list_all_photos() if source_mode == "demo" else None,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Could not read face clusters: {exc}") from exc
+        count = cache.upsert_face_clusters(clusters)
+        listing = cache.list_face_clusters(include_named=False, include_skipped=False, limit=80)
+        return {
+            "discovered_clusters": count,
+            **listing,
+        }
+
+    @app.get("/api/people/cluster-avatar/{cluster_id}")
+    def people_cluster_avatar(cluster_id: str) -> Response:
+        cluster = cache.get_face_cluster(cluster_id)
+        if cluster is None:
+            raise HTTPException(status_code=404, detail=f"Unknown face cluster: {cluster_id}")
+        sample_uuid = str(cluster.get("sample_uuid") or "")
+        item = cache.get_photo(sample_uuid)
+        if item is None:
+            raise HTTPException(status_code=404, detail=f"Sample photo not found for cluster: {cluster_id}")
+        faces_dir = cache.db_path.parent / "faces"
+        faces_dir.mkdir(parents=True, exist_ok=True)
+        safe_id = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in cluster_id)
+        cached_face = faces_dir / f"cluster_{safe_id}.jpg"
+        if cached_face.is_file():
+            return Response(
+                content=cached_face.read_bytes(),
+                media_type="image/jpeg",
+                headers={"Cache-Control": "public, max-age=86400"},
+            )
+        data = render_face_avatar_jpeg(
+            item,
+            source_mode=cache.get_source_mode(),
+            size=256,
+            face_cx=cluster.get("face_cx") if isinstance(cluster.get("face_cx"), (int, float)) else None,
+            face_cy=cluster.get("face_cy") if isinstance(cluster.get("face_cy"), (int, float)) else None,
+            face_size=cluster.get("face_size") if isinstance(cluster.get("face_size"), (int, float)) else None,
+        )
+        cached_face.write_bytes(data)
+        return Response(
+            content=data,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+
+    @app.post("/api/people/clusters/{cluster_id}/name")
+    def name_people_cluster(cluster_id: str, request: TagPersonRequest) -> dict[str, object]:
+        try:
+            clean_name, updated_count = cache.name_face_cluster(cluster_id, request.name)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=f"Unknown face cluster: {cluster_id}") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {
+            "cluster_id": cluster_id,
+            "name": clean_name,
+            "updated_count": updated_count,
+            "message": f'Named "{clean_name}" across {updated_count} photo(s)!',
+        }
+
+    @app.post("/api/people/clusters/{cluster_id}/skip")
+    def skip_people_cluster(cluster_id: str, skipped: bool = Query(default=True)) -> dict[str, object]:
+        cache.skip_face_cluster(cluster_id, skipped=skipped is True)
+        return {"cluster_id": cluster_id, "skipped": skipped is True}
 
     @app.get("/api/people/together", response_model=TogetherWithResponse)
     def people_together(
