@@ -95,6 +95,7 @@ class _DashboardPageState extends State<DashboardPage> {
   List<PhotoItem> _quickCleanQueue = const [];
   SpaceImpactOutcome? _spaceImpact;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  bool _sidebarCollapsed = false;
   TripSummary? _activeTrip;
   bool _nlSearchActive = false;
   List<String> _nlInterpreted = const [];
@@ -1014,6 +1015,13 @@ class _DashboardPageState extends State<DashboardPage> {
         icon: FLucideIcons.slidersHorizontal,
         keywords: 'ai model lmstudio lm studio ollama gemini openai settings',
         onRun: _openAiSettingsDialog,
+      ),
+      CommandAction(
+        label: 'Toggle Sidebar',
+        subtitle: 'Collapse or expand the left navigation sidebar (Cmd + B)',
+        icon: FLucideIcons.panelLeft,
+        keywords: 'sidebar collapse expand hide show nav menu',
+        onRun: _toggleSidebar,
       ),
       CommandAction(
         label: 'Undo Last Triage',
@@ -2392,6 +2400,21 @@ class _DashboardPageState extends State<DashboardPage> {
         ctx.findAncestorWidgetOfExactType<EditableText>() != null;
   }
 
+  void _toggleSidebar() {
+    final wide = MediaQuery.sizeOf(context).width >= 920;
+    if (wide) {
+      setState(() => _sidebarCollapsed = !_sidebarCollapsed);
+    } else {
+      final state = _scaffoldKey.currentState;
+      if (state == null) return;
+      if (state.isDrawerOpen) {
+        state.closeDrawer();
+      } else {
+        state.openDrawer();
+      }
+    }
+  }
+
   KeyEventResult _handleGlobalKey(FocusNode _, KeyEvent event) {
     if (event is! KeyDownEvent) return .ignored;
     final key = event.logicalKey;
@@ -2400,6 +2423,10 @@ class _DashboardPageState extends State<DashboardPage> {
 
     if (isCmdOrCtrl && key == LogicalKeyboardKey.keyK) {
       _openCommandPalette();
+      return .handled;
+    }
+    if (isCmdOrCtrl && key == LogicalKeyboardKey.keyB) {
+      _toggleSidebar();
       return .handled;
     }
 
@@ -2421,7 +2448,8 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
-    final showSidebar = width >= 920;
+    final isWide = width >= 920;
+    final showSidebar = isWide && !_sidebarCollapsed;
     final hasActiveJob = _scanning ||
         _analyzingBatch ||
         _clustersBuilding ||
@@ -2432,12 +2460,12 @@ class _DashboardPageState extends State<DashboardPage> {
       onKeyEvent: _handleGlobalKey,
       child: Scaffold(
         key: _scaffoldKey,
-        drawer: showSidebar ? null : Drawer(child: SafeArea(child: _buildSidebar(context))),
+        drawer: isWide ? null : Drawer(child: SafeArea(child: _buildSidebar(context))),
         body: Stack(
           children: [
             FScaffold(
               sidebar: showSidebar ? _buildSidebar(context) : null,
-              header: _buildHeader(context, showDrawerButton: !showSidebar),
+              header: _buildHeader(context, showDrawerButton: !isWide),
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 180),
                 switchInCurve: Curves.easeOut,
@@ -2973,7 +3001,24 @@ class _DashboardPageState extends State<DashboardPage> {
 
     return FHeader(
       style: .delta(padding: .value(const EdgeInsets.fromLTRB(16, 14, 16, 10))),
-      title: Text(baseTitle, maxLines: 1, overflow: .ellipsis),
+      title: Row(
+        mainAxisSize: .min,
+        spacing: 8,
+        children: [
+          if (!showDrawerButton)
+            FButton.icon(
+              variant: .ghost,
+              size: .sm,
+              semanticsLabel: _sidebarCollapsed ? 'Expand sidebar (Cmd+B)' : 'Collapse sidebar (Cmd+B)',
+              onPress: _toggleSidebar,
+              child: Icon(
+                _sidebarCollapsed ? FLucideIcons.panelLeftOpen : FLucideIcons.panelLeftClose,
+                size: 16,
+              ),
+            ),
+          Flexible(child: Text(baseTitle, maxLines: 1, overflow: .ellipsis)),
+        ],
+      ),
       suffixes: [
         if (showDrawerButton)
           FButton.icon(
