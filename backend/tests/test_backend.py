@@ -2012,6 +2012,65 @@ class ApiAndCacheTests(unittest.TestCase):
             self.assertEqual(cache.get_photo("N2").persons, ["Anjali Akka"])
             self.assertEqual(cache.get_photo("N3").persons, [])
 
+    def test_album_serial_chronological_order_and_suggestions_order(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = LibraryCache(Path(tmp) / "serial.db")
+            items = [
+                PhotoItem(
+                    uuid="S3",
+                    filename="IMG_0003.JPG",
+                    media_type="photo",
+                    date_iso="2025-06-01T10:00:00+00:00",
+                    size_bytes=9_000_000,
+                    albums=["Trip"],
+                    is_favorite=True,
+                ),
+                PhotoItem(
+                    uuid="S1",
+                    filename="IMG_0001.JPG",
+                    media_type="photo",
+                    date_iso="2025-06-01T10:00:00+00:00",
+                    size_bytes=1_000_000,
+                    albums=["Trip"],
+                ),
+                PhotoItem(
+                    uuid="S2",
+                    filename="IMG_0002.JPG",
+                    media_type="photo",
+                    date_iso="2025-06-01T10:00:00+00:00",
+                    size_bytes=5_000_000,
+                    albums=["Trip"],
+                ),
+                PhotoItem(
+                    uuid="O2",
+                    filename="DAY_0002.JPG",
+                    media_type="photo",
+                    date_iso="2025-06-02T12:00:00+00:00",
+                    size_bytes=2_000_000,
+                    is_favorite=True,
+                    place_name="Goa",
+                ),
+                PhotoItem(
+                    uuid="O1",
+                    filename="DAY_0001.JPG",
+                    media_type="photo",
+                    date_iso="2025-06-02T09:00:00+00:00",
+                    size_bytes=1_000_000,
+                    place_name="Goa",
+                ),
+            ]
+            cache.replace_scan(items, source_mode="demo", library_path=None)
+
+            oldest, _ = cache.list_photos(album="Trip", sort="oldest", limit=10)
+            self.assertEqual([i.filename for i in oldest], ["IMG_0001.JPG", "IMG_0002.JPG", "IMG_0003.JPG"])
+
+            newest, _ = cache.list_photos(album="Trip", sort="newest", limit=10)
+            self.assertEqual([i.filename for i in newest], ["IMG_0003.JPG", "IMG_0002.JPG", "IMG_0001.JPG"])
+
+            sugs = cache.suggest_albums_for_orphans().suggestions
+            goa = next(s for s in sugs if "Goa" in s.title)
+            self.assertEqual(goa.uuids, ["O1", "O2"])
+
 
 if __name__ == "__main__":
     unittest.main()

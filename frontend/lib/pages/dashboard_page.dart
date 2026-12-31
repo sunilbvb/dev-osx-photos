@@ -101,6 +101,7 @@ class _DashboardPageState extends State<DashboardPage> {
   bool _askingVisually = false;
   String _triageFilter = 'all';
   String _sort = 'roi';
+  String? _sortBeforeAlbum;
   String _searchQuery = '';
   ScanThresholds _thresholds = const ScanThresholds();
   AiConfig _aiConfig = const AiConfig();
@@ -2221,7 +2222,17 @@ class _DashboardPageState extends State<DashboardPage> {
         }
       }
       if (album != null) {
+        final prevAlbum = _selectedAlbum;
         _selectedAlbum = album;
+        if (album != 'all' && prevAlbum == 'all') {
+          _sortBeforeAlbum = _sort;
+          _sort = 'oldest';
+        } else if (album != 'all' && prevAlbum != album) {
+          _sort = 'oldest';
+        } else if (album == 'all' && prevAlbum != 'all') {
+          _sort = _sortBeforeAlbum ?? 'roi';
+          _sortBeforeAlbum = null;
+        }
         if (album != 'all' && bucket == null) {
           _bucket = 'all';
         }

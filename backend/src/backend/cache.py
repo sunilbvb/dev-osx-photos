@@ -734,8 +734,8 @@ class LibraryCache:
             "size": "size_bytes DESC, roi_score DESC",
             "worst_score": "COALESCE(json_extract(scores_json, '$.overall'), 1.0) ASC, size_bytes DESC",
             "best_score": "COALESCE(json_extract(scores_json, '$.overall'), -1.0) DESC, size_bytes DESC",
-            "newest": "date_iso DESC",
-            "oldest": "date_iso ASC",
+            "newest": "date_iso DESC, filename DESC",
+            "oldest": "date_iso ASC, filename ASC",
         }
         order_sql = order_map.get(sort, order_map["roi"])
 
@@ -1378,6 +1378,7 @@ class LibraryCache:
                 continue
             unique_items = list({it.uuid: it for it in items}.values())
             unique_items.sort(key=lambda x: (not x.is_favorite, -(x.scores.overall or 0.0), x.date_iso))
+            serial_items = sorted(unique_items, key=lambda x: (x.date_iso, x.filename))
             dates = sorted(it.date_iso[:10] for it in unique_items if len(it.date_iso) >= 10)
             date_range = (
                 f"{dates[0]} → {dates[-1]}"
@@ -1395,7 +1396,7 @@ class LibraryCache:
                     date_range=date_range,
                     cover_uuid=unique_items[0].uuid if unique_items else None,
                     sample_uuids=[i.uuid for i in unique_items[:6]],
-                    uuids=[i.uuid for i in unique_items[:200]],
+                    uuids=[i.uuid for i in serial_items[:200]],
                 )
             )
 

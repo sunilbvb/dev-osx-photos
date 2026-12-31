@@ -465,6 +465,14 @@ def _fetch_photokit_assets(uuids: list[str]) -> list[object]:
 
     expanded_ids = list(dict.fromkeys([*uuids, *(f"{u.split('/')[0]}/L0/001" for u in uuids)]))
     fetch_options = Photos.PHFetchOptions.alloc().init()
+    try:
+        import Foundation
+
+        fetch_options.setSortDescriptors_(
+            [Foundation.NSSortDescriptor.sortDescriptorWithKey_ascending_("creationDate", True)]
+        )
+    except Exception:
+        pass
     fetch_result = Photos.PHAsset.fetchAssetsWithLocalIdentifiers_options_(
         expanded_ids,
         fetch_options,
