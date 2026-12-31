@@ -2197,6 +2197,44 @@ class ApiAndCacheTests(unittest.TestCase):
                 nl = natural_language_search(cache, f"{query} orange shirt", limit=10)
                 self.assertEqual([i.uuid for i in nl.items], ["A1"], msg=f"nl_search failed for {query}")
 
+    def test_missing_local_derivative_uses_photokit_fallback_and_caches(self) -> None:
+        from PIL import Image
+        import io
+        from backend import photos_adapter
+
+        item = PhotoItem(
+            uuid="TEST-ICLOUD-1234",
+            filename="DSC_5534.JPG",
+            media_type="photo",
+            date_iso="2014-01-01T00:00:00+00:00",
+            size_bytes=13_700_000,
+            has_local_preview=False,
+            preview_path=None,
+            original_path=None,
+        )
+        buf = io.BytesIO()
+        Image.new("RGB", (64, 64), (10, 120, 200)).save(buf, format="JPEG")
+        fake_jpeg = buf.getvalue()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp) / "thumbs"
+            fdir = Path(tmp) / "full"
+            with (
+                patch.object(photos_adapter, "THUMB_CACHE_DIR", tdir),
+                patch.object(photos_adapter, "FULL_CACHE_DIR", fdir),
+                patch.object(photos_adapter, "_fetch_photokit_image_jpeg", return_value=fake_jpeg) as mock_fetch,
+            ):
+                out1 = photos_adapter.get_thumbnail_jpeg(item, "photos")
+                self.assertEqual(out1, fake_jpeg)
+                self.assertEqual(mock_fetch.call_count, 1)
+                # Second call served straight from disk cache
+                out2 = photos_adapter.get_thumbnail_jpeg(item, "photos")
+                self.assertEqual(out2, fake_jpeg)
+                self.assertEqual(mock_fetch.call_count, 1)
+
+                full = photos_adapter.get_full_image_jpeg(item, "photos", download=False)
+                self.assertEqual(full, fake_jpeg)
+
 
 if __name__ == "__main__":
     unittest.main()

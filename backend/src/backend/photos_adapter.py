@@ -304,7 +304,7 @@ def _extract_location(location: object) -> tuple[float | None, float | None]:
 
 
 def get_thumbnail_jpeg(item: PhotoItem, source_mode: str) -> bytes:
-    """Load and resize a cached local preview into a compact 480px JPEG."""
+    """Load and resize a cached local preview into a compact 480px JPEG (fetches iCloud preview if missing)."""
     if source_mode == "demo" or item.uuid.startswith("DEMO-"):
         return render_demo_thumbnail(item)
 
@@ -312,6 +312,29 @@ def get_thumbnail_jpeg(item: PhotoItem, source_mode: str) -> bytes:
     if src is not None:
         try:
             return _load_or_transcode_jpeg(src, item.uuid, max_edge=480, quality=82, cache_dir=THUMB_CACHE_DIR)
+        except Exception:
+            pass
+
+    # Check if we already cached a PhotoKit preview or full original earlier.
+    THUMB_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    pk_thumb = THUMB_CACHE_DIR / f"pk_{item.uuid}.jpg"
+    if pk_thumb.is_file() and pk_thumb.stat().st_size > 0:
+        return pk_thumb.read_bytes()
+
+    cached_full = _find_cached_media(FULL_CACHE_DIR, item.uuid)
+    if cached_full is not None:
+        try:
+            return _load_or_transcode_jpeg(cached_full, item.uuid, max_edge=480, quality=82, cache_dir=THUMB_CACHE_DIR)
+        except Exception:
+            pass
+
+    # If Apple Photos has no local derivative on disk (e.g. evicted iCloud photo), ask PhotoKit directly.
+    if item.media_type == "photo":
+        try:
+            fetched = _fetch_photokit_image_jpeg(item.uuid, max_edge=480, quality=82, timeout_sec=15.0)
+            if fetched:
+                pk_thumb.write_bytes(fetched)
+                return fetched
         except Exception:
             pass
 
@@ -325,6 +348,8 @@ def get_full_image_jpeg(item: PhotoItem, source_mode: str, *, download: bool = T
 
     # Prefer full original on disk first, otherwise fetch from iCloud via PhotoKit if requested.
     src = _first_existing_path(item.original_path)
+    if src is None:
+        src = _find_cached_media(FULL_CACHE_DIR, item.uuid)
     if src is None and download and item.media_type == "photo":
         try:
             src = _download_asset_via_photokit(item.uuid, dest_dir=FULL_CACHE_DIR, is_video=False)
@@ -339,6 +364,24 @@ def get_full_image_jpeg(item: PhotoItem, source_mode: str, *, download: bool = T
             return _load_or_transcode_jpeg(src, item.uuid, max_edge=2400, quality=90, cache_dir=FULL_CACHE_DIR)
         except Exception:
             pass
+
+    # Missing local derivative & original: fetch a crisp preview straight from PhotoKit/iCloud
+    # so the lightbox shows the real photo immediately instead of a blank placeholder.
+    if item.media_type == "photo":
+        FULL_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        pk_full = FULL_CACHE_DIR / f"pk_{item.uuid}.jpg"
+        if pk_full.is_file() and pk_full.stat().st_size > 0:
+            return pk_full.read_bytes()
+        try:
+            fetched = _fetch_photokit_image_jpeg(item.uuid, max_edge=1600, quality=88, timeout_sec=25.0)
+            if fetched:
+                pk_full.write_bytes(fetched)
+                return fetched
+        except Exception:
+            pass
+        pk_thumb = THUMB_CACHE_DIR / f"pk_{item.uuid}.jpg"
+        if pk_thumb.is_file() and pk_thumb.stat().st_size > 0:
+            return pk_thumb.read_bytes()
 
     return _render_icloud_placeholder(item)
 
@@ -561,14 +604,92 @@ def _load_or_transcode_jpeg(
         return cached_jpg.read_bytes()
 
 
+def _fetch_photokit_image_jpeg(
+    uuid: str,
+    *,
+    max_edge: int = 1200,
+    quality: int = 86,
+    timeout_sec: float = 20.0,
+) -> bytes | None:
+    """Fetch a photo preview straight from PhotoKit/iCloud via PHImageManager."""
+    import threading
+    import AppKit
+    import Foundation
+    import Photos
+
+    if not ensure_photokit_authorized(timeout_sec=10.0):
+        return None
+
+    base_uuid = uuid.split("/")[0]
+    fetch_opts = Photos.PHFetchOptions.alloc().init()
+    res = Photos.PHAsset.fetchAssetsWithLocalIdentifiers_options_(
+        [f"{base_uuid}/L0/001", base_uuid],
+        fetch_opts,
+    )
+    if res is None or res.count() == 0:
+        return None
+    ph_asset = res.firstObject()
+
+    req_opts = Photos.PHImageRequestOptions.alloc().init()
+    req_opts.setNetworkAccessAllowed_(True)
+    req_opts.setSynchronous_(False)
+    # PHImageRequestOptionsDeliveryModeHighQualityFormat = 1
+    req_opts.setDeliveryMode_(1)
+
+    done = threading.Event()
+    result_holder: list[bytes | None] = [None]
+
+    def _handler(ns_image: object | None, _info: object | None) -> None:
+        try:
+            if ns_image is not None:
+                tiff = ns_image.TIFFRepresentation()
+                if tiff is not None:
+                    rep = AppKit.NSBitmapImageRep.imageRepWithData_(tiff)
+                    if rep is not None:
+                        jpg_data = rep.representationUsingType_properties_(
+                            AppKit.NSBitmapImageFileTypeJPEG,
+                            {AppKit.NSImageCompressionFactor: min(0.95, quality / 100.0)},
+                        )
+                        if jpg_data is not None and jpg_data.length() > 0:
+                            result_holder[0] = bytes(jpg_data)
+        except Exception:
+            pass
+        finally:
+            done.set()
+
+    target_size = Foundation.NSMakeSize(float(max_edge), float(max_edge))
+    mgr = Photos.PHImageManager.defaultManager()
+    # PHImageContentModeAspectFit = 0
+    mgr.requestImageForAsset_targetSize_contentMode_options_resultHandler_(
+        ph_asset,
+        target_size,
+        0,
+        req_opts,
+        _handler,
+    )
+    done.wait(timeout=timeout_sec)
+    raw = result_holder[0]
+    if not raw:
+        return None
+    try:
+        with Image.open(io.BytesIO(raw)) as img:
+            img = ImageOps.exif_transpose(img).convert("RGB")
+            img.thumbnail((max_edge, max_edge))
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=quality)
+            return buf.getvalue()
+    except Exception:
+        return raw
+
+
 def _render_icloud_placeholder(item: PhotoItem) -> bytes:
     """Render a clean placeholder when an iCloud asset has no local thumbnail on disk."""
     img = Image.new("RGB", (480, 360), (26, 28, 34))
     draw = ImageDraw.Draw(img)
     size_mb = item.size_bytes / (1024 * 1024)
     draw.text((28, 120), item.filename, fill=(242, 242, 246))
-    draw.text((28, 152), f"{item.media_type.upper()}  •  {size_mb:.1f} MB", fill=(160, 168, 184))
-    draw.text((28, 184), "No local derivative cached (iCloud)", fill=(120, 126, 142))
+    draw.text((28, 152), f"{item.media_type.upper()}  |  {size_mb:.1f} MB", fill=(160, 168, 184))
+    draw.text((28, 184), "iCloud photo - click HD Original (F) to fetch", fill=(120, 126, 142))
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=80)
     return buf.getvalue()
