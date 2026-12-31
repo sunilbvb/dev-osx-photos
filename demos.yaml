@@ -1,0 +1,63 @@
+url: http://127.0.0.1:8000
+viewport: 1280x800
+flutter: true
+out: docs/assets/demos
+initial_wait_ms: 5000
+
+clips:
+  - name: 01_background_jobs_and_search
+    title: "Background Jobs & Universal Search"
+    steps:
+      - click: "Jobs"
+        exact: true
+        wait: 1100
+        caption: "Open Background Processes & Jobs monitor"
+      - assert_text: "Background Processes"
+      - click: "Close"
+        exact: true
+        wait: 600
+        frame: false
+      - click: "Library Triage"
+        wait: 1100
+        caption: "Open Library Triage"
+      - click: "Ask Library"
+        wait: 900
+        caption: "Enable Smart Search"
+      - click: "one eye closed"
+        wait: 1200
+        caption: "Query: one eye closed"
+      - click: "Orange"
+        exact: true
+        wait: 1200
+        caption: "Filter Outfit Color: Orange shirt"
+
+  - name: 02_people_faces_and_nicknames
+    title: "People, Faces & Multiple Nicknames"
+    steps:
+      - click: "People & Faces"
+        wait: 1400
+        caption: "Open People & Faces gallery"
+      - click: { text: "Rename", role: "button" }
+        wait: 900
+        caption: "Open Rename / Nicknames dialog"
+      - focus_dialog_input: true
+      - type: "Maya Rao"
+        wait: 600
+        caption: "Rename Maya -> Maya Rao"
+      - click: { text: "Save Name", exact: true }
+        wait: 1400
+        caption: "Saved across gallery, Best Moments & search"
+      - assert_text: "Maya Rao"
+
+  - name: 03_album_suggestions_create
+    title: "Album Suggestions: Review & Create"
+    steps:
+      - click: "Album Suggestions"
+        wait: 1400
+        caption: "Open Album Suggestions inbox"
+      - click: { text: "Review & Create", role: "button" }
+        wait: 1200
+        caption: "Review proposed album"
+      - click: { text: "Yes, Create Album", role: "button" }
+        wait: 1500
+        caption: "Confirm album creation"
