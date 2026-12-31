@@ -2158,6 +2158,45 @@ class ApiAndCacheTests(unittest.TestCase):
             after = list_fn(include_named=False, include_skipped=False, limit=50)
             self.assertFalse(any(c["cluster_id"] == "ZPERSON-ANON-1" for c in after["clusters"]))
 
+    def test_multiple_person_aliases_nicknames_resolve_everywhere(self) -> None:
+        from backend.nl_search import natural_language_search
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "aliases.db"
+            cache = LibraryCache(db_path)
+            cache.replace_scan(
+                [
+                    PhotoItem(
+                        uuid="A1",
+                        filename="sunil_orange.jpg",
+                        media_type="photo",
+                        date_iso="2025-07-01T10:00:00+00:00",
+                        size_bytes=2_000_000,
+                        persons=["_UNKNOWN_"],
+                        visual_tags=["outfit_orange"],
+                    ),
+                ],
+                source_mode="demo",
+                library_path=None,
+            )
+
+            # Naming with "Sunil / Husband / Pati" sets primary='Sunil' and aliases=['Husband', 'Pati']
+            cache.tag_person(["A1"], "Sunil / Husband / Pati", replace_unknown=True)
+            self.assertEqual(cache.get_photo("A1").persons, ["Sunil"])
+            profiles = cache.list_people_profiles()
+            sunil = next(p for p in profiles if p.name == "Sunil")
+            self.assertEqual(sunil.display_name, "Sunil")
+            self.assertEqual(sunil.aliases, ["Husband", "Pati"])
+
+            # All three names find the photo across list_photos, find_best_photos, and NL search!
+            for query in ("Sunil", "Husband", "Pati"):
+                rows, _ = cache.list_photos(person=query, limit=10)
+                self.assertEqual([r.uuid for r in rows], ["A1"], msg=f"list_photos failed for {query}")
+                _, picks = cache.find_best_photos(person=query, limit=10)
+                self.assertEqual([p.item.uuid for p in picks], ["A1"], msg=f"best failed for {query}")
+                nl = natural_language_search(cache, f"{query} orange shirt", limit=10)
+                self.assertEqual([i.uuid for i in nl.items], ["A1"], msg=f"nl_search failed for {query}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1087,9 +1087,11 @@ class _DashboardPageState extends State<DashboardPage> {
       for (final p in _facets.persons.where((x) => x.name != '_UNKNOWN_'))
         CommandAction(
           label: 'Best Photos of ${p.name}',
-          subtitle: '${p.totalCount} photo(s) recognized • also try "${p.name} orange shirt"',
+          subtitle: p.aliases.isNotEmpty
+              ? '${p.totalCount} photo(s) • Also: ${p.aliases.join(', ')}'
+              : '${p.totalCount} photo(s) recognized • also try "${p.name} orange shirt"',
           icon: FLucideIcons.user,
-          keywords: 'person face ${p.name} outfit shirt color birthday status',
+          keywords: 'person face ${p.name} ${p.aliases.join(' ')} outfit shirt color birthday status',
           onRun: () {
             _switchSection('best');
             _fetchBestPhotos(p.name);
@@ -1860,6 +1862,33 @@ class _DashboardPageState extends State<DashboardPage> {
         context: context,
         variant: .destructive,
         title: const Text('Could not update iOS checklist'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  Future<void> _setPersonAliases(String name, String aliases) async {
+    try {
+      await _api.setPersonAlias(name, aliases);
+      if (!mounted) return;
+      await Future.wait([_fetchPeopleGallery(), _fetchFacets()]);
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.check),
+        title: Text(
+          aliases.trim().isEmpty
+              ? 'Cleared nicknames for "$name"'
+              : 'Saved nicknames for "$name"',
+        ),
+        description: aliases.trim().isEmpty ? null : Text('Also searchable as: $aliases'),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Could not save nicknames'),
         description: Text(e.toString()),
       );
     }
@@ -3443,6 +3472,7 @@ class _DashboardPageState extends State<DashboardPage> {
         onSetVisibility: _setPersonVisibility,
         onSetIosSynced: _setPersonIosSynced,
         onRenamePerson: _renamePerson,
+        onSetAliases: _setPersonAliases,
         onDiscoverFaces: _discoverFaceClusters,
         onNameCluster: _nameFaceCluster,
         onSkipCluster: _skipFaceCluster,

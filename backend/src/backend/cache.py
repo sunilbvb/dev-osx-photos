@@ -688,8 +688,10 @@ class LibraryCache:
             params.append(album)
 
         if person and person != "all":
+            alias_to_primary, _ = self.get_person_alias_maps()
+            resolved_person = alias_to_primary.get(person.strip().lower(), person.strip())
             where_clauses.append("EXISTS (SELECT 1 FROM json_each(persons_json) WHERE LOWER(value) = LOWER(?))")
-            params.append(person)
+            params.append(resolved_person)
 
         if year and year != "all":
             where_clauses.append("substr(date_iso, 1, 4) = ?")
@@ -1522,8 +1524,55 @@ class LibraryCache:
             )
             conn.commit()
 
+    @staticmethod
+    def _parse_aliases(raw: str) -> list[str]:
+        """Parse multiple nicknames separated by '/', ',', or '|'."""
+        import re as _re
+
+        out: list[str] = []
+        seen: set[str] = set()
+        for part in _re.split(r"[,/|]+", raw or ""):
+            cleaned = part.strip()
+            low = cleaned.lower()
+            if not cleaned or cleaned == "_UNKNOWN_" or low in seen:
+                continue
+            seen.add(low)
+            out.append(cleaned)
+        return out
+
+    @classmethod
+    def _split_name_and_aliases(cls, raw: str) -> tuple[str, list[str]]:
+        """Split 'Sunil / Husband / Pati' into ('Sunil', ['Husband', 'Pati'])."""
+        parts = cls._parse_aliases(raw)
+        if not parts:
+            return "", []
+        return parts[0], parts[1:]
+
+    def get_person_alias_maps(self) -> tuple[dict[str, str], dict[str, list[str]]]:
+        """Return (alias_lower -> primary_name, primary_lower -> [aliases])."""
+        with self._connect() as conn:
+            rows = conn.execute("SELECT name, alias FROM person_prefs WHERE alias != ''").fetchall()
+        alias_to_primary: dict[str, str] = {}
+        primary_to_aliases: dict[str, list[str]] = {}
+        for r in rows:
+            primary = str(r["name"] or "").strip()
+            if not primary:
+                continue
+            aliases = [
+                a for a in self._parse_aliases(str(r["alias"] or ""))
+                if a.lower() != primary.lower()
+            ]
+            if aliases:
+                primary_to_aliases[primary.lower()] = aliases
+                for a in aliases:
+                    alias_to_primary[a.lower()] = primary
+        return alias_to_primary, primary_to_aliases
+
     def set_person_alias(self, name: str, alias: str) -> None:
         now = datetime.now(timezone.utc).isoformat()
+        clean_name = name.strip()
+        aliases = [a for a in self._parse_aliases(alias) if a.lower() != clean_name.lower()]
+        stored = ", ".join(aliases)
         with self._connect() as conn:
             conn.execute(
                 """
@@ -1531,7 +1580,7 @@ class LibraryCache:
                 VALUES (?, 'visible', ?, ?)
                 ON CONFLICT(name) DO UPDATE SET alias = excluded.alias, updated_at = excluded.updated_at
                 """,
-                (name.strip(), alias.strip(), now),
+                (clean_name, stored, now),
             )
             conn.commit()
 
@@ -1542,8 +1591,8 @@ class LibraryCache:
         *,
         replace_unknown: bool = True,
     ) -> tuple[int, dict[str, list[str]]]:
-        """Tag one or more photos with a person name inside dev-osx-photos (read-only Photos.sqlite)."""
-        clean_name = name.strip()
+        """Tag one or more photos with a person name (supports 'Sunil / Husband / Pati' aliases)."""
+        clean_name, extra_aliases = self._split_name_and_aliases(name)
         if not clean_name or clean_name == "_UNKNOWN_":
             raise ValueError("Please enter a real person name.")
         unique_uuids = list(dict.fromkeys(u.strip() for u in uuids if u and u.strip()))
@@ -1581,6 +1630,23 @@ class LibraryCache:
                     (uid, clean_name, 1 if replace_unknown else 0, now),
                 )
                 updated_map[uid] = deduped
+            if extra_aliases:
+                existing_row = conn.execute(
+                    "SELECT alias FROM person_prefs WHERE name = ?",
+                    (clean_name,),
+                ).fetchone()
+                merged = self._parse_aliases(
+                    f"{existing_row['alias'] if existing_row else ''}, {', '.join(extra_aliases)}"
+                )
+                merged = [a for a in merged if a.lower() != clean_name.lower()]
+                conn.execute(
+                    """
+                    INSERT INTO person_prefs (name, visibility, alias, updated_at)
+                    VALUES (?, 'visible', ?, ?)
+                    ON CONFLICT(name) DO UPDATE SET alias = excluded.alias, updated_at = excluded.updated_at
+                    """,
+                    (clean_name, ", ".join(merged), now),
+                )
             conn.commit()
         return len(updated_map), updated_map
 
@@ -1904,14 +1970,18 @@ class LibraryCache:
 
         profiles: list[PersonProfile] = []
         for name, entry in agg.items():
-            vis_raw, alias, ios_synced = prefs.get(name, ("visible", "", False))
+            vis_raw, alias_raw, ios_synced = prefs.get(name, ("visible", "", False))
+            aliases = [a for a in self._parse_aliases(alias_raw) if a.lower() != name.lower()]
             vis: PersonVisibility = (
                 vis_raw if vis_raw in ("visible", "hidden", "hidden_permanent") else "visible"  # type: ignore[assignment]
             )
+            # Keep single-alias display_name backward compatible; for multiple nicknames keep primary name crisp.
+            display = aliases[0] if len(aliases) == 1 else name
             profiles.append(
                 PersonProfile(
                     name=name,
-                    display_name=alias if alias else name,
+                    display_name=display,
+                    aliases=aliases,
                     visibility=vis,
                     ios_synced=ios_synced,
                     total_count=int(entry["total_count"]),
@@ -2051,6 +2121,7 @@ class LibraryCache:
             elif row["quality_tier"] == "bad":
                 stats["bad_count"] += cnt
 
+        _, primary_to_aliases = self.get_person_alias_maps()
         persons = [
             PersonSummary(
                 name=name,
@@ -2058,6 +2129,7 @@ class LibraryCache:
                 total_bytes=s["total_bytes"],
                 worst_count=s["worst_count"],
                 bad_count=s["bad_count"],
+                aliases=primary_to_aliases.get(name.lower(), []),
             )
             for name, s in by_person.items()
         ]
@@ -2782,15 +2854,17 @@ class LibraryCache:
         needle = person.strip().lower()
         is_generic = not needle or needle == "all"
         if not is_generic:
-            # Allow matching named people OR albums/places/year/filename/notes so Best Moments search
-            # works immediately even before faces are named inside Apple Photos.
+            alias_to_primary, _ = self.get_person_alias_maps()
+            resolved_needle = alias_to_primary.get(needle, needle).lower()
+            # Match primary name, any nickname/alias, OR albums/places/year/filename/notes.
             clauses.append(
-                "(LOWER(persons_json) LIKE ? OR LOWER(albums_json) LIKE ? OR "
+                "(LOWER(persons_json) LIKE ? OR LOWER(persons_json) LIKE ? OR LOWER(albums_json) LIKE ? OR "
                 "LOWER(COALESCE(place_name, '')) LIKE ? OR LOWER(date_iso) LIKE ? OR "
                 "LOWER(filename) LIKE ?)"
             )
             like = f"%{needle}%"
-            params.extend([like, like, like, like, like])
+            resolved_like = f"%{resolved_needle}%"
+            params.extend([like, resolved_like, like, like, like, like])
         hidden_names = self.get_hidden_person_names() if is_generic else set()
         where_sql = " AND ".join(clauses)
         with self._connect() as conn:
@@ -2804,7 +2878,10 @@ class LibraryCache:
         for row in rows:
             item = self._row_to_item(row)
             if not is_generic:
-                matches_person = any(needle in p.lower() and p != "_UNKNOWN_" for p in item.persons)
+                matches_person = any(
+                    (needle in p.lower() or resolved_needle in p.lower()) and p != "_UNKNOWN_"
+                    for p in item.persons
+                )
                 matches_album = any(needle in a.lower() for a in item.albums)
                 matches_place = bool(item.place_name and needle in item.place_name.lower())
                 matches_year = item.date_iso.startswith(needle)

@@ -419,6 +419,7 @@ class PersonSummary(BaseModel):
     total_bytes: int
     worst_count: int = 0
     bad_count: int = 0
+    aliases: list[str] = Field(default_factory=list)
 
 
 class FacetsResponse(BaseModel):
@@ -1087,6 +1088,7 @@ class PersonProfile(BaseModel):
 
     name: str
     display_name: str
+    aliases: list[str] = Field(default_factory=list)
     visibility: PersonVisibility = "visible"
     ios_synced: bool = False
     total_count: int = 0

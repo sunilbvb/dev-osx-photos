@@ -343,10 +343,18 @@ def natural_language_search(
     now = datetime.now(timezone.utc)
 
     facets = cache.list_facets()
+    alias_to_primary, _ = cache.get_person_alias_maps()
     person_names = [p.name for p in facets.persons]
+    all_person_terms = list(dict.fromkeys([*person_names, *alias_to_primary.keys()]))
 
     include_albums, exclude_albums, album_tokens = _extract_named_entities(lower, facets.albums)
-    include_persons, exclude_persons, person_tokens = _extract_named_entities(lower, person_names)
+    raw_inc_persons, raw_exc_persons, person_tokens = _extract_named_entities(lower, all_person_terms)
+    include_persons = list(
+        dict.fromkeys(alias_to_primary.get(p.lower(), p) for p in raw_inc_persons)
+    )
+    exclude_persons = list(
+        dict.fromkeys(alias_to_primary.get(p.lower(), p) for p in raw_exc_persons)
+    )
 
     start_date, end_date, years, date_tokens, date_labels = _extract_date_filters(lower, now)
     month_only_num: int | None = None

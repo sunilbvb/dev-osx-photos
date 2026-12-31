@@ -792,6 +792,7 @@ class PersonSummary {
   final int totalBytes;
   final int worstCount;
   final int badCount;
+  final List<String> aliases;
 
   const PersonSummary({
     required this.name,
@@ -799,6 +800,7 @@ class PersonSummary {
     required this.totalBytes,
     this.worstCount = 0,
     this.badCount = 0,
+    this.aliases = const [],
   });
 
   factory PersonSummary.fromJson(Map<String, dynamic> json) => PersonSummary(
@@ -807,6 +809,7 @@ class PersonSummary {
     totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
     worstCount: (json['worst_count'] as num?)?.toInt() ?? 0,
     badCount: (json['bad_count'] as num?)?.toInt() ?? 0,
+    aliases: (json['aliases'] as List? ?? const []).map((e) => e.toString()).toList(),
   );
 }
 
@@ -1673,6 +1676,7 @@ class DeleteReadiness {
 class PersonProfile {
   final String name;
   final String displayName;
+  final List<String> aliases;
   final String visibility; // 'visible' | 'hidden' | 'hidden_permanent'
   final bool iosSynced;
   final int totalCount;
@@ -1684,6 +1688,7 @@ class PersonProfile {
   const PersonProfile({
     required this.name,
     required this.displayName,
+    this.aliases = const [],
     this.visibility = 'visible',
     this.iosSynced = false,
     this.totalCount = 0,
@@ -1699,6 +1704,7 @@ class PersonProfile {
   factory PersonProfile.fromJson(Map<String, dynamic> json) => PersonProfile(
     name: json['name'] as String? ?? '',
     displayName: json['display_name'] as String? ?? (json['name'] as String? ?? ''),
+    aliases: (json['aliases'] as List? ?? const []).map((e) => e.toString()).toList(),
     visibility: json['visibility'] as String? ?? 'visible',
     iosSynced: json['ios_synced'] as bool? ?? false,
     totalCount: (json['total_count'] as num?)?.toInt() ?? 0,

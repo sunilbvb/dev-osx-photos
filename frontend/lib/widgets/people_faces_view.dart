@@ -17,6 +17,7 @@ class PeopleFacesView extends StatefulWidget {
   final Future<void> Function(String name, String visibility) onSetVisibility;
   final Future<void> Function(String name, bool iosSynced)? onSetIosSynced;
   final Future<void> Function(String oldName, String newName)? onRenamePerson;
+  final Future<void> Function(String name, String aliases)? onSetAliases;
   final Future<void> Function()? onDiscoverFaces;
   final Future<void> Function(String clusterId, String name)? onNameCluster;
   final Future<void> Function(String clusterId)? onSkipCluster;
@@ -37,6 +38,7 @@ class PeopleFacesView extends StatefulWidget {
     required this.onSetVisibility,
     this.onSetIosSynced,
     this.onRenamePerson,
+    this.onSetAliases,
     this.onDiscoverFaces,
     this.onNameCluster,
     this.onSkipCluster,
@@ -89,7 +91,8 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
       final matchesTab = _tab == 'hidden' ? p.isHidden : !p.isHidden;
       final matchesQuery = q.isEmpty ||
           p.displayName.toLowerCase().contains(q) ||
-          p.name.toLowerCase().contains(q);
+          p.name.toLowerCase().contains(q) ||
+          p.aliases.any((a) => a.toLowerCase().contains(q));
       return matchesTab && matchesQuery;
     }).toList();
 
@@ -493,6 +496,13 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
                   overflow: .ellipsis,
                   style: typography.body.sm.copyWith(fontWeight: .w700),
                 ),
+                if (person.aliases.isNotEmpty)
+                  Text(
+                    'Also: ${person.aliases.join(', ')}',
+                    maxLines: 1,
+                    overflow: .ellipsis,
+                    style: typography.body.xs.copyWith(color: colors.primary),
+                  ),
                 Text(
                   '${person.totalCount} ${person.totalCount == 1 ? 'item' : 'items'} • ${formatBytes(person.totalBytes)}',
                   maxLines: 1,
@@ -846,7 +856,7 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
                 FTextField(
                   autofocus: true,
                   control: .managed(controller: ctrl),
-                  hint: 'e.g. Mom, Anjali, Kartik',
+                  hint: 'e.g. Sunil / Husband / Pati (use / or , for nicknames)',
                   onSubmit: (_) async {
                     final next = ctrl.text.trim();
                     if (next.isEmpty || next == '_UNKNOWN_') return;
@@ -903,11 +913,12 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
   }
 
   void _openRenameDialog(BuildContext context, PersonProfile person) {
-    final ctrl = TextEditingController(text: person.displayName);
+    final ctrl = TextEditingController(text: person.name);
+    final aliasCtrl = TextEditingController(text: person.aliases.join(', '));
     showFDialog<void>(
       context: context,
       builder: (ctx, _, _) => FDialog(
-        constraints: const BoxConstraints(minWidth: 340, maxWidth: 460),
+        constraints: const BoxConstraints(minWidth: 360, maxWidth: 480),
         builder: (dCtx, _) => Padding(
           padding: const EdgeInsets.all(20),
           child: Column(
@@ -916,17 +927,24 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
             spacing: 12,
             children: [
               Text(
-                'Rename "${person.displayName}"',
+                'Rename / Nicknames — "${person.displayName}"',
                 style: dCtx.theme.typography.display.sm.copyWith(fontWeight: .w700),
               ),
               Text(
-                'Updates all ${person.totalCount} ${person.totalCount == 1 ? 'item' : 'items'} inside dev-osx-photos and persists across Apple Photos re-scans (Photos.sqlite remains read-only).',
+                'All nicknames work across Smart Search (e.g. "husband orange shirt"), Best Moments, Command Palette, and People filter.',
                 style: dCtx.theme.typography.body.xs.copyWith(color: dCtx.theme.colors.mutedForeground),
               ),
               FTextField(
+                label: const Text('Primary Name'),
                 control: .managed(controller: ctrl),
-                hint: 'e.g. Anjali, Mom, Kartik',
+                hint: 'e.g. Sunil',
               ),
+              if (widget.onSetAliases != null)
+                FTextField(
+                  label: const Text('Also Known As / Nicknames (separate with / or ,)'),
+                  control: .managed(controller: aliasCtrl),
+                  hint: 'e.g. Husband, Pati, Hubby',
+                ),
               Row(
                 mainAxisAlignment: .end,
                 spacing: 8,
@@ -945,8 +963,14 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
                     onPress: () async {
                       final next = ctrl.text.trim();
                       if (next.isEmpty || next == '_UNKNOWN_') return;
+                      final aliasesText = aliasCtrl.text.trim();
                       Navigator.of(ctx).pop();
-                      await widget.onRenamePerson!(person.name, next);
+                      if (next != person.name && widget.onRenamePerson != null) {
+                        await widget.onRenamePerson!(person.name, next);
+                      }
+                      if (widget.onSetAliases != null) {
+                        await widget.onSetAliases!(next, aliasesText);
+                      }
                     },
                     child: const Text('Save Name'),
                   ),
