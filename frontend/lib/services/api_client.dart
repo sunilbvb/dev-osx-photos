@@ -733,6 +733,62 @@ class PhotosApiClient {
     );
   }
 
+  Future<int> renamePerson({
+    required String oldName,
+    required String newName,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/people/rename',
+      body: {'old_name': oldName, 'new_name': newName},
+    );
+    return (json['updated_count'] as num?)?.toInt() ?? 0;
+  }
+
+  Future<List<String>> tagPersonOnPhoto({
+    required String uuid,
+    required String name,
+    bool replaceUnknown = true,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/photos/$uuid/tag-person',
+      body: {'name': name, 'replace_unknown': replaceUnknown},
+    );
+    final raw = (json['persons'] as List? ?? const []);
+    return raw.map((e) => e.toString()).toList();
+  }
+
+  Future<List<String>> untagPersonOnPhoto({
+    required String uuid,
+    required String name,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/photos/$uuid/untag-person',
+      body: {'name': name},
+    );
+    final raw = (json['persons'] as List? ?? const []);
+    return raw.map((e) => e.toString()).toList();
+  }
+
+  Future<int> tagPersonBatch({
+    required List<String> uuids,
+    required String name,
+    bool replaceUnknown = true,
+  }) async {
+    final json = await _requestJson(
+      'POST',
+      '/api/photos/tag-person-batch',
+      body: {
+        'uuids': uuids,
+        'name': name,
+        'replace_unknown': replaceUnknown,
+      },
+    );
+    return (json['updated_count'] as num?)?.toInt() ?? 0;
+  }
+
   Future<void> setPersonIosSynced(String name, bool iosSynced) async {
     await _requestJson(
       'POST',

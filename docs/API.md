@@ -361,6 +361,30 @@ Sets a custom display name inside `dev-osx-photos` without modifying `Photos.sql
 - **Request:** `{ "name": "Anjali", "alias": "Anjali Akka" }`
 - **Response (`200 OK`):** `{ "name": "Anjali", "alias": "Anjali Akka" }`
 
+### `POST /api/people/rename`
+Renames a named person across cached photos, `user_person_tags`, `person_prefs`, Sidebar `PEOPLE`, `Best Moments`, and `<Person> + <Color>` Smart Search — and persists across Apple Photos re-scans (`Photos.sqlite` remains strictly read-only). Bulk-renaming `_UNKNOWN_` is rejected with `400 Bad Request`.
+- **Headers:** `Content-Type: application/json`
+- **Request:** `{ "old_name": "Maya", "new_name": "Maya Rao" }`
+- **Response (`200 OK`):** `{ "old_name": "Maya", "new_name": "Maya Rao", "updated_count": 5, "message": "Renamed \"Maya\" → \"Maya Rao\" across 5 item(s)." }`
+
+### `POST /api/photos/{uuid}/tag-person`
+Names/tags a person on a single photo or video directly inside `dev-osx-photos` (persisted across re-scans).
+- **Headers:** `Content-Type: application/json`
+- **Request:** `{ "name": "Anjali Akka", "replace_unknown": true }`
+- **Response (`200 OK`):** `{ "name": "Anjali Akka", "updated_count": 1, "persons": ["Anjali Akka"], "message": "Named \"Anjali Akka\" on this item." }`
+
+### `POST /api/photos/{uuid}/untag-person`
+Removes a person tag from a single photo or video inside `dev-osx-photos`.
+- **Headers:** `Content-Type: application/json`
+- **Request:** `{ "name": "Anjali Akka" }`
+- **Response (`200 OK`):** `{ "name": "Anjali Akka", "updated_count": 1, "persons": [], "message": "Removed \"Anjali Akka\" from this item." }`
+
+### `POST /api/photos/tag-person-batch`
+Names/tags a person across multiple selected photos/videos in one request (persisted across re-scans).
+- **Headers:** `Content-Type: application/json`
+- **Request:** `{ "uuids": ["UUID1", "UUID2"], "name": "Anjali Akka", "replace_unknown": true }`
+- **Response (`200 OK`):** `{ "name": "Anjali Akka", "updated_count": 2, "persons": [], "message": "Named \"Anjali Akka\" on 2 item(s)." }`
+
 ### `POST /api/people/ios-sync`
 Tracks whether a hidden person has been manually mirrored on iPhone/iPad Photos.
 - **Headers:** `Content-Type: application/json`

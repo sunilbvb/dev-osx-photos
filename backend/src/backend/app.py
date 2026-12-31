@@ -93,6 +93,12 @@ from backend.models import (
     PersonBirthdayRequest,
     PersonIosSyncRequest,
     PersonVisibilityRequest,
+    RenamePersonRequest,
+    RenamePersonResponse,
+    TagPersonBatchRequest,
+    TagPersonRequest,
+    TagPersonResponse,
+    UntagPersonRequest,
     PhotoAdjustRequest,
     PhotoAdjustResponse,
     PhotoCluster,
@@ -1654,6 +1660,70 @@ def create_app(
     def set_person_alias(request: PersonAliasRequest) -> dict[str, object]:
         cache.set_person_alias(request.name, request.alias)
         return {"name": request.name, "alias": request.alias}
+
+    @app.post("/api/people/rename", response_model=RenamePersonResponse)
+    def rename_person(request: RenamePersonRequest) -> RenamePersonResponse:
+        try:
+            count = cache.rename_person(request.old_name, request.new_name)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return RenamePersonResponse(
+            old_name=request.old_name.strip(),
+            new_name=request.new_name.strip(),
+            updated_count=count,
+            message=f'Renamed "{request.old_name.strip()}" → "{request.new_name.strip()}" across {count} item(s).',
+        )
+
+    @app.post("/api/photos/tag-person-batch", response_model=TagPersonResponse)
+    def tag_person_batch(request: TagPersonBatchRequest) -> TagPersonResponse:
+        try:
+            count, _ = cache.tag_person(
+                request.uuids,
+                request.name,
+                replace_unknown=request.replace_unknown,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        clean = request.name.strip()
+        return TagPersonResponse(
+            name=clean,
+            updated_count=count,
+            message=f'Named "{clean}" on {count} item(s).',
+        )
+
+    @app.post("/api/photos/{uuid}/tag-person", response_model=TagPersonResponse)
+    def tag_person_photo(uuid: str, request: TagPersonRequest) -> TagPersonResponse:
+        if cache.get_photo(uuid) is None:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}")
+        try:
+            count, updated = cache.tag_person(
+                [uuid],
+                request.name,
+                replace_unknown=request.replace_unknown,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        clean = request.name.strip()
+        return TagPersonResponse(
+            name=clean,
+            updated_count=count,
+            persons=updated.get(uuid, []),
+            message=f'Named "{clean}" on this item.',
+        )
+
+    @app.post("/api/photos/{uuid}/untag-person", response_model=TagPersonResponse)
+    def untag_person_photo(uuid: str, request: UntagPersonRequest) -> TagPersonResponse:
+        try:
+            persons = cache.untag_person(uuid, request.name)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail=f"Unknown photo UUID: {uuid}") from exc
+        clean = request.name.strip()
+        return TagPersonResponse(
+            name=clean,
+            updated_count=1,
+            persons=persons,
+            message=f'Removed "{clean}" from this item.',
+        )
 
     @app.get("/api/people/face/{uuid}")
     def person_face_avatar(uuid: str) -> Response:

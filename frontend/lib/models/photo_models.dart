@@ -143,6 +143,7 @@ class PhotoItem {
 
   PhotoItem copyWith({
     String? triageStatus,
+    List<String>? persons,
     String? ocrText,
     String? docCategory,
     String? aiVerdict,
@@ -170,7 +171,7 @@ class PhotoItem {
     latitude: latitude,
     longitude: longitude,
     albums: albums,
-    persons: persons,
+    persons: persons ?? this.persons,
     labels: labels,
     scores: scores,
     qualityBucket: qualityBucket,

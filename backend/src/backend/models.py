@@ -1126,6 +1126,52 @@ class PersonAliasRequest(BaseModel):
     alias: str = ""
 
 
+class TagPersonRequest(BaseModel):
+    """Assign a person name to a photo directly inside dev-osx-photos."""
+
+    name: str = Field(min_length=1, max_length=120)
+    replace_unknown: bool = True
+
+
+class TagPersonBatchRequest(BaseModel):
+    """Assign a person name to multiple selected photos at once."""
+
+    uuids: list[str] = Field(min_length=1, max_length=500)
+    name: str = Field(min_length=1, max_length=120)
+    replace_unknown: bool = True
+
+
+class TagPersonResponse(BaseModel):
+    """Result of naming/tagging one or more photos."""
+
+    name: str
+    updated_count: int
+    persons: list[str] = Field(default_factory=list)
+    message: str
+
+
+class UntagPersonRequest(BaseModel):
+    """Remove a person tag from a photo inside dev-osx-photos."""
+
+    name: str = Field(min_length=1, max_length=120)
+
+
+class RenamePersonRequest(BaseModel):
+    """Rename a named person everywhere inside dev-osx-photos (read-only Photos.sqlite)."""
+
+    old_name: str = Field(min_length=1, max_length=120)
+    new_name: str = Field(min_length=1, max_length=120)
+
+
+class RenamePersonResponse(BaseModel):
+    """Result of renaming a person across cached photos and future re-scans."""
+
+    old_name: str
+    new_name: str
+    updated_count: int
+    message: str
+
+
 class SmartAlbum(BaseModel):
     """User-saved filter combination pinned like a macOS Photos Smart Album."""
 

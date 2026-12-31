@@ -230,6 +230,20 @@ class LibraryCache:
                     dismissed_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS user_person_tags (
+                    uuid TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    replace_unknown INTEGER NOT NULL DEFAULT 1,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (uuid, name)
+                );
+
+                CREATE TABLE IF NOT EXISTS person_renames (
+                    old_name TEXT PRIMARY KEY,
+                    new_name TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
                 CREATE INDEX IF NOT EXISTS idx_photos_bucket ON photos(quality_bucket);
                 CREATE INDEX IF NOT EXISTS idx_photos_triage ON photos(triage_status);
                 CREATE INDEX IF NOT EXISTS idx_photos_roi ON photos(roi_score DESC);
@@ -324,6 +338,17 @@ class LibraryCache:
                     "SELECT uuid, triage_status, ocr_text, doc_category, ai_verdict, ai_reason, ai_model, ai_caption, visual_tags_json, face_metrics_json FROM photos"
                 )
             }
+            rename_map = {
+                str(r["old_name"]): str(r["new_name"])
+                for r in conn.execute("SELECT old_name, new_name FROM person_renames").fetchall()
+            }
+            user_tags_by_uuid: dict[str, list[tuple[str, bool]]] = {}
+            for r in conn.execute(
+                "SELECT uuid, name, replace_unknown FROM user_person_tags"
+            ).fetchall():
+                user_tags_by_uuid.setdefault(str(r["uuid"]), []).append(
+                    (str(r["name"]), bool(r["replace_unknown"]))
+                )
 
             conn.execute("DELETE FROM photos")
             conn.execute("DELETE FROM clusters")
@@ -345,6 +370,18 @@ class LibraryCache:
                 status = prev["triage_status"] if prev else item.triage_status
                 if item.protected_reasons and status == "pending":
                     status = "protect"
+                merged_persons = [
+                    rename_map.get(p, p) for p in item.persons if p
+                ]
+                extra_tags = user_tags_by_uuid.get(item.uuid, [])
+                if extra_tags:
+                    if any(rep for _, rep in extra_tags):
+                        merged_persons = [p for p in merged_persons if p != "_UNKNOWN_"]
+                    for tag_name, _ in extra_tags:
+                        resolved_tag = rename_map.get(tag_name, tag_name)
+                        if resolved_tag and resolved_tag not in merged_persons:
+                            merged_persons.append(resolved_tag)
+                deduped_persons = list(dict.fromkeys(merged_persons))
                 rows.append(
                     (
                         item.uuid,
@@ -364,7 +401,7 @@ class LibraryCache:
                         item.latitude,
                         item.longitude,
                         json.dumps(item.albums),
-                        json.dumps(item.persons),
+                        json.dumps(deduped_persons),
                         json.dumps(item.labels),
                         item.scores.model_dump_json(),
                         item.quality_bucket,
@@ -1481,6 +1518,168 @@ class LibraryCache:
                 (name.strip(), alias.strip(), now),
             )
             conn.commit()
+
+    def tag_person(
+        self,
+        uuids: list[str],
+        name: str,
+        *,
+        replace_unknown: bool = True,
+    ) -> tuple[int, dict[str, list[str]]]:
+        """Tag one or more photos with a person name inside dev-osx-photos (read-only Photos.sqlite)."""
+        clean_name = name.strip()
+        if not clean_name or clean_name == "_UNKNOWN_":
+            raise ValueError("Please enter a real person name.")
+        unique_uuids = list(dict.fromkeys(u.strip() for u in uuids if u and u.strip()))
+        if not unique_uuids:
+            return 0, {}
+
+        now = datetime.now(timezone.utc).isoformat()
+        updated_map: dict[str, list[str]] = {}
+        with self._connect() as conn:
+            placeholders = ",".join("?" for _ in unique_uuids)
+            rows = conn.execute(
+                f"SELECT uuid, persons_json FROM photos WHERE uuid IN ({placeholders})",
+                unique_uuids,
+            ).fetchall()
+            for row in rows:
+                uid = str(row["uuid"])
+                persons = [str(p).strip() for p in json.loads(row["persons_json"] or "[]") if str(p).strip()]
+                if replace_unknown:
+                    persons = [p for p in persons if p != "_UNKNOWN_"]
+                if clean_name not in persons:
+                    persons.append(clean_name)
+                deduped = list(dict.fromkeys(persons))
+                conn.execute(
+                    "UPDATE photos SET persons_json = ? WHERE uuid = ?",
+                    (json.dumps(deduped), uid),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO user_person_tags (uuid, name, replace_unknown, updated_at)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(uuid, name) DO UPDATE SET
+                        replace_unknown = excluded.replace_unknown,
+                        updated_at = excluded.updated_at
+                    """,
+                    (uid, clean_name, 1 if replace_unknown else 0, now),
+                )
+                updated_map[uid] = deduped
+            conn.commit()
+        return len(updated_map), updated_map
+
+    def untag_person(self, uuid: str, name: str) -> list[str]:
+        """Remove a person tag from a single photo inside dev-osx-photos."""
+        clean_name = name.strip()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT persons_json FROM photos WHERE uuid = ?",
+                (uuid,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(uuid)
+            persons = [str(p).strip() for p in json.loads(row["persons_json"] or "[]") if str(p).strip()]
+            updated = [p for p in persons if p != clean_name]
+            conn.execute(
+                "UPDATE photos SET persons_json = ? WHERE uuid = ?",
+                (json.dumps(updated), uuid),
+            )
+            conn.execute(
+                "DELETE FROM user_person_tags WHERE uuid = ? AND LOWER(name) = LOWER(?)",
+                (uuid, clean_name),
+            )
+            conn.commit()
+        return updated
+
+    def rename_person(self, old_name: str, new_name: str) -> int:
+        """Rename a named person across cached photos, tags, prefs, and future re-scans."""
+        old_clean = old_name.strip()
+        new_clean = new_name.strip()
+        if not old_clean or not new_clean:
+            raise ValueError("Both old and new names are required.")
+        if old_clean == "_UNKNOWN_":
+            raise ValueError(
+                "Cannot rename all unnamed faces at once. Open specific photos or multi-select them and use Name Person instead."
+            )
+        if new_clean == "_UNKNOWN_":
+            raise ValueError("Please choose a valid person name.")
+        if old_clean == new_clean:
+            return 0
+
+        now = datetime.now(timezone.utc).isoformat()
+        updated = 0
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT uuid, persons_json FROM photos WHERE persons_json LIKE ?",
+                (f"%{old_clean}%",),
+            ).fetchall()
+            for row in rows:
+                uid = str(row["uuid"])
+                persons = [str(p).strip() for p in json.loads(row["persons_json"] or "[]") if str(p).strip()]
+                if not any(p.lower() == old_clean.lower() for p in persons):
+                    continue
+                next_persons = list(
+                    dict.fromkeys(
+                        new_clean if p.lower() == old_clean.lower() else p
+                        for p in persons
+                    )
+                )
+                conn.execute(
+                    "UPDATE photos SET persons_json = ? WHERE uuid = ?",
+                    (json.dumps(next_persons), uid),
+                )
+                updated += 1
+
+            # Update user_person_tags (avoid PK collisions if photo already has new_clean).
+            tag_rows = conn.execute(
+                "SELECT uuid, replace_unknown FROM user_person_tags WHERE LOWER(name) = LOWER(?)",
+                (old_clean,),
+            ).fetchall()
+            for tr in tag_rows:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO user_person_tags (uuid, name, replace_unknown, updated_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (str(tr["uuid"]), new_clean, int(tr["replace_unknown"]), now),
+                )
+            conn.execute(
+                "DELETE FROM user_person_tags WHERE LOWER(name) = LOWER(?)",
+                (old_clean,),
+            )
+
+            # Persist chained rename mapping so future Apple Photos re-scans keep new_clean.
+            conn.execute(
+                "UPDATE person_renames SET new_name = ?, updated_at = ? WHERE LOWER(new_name) = LOWER(?)",
+                (new_clean, now, old_clean),
+            )
+            conn.execute(
+                """
+                INSERT INTO person_renames (old_name, new_name, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(old_name) DO UPDATE SET
+                    new_name = excluded.new_name,
+                    updated_at = excluded.updated_at
+                """,
+                (old_clean, new_clean, now),
+            )
+
+            # Migrate person_prefs row if present (visibility / ios_synced).
+            old_pref = conn.execute(
+                "SELECT visibility, ios_synced FROM person_prefs WHERE name = ?",
+                (old_clean,),
+            ).fetchone()
+            if old_pref is not None:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO person_prefs (name, visibility, alias, ios_synced, updated_at)
+                    VALUES (?, ?, '', ?, ?)
+                    """,
+                    (new_clean, str(old_pref["visibility"]), int(old_pref["ios_synced"]), now),
+                )
+                conn.execute("DELETE FROM person_prefs WHERE name = ?", (old_clean,))
+            conn.commit()
+        return updated
 
     def list_people_profiles(self, *, include_unknown: bool = False) -> list[PersonProfile]:
         """Build person profiles with best sample photo UUID, counts, alias, and hide state."""

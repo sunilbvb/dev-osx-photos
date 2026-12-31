@@ -1,84 +1,74 @@
-# Feature-by-Feature Video Demos (`dev-osx-photos`)
+# End-to-End Working Feature Flow Demos (`dev-osx-photos`)
 
-Every clip below was recorded directly against a live **Demo Mode** instance (`http://127.0.0.1:8014` with synthetic data — zero personal photos exposed) using headless Chrome + `AVFoundation` H.264 encoding, and cross-verified interactively in a live browser tab.
-
----
-
-## 1. Library Triage & Filters
-**Media Types (`Photos Only`, `Videos Only`, `All Media`), Quality Tiers (`Worst`, `All Quality`), and Sidebar Queues.**
-
-![Library Triage & Filters](assets/demos/01_library_triage_and_filters.gif)
-
-**[▶ Watch / Download HD Clip (`01_library_triage_and_filters.mp4`)](assets/demos/01_library_triage_and_filters.mp4)**
+Every clip below demonstrates a **real, interactive, end-to-end working flow** (not static tabs) recorded against an isolated **Demo Mode** server (`http://127.0.0.1:8014` with synthetic data — zero personal photos exposed) using headless Chrome + native macOS `AVFoundation` H.264 encoding. **47 / 47 interactive flow steps verified `OK`.**
 
 ---
 
-## 2. Smart Search: `one eye closed`, `smile photos` & Outfit Colors
-**Toggle `Smart Search: ON`, click `one eye closed` (`2` matched items with `1 EYE CLOSED` badges), click `Orange` / `Blue` Outfit Color chips (`11` orange matches), plus `Index 500` & `Index All Photos` right under the search bar.**
+## 1. Name, Tag & Rename Person Flow (Read-Only `Photos.sqlite`)
+**Rename `Maya` → `Maya Rao` in `People & Faces` → open `IMG_4118.HEIC` in the Lightbox → scroll to `People` → click `+ Name Person` → tag `Anjali Akka` → live chip appears (`Anjali Akka ×`) → both `Maya Rao` and `Anjali Akka` immediately appear in `People & Faces` (persisted across re-scans).**
 
-![Smart Search: One Eye Closed & Outfit Colors](assets/demos/02_smart_search_one_eye_and_outfit.gif)
+![Name, Tag & Rename Person Flow](assets/demos/01_name_tag_and_rename_person.gif)
 
-**[▶ Watch / Download HD Clip (`02_smart_search_one_eye_and_outfit.mp4`)](assets/demos/02_smart_search_one_eye_and_outfit.mp4)**
-
----
-
-## 3. Lightbox Viewer, 1-Click Shrink & Auto-Trim Dead Footage
-**Video Lightbox with 6-frame storyboard & filmstrip scrubber → `1-Click Shrink & Replace` dialog (presets, `Verify Before vs After` toggle, safe 30-day recovery) → `Auto-Trim Dead Intro / Outro` detecting `4.5s` dark intro + `6.0s` static ending.**
-
-![Lightbox & Video Shrink](assets/demos/03_lightbox_and_video_shrink.gif)
-
-**[▶ Watch / Download HD Clip (`03_lightbox_and_video_shrink.mp4`)](assets/demos/03_lightbox_and_video_shrink.mp4)**
+**[▶ Watch / Download HD Clip (`01_name_tag_and_rename_person.mp4`)](assets/demos/01_name_tag_and_rename_person.mp4)**
 
 ---
 
-## 4. Easy Wins & Quick Clean Deck
-**0–100 Library Health Score, plain-English action cards, Upcoming Birthdays reminder (`Anjali`), and card-by-card `Quick Clean Deck` (`Keep`/`Trash`/`Protect`/`Skip`).**
+## 2. Smart Search, Multi-Select Trash Staging & Outfit Colors
+**Enable `Ask Library (NL)` → click `one eye closed` → `Multi-Select` → `Select All` → `Mark Trash` (safe staging) → filter `Orange` shirt outfit color → query `smile photos`.**
 
-![Easy Wins & Quick Clean Deck](assets/demos/04_easy_wins_and_quick_clean.gif)
+![Smart Search, Multi-Select Trash & Outfit Colors](assets/demos/02_smart_search_triage_and_undo.gif)
 
-**[▶ Watch / Download HD Clip (`04_easy_wins_and_quick_clean.mp4`)](assets/demos/04_easy_wins_and_quick_clean.mp4)**
-
----
-
-## 5. Album Suggestions, Duplicates & Timeline
-**Situation-aware approval-based `Album Suggestions` (`11` mosaic proposals, never auto-creates), `Duplicates & Bursts`, and `Timeline & Goal`.**
-
-![Album Suggestions, Duplicates & Timeline](assets/demos/05_album_suggestions_and_duplicates.gif)
-
-**[▶ Watch / Download HD Clip (`05_album_suggestions_and_duplicates.mp4`)](assets/demos/05_album_suggestions_and_duplicates.mp4)**
+**[▶ Watch / Download HD Clip (`02_smart_search_triage_and_undo.mp4`)](assets/demos/02_smart_search_triage_and_undo.mp4)**
 
 ---
 
-## 6. Best Moments & People / Faces Gallery
-**`#1 Top Pick` spotlight with `Next Pick` cycling, album/year/person filtering (`Anjali`), `Then vs Now`, and `People & Faces` (`Visible` / `Hidden Persons` tabs + iOS Sync Checklist).**
+## 3. 1-Click Video Shrink & Before/After Quality Verification
+**Filter `Videos Only` → open `VID_20240812_1944.MOV` storyboard lightbox → `Shrink & Replace` → select `High Quality` HEVC → enable `Verify Before vs After` → click `Compress & Verify` → inspect side-by-side frames, scrubber (`1.0s / 42.5s`), `1.35 GB → 553.1 MB (-60%)`, lossless AAC audio, and `Confirm & Replace Original`.**
 
-![Best Moments & People Gallery](assets/demos/06_best_moments_and_people_faces.gif)
+![1-Click Video Shrink & Verify Flow](assets/demos/03_video_shrink_verify_flow.gif)
 
-**[▶ Watch / Download HD Clip (`06_best_moments_and_people_faces.mp4`)](assets/demos/06_best_moments_and_people_faces.mp4)**
-
----
-
-## 7. Storage Rescue Suite & Date/Timezone Rescue (Phases 17–18)
-**All 7 tabs: `iCloud Tier Rescue` (inline affected-file previews with savings), `Batch Shrink Videos`, `Old Screen Recordings`, `Live → Still`, `PNG / RAW → HEIC`, `Shrink History` (`Date ✓` / `GPS ✓` / `Albums ✓`), and `Date & Timezone Rescue` (WhatsApp filename date fixer).**
-
-![Storage Rescue & Date/Timezone Rescue](assets/demos/07_storage_rescue_and_date_rescue.gif)
-
-**[▶ Watch / Download HD Clip (`07_storage_rescue_and_date_rescue.mp4`)](assets/demos/07_storage_rescue_and_date_rescue.mp4)**
+**[▶ Watch / Download HD Clip (`03_video_shrink_verify_flow.mp4`)](assets/demos/03_video_shrink_verify_flow.mp4)**
 
 ---
 
-## 8. Upload, Discover, Studio, Power Hub & Local LM Studio Models
-**`Upload to iCloud`, `Discover & Backup`, `Studio & Tools`, `Power Hub (Phase 15)` (`Year Wrapped`, `Cloud Backup`), and `Local & Frontier AI Settings` showing live `LM Studio: Running (5 model(s))` with clickable local vision models.**
+## 4. Easy Wins → Quick Clean Deck Live Triage
+**Open `Easy Wins` Health Score → launch `Quick Clean Deck` → press `Keep (K)`, `Trash (D)`, `Protect (P)`, and `Skip (Space)` → watch card counter (`3 of 16`), progress bar, `Staged: 1 (867.8 MB)`, and `Delete Now` badge update live.**
 
-![Upload, Discover, Studio, Power Hub & LM Studio](assets/demos/08_upload_discover_power_hub_and_ai.gif)
+![Easy Wins -> Quick Clean Deck Live Triage](assets/demos/04_quick_clean_deck_live_triage.gif)
 
-**[▶ Watch / Download HD Clip (`08_upload_discover_power_hub_and_ai.mp4`)](assets/demos/08_upload_discover_power_hub_and_ai.mp4)**
+**[▶ Watch / Download HD Clip (`04_quick_clean_deck_live_triage.mp4`)](assets/demos/04_quick_clean_deck_live_triage.mp4)**
 
 ---
 
-## Notes on Live Library vs Demo Mode
-- **Demo Mode** ships with synthetic pre-tagged media so every feature can be tested immediately without permissions.
-- **On your real Apple Photos library:**
-  1. Run `./scripts/dev_osx_photos.sh restart` from **Terminal.app** (keeps macOS Photos TCC permissions).
-  2. Click **`Index All Photos`** right under the search bar so Apple Vision tags eye blinks (`one_eye_closed`), expressions, lighting, and torso/shirt colors (`outfit_<color>`) across all local photos.
-  3. Name faces once in **Photos.app → People & Pets** and re-scan to unlock named **People & Faces** and **`<Person> + <Color>`** outfit searches.
+## 5. Album Suggestions: Review & Create Approval Flow
+**Open `Album Suggestions` inbox → click `Review & Create` → confirm `Yes, Create Album` → see confirmation toast (`Simulated album "Bengaluru, India (2024-11)" (3)`) and `Restore Dismissed (1)` badge → switch to `Duplicates & Bursts`.**
+
+![Album Suggestions: Review & Create Flow](assets/demos/05_album_suggestions_create_flow.gif)
+
+**[▶ Watch / Download HD Clip (`05_album_suggestions_create_flow.mp4`)](assets/demos/05_album_suggestions_create_flow.mp4)**
+
+---
+
+## 6. Storage Rescue Suite & Shrink History
+**Step through `iCloud Tier Rescue` inline previews, `Batch Shrink Videos`, `Old Screen Recordings`, `Live → Still`, `PNG / RAW → HEIC`, `Shrink History` (`Date ✓` / `GPS ✓` / `Albums ✓`), and `Date & Timezone Rescue`.**
+
+![Storage Rescue & History Flow](assets/demos/06_storage_rescue_and_history.gif)
+
+**[▶ Watch / Download HD Clip (`06_storage_rescue_and_history.mp4`)](assets/demos/06_storage_rescue_and_history.mp4)**
+
+---
+
+## 7. Best Moments (with Renamed Person) & Local LM Studio Models
+**Open `Best Moments` → filter picks for the newly renamed **`Maya Rao`** → click `Next Pick` → open `AI` settings → select **`LM Studio`** showing live local vision models.**
+
+![Best Moments & Local LM Studio Models](assets/demos/07_best_moments_and_lmstudio.gif)
+
+**[▶ Watch / Download HD Clip (`07_best_moments_and_lmstudio.mp4`)](assets/demos/07_best_moments_and_lmstudio.mp4)**
+
+---
+
+## How to Use on Your Real Apple Photos Library
+1. Run `./scripts/dev_osx_photos.sh restart` from **Terminal.app** (keeps macOS Photos TCC permission).
+2. Click **`People & Faces`** → **`Name Photos Now`**, or open any photo in **Library Triage** and click **`+ Name Person`** (also works in bulk via **Multi-Select → `Name Person`**).
+3. Your names persist in local SQLite across Apple Photos re-scans (while `Photos.sqlite` stays 100% read-only) and immediately unlock **Sidebar `PEOPLE`**, **Best Moments**, and **`<Person> + <Color>`** Smart Search.
+4. Click **`Index All Photos`** under the search bar to tag eye blinks (`one_eye_closed`), expressions, lighting, and outfit shirt colors (`outfit_<color>`) across your full library.

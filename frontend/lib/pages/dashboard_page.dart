@@ -1053,6 +1053,12 @@ class _DashboardPageState extends State<DashboardPage> {
         },
         onFilterAlbum: (album) => _selectFilter(album: album, bucket: 'all', mediaType: 'all'),
         onFilterPerson: (person) => _selectFilter(person: person, bucket: 'all'),
+        knownPeople: _facets.persons
+            .where((p) => p.name != '_UNKNOWN_')
+            .map((p) => p.name)
+            .toList(),
+        onTagPerson: _tagPersonOnPhoto,
+        onUntagPerson: _untagPersonOnPhoto,
         onSaveNote: (uuid, note) async {
           final saved = await _api.savePhotoNote(uuid: uuid, note: note);
           if (mounted) {
@@ -1616,6 +1622,169 @@ class _DashboardPageState extends State<DashboardPage> {
         description: Text(e.toString()),
       );
     }
+  }
+
+  Future<void> _renamePerson(String oldName, String newName) async {
+    try {
+      final count = await _api.renamePerson(oldName: oldName, newName: newName);
+      if (!mounted) return;
+      await Future.wait([_fetchPeopleGallery(), _fetchFacets(), _fetchPhotos()]);
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        icon: const Icon(FLucideIcons.check),
+        title: Text('Renamed "$oldName" → "$newName"'),
+        description: Text('Updated $count item(s) across gallery, sidebar, Best Moments & search.'),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showFToast(
+        context: context,
+        variant: .destructive,
+        title: const Text('Could not rename person'),
+        description: Text(e.toString()),
+      );
+    }
+  }
+
+  Future<List<String>> _tagPersonOnPhoto(
+    String uuid,
+    String name,
+    bool replaceUnknown,
+  ) async {
+    final updated = await _api.tagPersonOnPhoto(
+      uuid: uuid,
+      name: name,
+      replaceUnknown: replaceUnknown,
+    );
+    if (mounted) {
+      setState(() {
+        _items = _items
+            .map((i) => i.uuid == uuid ? i.copyWith(persons: updated) : i)
+            .toList();
+      });
+      Future.wait([_fetchFacets(), _fetchPeopleGallery()]);
+    }
+    return updated;
+  }
+
+  Future<List<String>> _untagPersonOnPhoto(String uuid, String name) async {
+    final updated = await _api.untagPersonOnPhoto(uuid: uuid, name: name);
+    if (mounted) {
+      setState(() {
+        _items = _items
+            .map((i) => i.uuid == uuid ? i.copyWith(persons: updated) : i)
+            .toList();
+      });
+      Future.wait([_fetchFacets(), _fetchPeopleGallery()]);
+    }
+    return updated;
+  }
+
+  void _openBatchTagPersonDialog(List<String> uuids) {
+    final ctrl = TextEditingController();
+    var replaceUnknown = true;
+    final known = _facets.persons
+        .where((p) => p.name != '_UNKNOWN_')
+        .map((p) => p.name)
+        .toList();
+    showFDialog<void>(
+      context: context,
+      builder: (ctx, _, _) => StatefulBuilder(
+        builder: (ctx, setModalState) => FDialog(
+          constraints: const BoxConstraints(minWidth: 360, maxWidth: 480),
+          builder: (dCtx, _) => Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: .min,
+              crossAxisAlignment: .stretch,
+              spacing: 12,
+              children: [
+                Text(
+                  'Name Person (${uuids.length} selected)',
+                  style: dCtx.theme.typography.display.sm.copyWith(fontWeight: .w700),
+                ),
+                Text(
+                  'Adds this name to all selected photos/videos inside dev-osx-photos and persists across re-scans (Photos.sqlite stays read-only).',
+                  style: dCtx.theme.typography.body.xs.copyWith(color: dCtx.theme.colors.mutedForeground),
+                ),
+                FTextField(
+                  control: .managed(controller: ctrl),
+                  hint: 'e.g. Anjali, Mom, Kartik',
+                ),
+                if (known.isNotEmpty)
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final p in known.take(10))
+                        FButton(
+                          variant: .outline,
+                          size: .xs,
+                          mainAxisSize: .min,
+                          onPress: () => setModalState(() => ctrl.text = p),
+                          child: Text(p),
+                        ),
+                    ],
+                  ),
+                FCheckbox(
+                  label: const Text('Replace "Unnamed Face" (_UNKNOWN_) tags'),
+                  value: replaceUnknown,
+                  onChange: (val) => setModalState(() => replaceUnknown = val),
+                ),
+                Row(
+                  mainAxisAlignment: .end,
+                  spacing: 8,
+                  children: [
+                    FButton(
+                      variant: .outline,
+                      size: .sm,
+                      mainAxisSize: .min,
+                      onPress: () => Navigator.of(ctx).pop(),
+                      child: const Text('Cancel'),
+                    ),
+                    FButton(
+                      variant: .primary,
+                      size: .sm,
+                      mainAxisSize: .min,
+                      onPress: () async {
+                        final name = ctrl.text.trim();
+                        if (name.isEmpty || name == '_UNKNOWN_') return;
+                        Navigator.of(ctx).pop();
+                        try {
+                          final count = await _api.tagPersonBatch(
+                            uuids: uuids,
+                            name: name,
+                            replaceUnknown: replaceUnknown,
+                          );
+                          if (!mounted) return;
+                          await Future.wait([_fetchPhotos(), _fetchFacets(), _fetchPeopleGallery()]);
+                          if (!mounted) return;
+                          showFToast(
+                            context: context,
+                            icon: const Icon(FLucideIcons.check),
+                            title: Text('Named "$name" on $count item(s)'),
+                          );
+                        } catch (e) {
+                          if (!mounted) return;
+                          showFToast(
+                            context: context,
+                            variant: .destructive,
+                            title: const Text('Could not tag person'),
+                            description: Text(e.toString()),
+                          );
+                        }
+                      },
+                      child: const Text('Save Name'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _setPersonVisibility(String name, String visibility) async {
@@ -2936,6 +3105,21 @@ class _DashboardPageState extends State<DashboardPage> {
         onToggleIncludeUnknown: (val) => _fetchPeopleGallery(includeUnknown: val),
         onSetVisibility: _setPersonVisibility,
         onSetIosSynced: _setPersonIosSynced,
+        onRenamePerson: _renamePerson,
+        onOpenLibraryToTag: () {
+          setState(() {
+            _activeSection = 'library';
+            _bucket = 'all';
+            _selectMode = true;
+          });
+          _fetchPhotos();
+          showFToast(
+            context: context,
+            icon: const Icon(FLucideIcons.userPlus),
+            title: const Text('Select photos to name'),
+            description: const Text('Tick items and click "Name Person" — or open any photo and click "+ Name Person".'),
+          );
+        },
         onOpenBestMoments: (name) {
           setState(() => _activeSection = 'best');
           _fetchBestPhotos(name);
@@ -3382,6 +3566,14 @@ class _DashboardPageState extends State<DashboardPage> {
                   mainAxisSize: .min,
                   onPress: selectedList.isEmpty ? null : () => _setBatchTriage(selectedList, 'trash'),
                   child: const Text('Mark Trash'),
+                ),
+                FButton(
+                  variant: .outline,
+                  size: .xs,
+                  mainAxisSize: .min,
+                  prefix: const Icon(FLucideIcons.userPlus, size: 12),
+                  onPress: selectedList.isEmpty ? null : () => _openBatchTagPersonDialog(selectedList),
+                  child: const Text('Name Person'),
                 ),
                 FButton(
                   variant: .outline,

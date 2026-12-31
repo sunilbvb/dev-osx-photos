@@ -1930,6 +1930,88 @@ class ApiAndCacheTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(models, ["google/gemma-4-e4b"])
 
+    def test_in_app_person_naming_tagging_renaming_and_rescan_persistence(self) -> None:
+        from fastapi import HTTPException
+        from backend.models import (
+            RenamePersonRequest,
+            TagPersonBatchRequest,
+            TagPersonRequest,
+            UntagPersonRequest,
+        )
+        from backend.nl_search import natural_language_search
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "naming.db"
+            app = create_app(cache_path=db_path)
+            cache = LibraryCache(db_path)
+            items = [
+                PhotoItem(
+                    uuid="N1",
+                    filename="p1.jpg",
+                    media_type="photo",
+                    date_iso="2025-05-01T10:00:00+00:00",
+                    size_bytes=1_000_000,
+                    persons=["_UNKNOWN_"],
+                    visual_tags=["outfit_orange"],
+                ),
+                PhotoItem(
+                    uuid="N2",
+                    filename="p2.jpg",
+                    media_type="photo",
+                    date_iso="2025-05-02T10:00:00+00:00",
+                    size_bytes=1_200_000,
+                    persons=["_UNKNOWN_"],
+                ),
+                PhotoItem(
+                    uuid="N3",
+                    filename="p3.jpg",
+                    media_type="photo",
+                    date_iso="2025-05-03T10:00:00+00:00",
+                    size_bytes=1_300_000,
+                    persons=[],
+                ),
+            ]
+            cache.replace_scan(items, source_mode="demo", library_path=None)
+
+            tag_fn = _route_endpoint(app, "/api/photos/{uuid}/tag-person", "POST")
+            untag_fn = _route_endpoint(app, "/api/photos/{uuid}/untag-person", "POST")
+            batch_fn = _route_endpoint(app, "/api/photos/tag-person-batch", "POST")
+            rename_fn = _route_endpoint(app, "/api/people/rename", "POST")
+            facets_fn = _route_endpoint(app, "/api/facets", "GET")
+
+            # Single photo tag replaces _UNKNOWN_ and unlocks <Person> + <Color> search
+            res1 = tag_fn("N1", TagPersonRequest(name="Anjali", replace_unknown=True))
+            self.assertEqual(res1.persons, ["Anjali"])
+            combo = natural_language_search(cache, "anjali orange shirt", limit=10)
+            self.assertEqual([i.uuid for i in combo.items], ["N1"])
+
+            # Batch tag across multiple items
+            res_batch = batch_fn(TagPersonBatchRequest(uuids=["N2", "N3"], name="Anjali", replace_unknown=True))
+            self.assertEqual(res_batch.updated_count, 2)
+            self.assertEqual(cache.get_photo("N2").persons, ["Anjali"])
+            self.assertEqual(cache.get_photo("N3").persons, ["Anjali"])
+
+            # Untag removes from single photo
+            res_untag = untag_fn("N3", UntagPersonRequest(name="Anjali"))
+            self.assertEqual(res_untag.persons, [])
+
+            # Cannot bulk-rename _UNKNOWN_
+            with self.assertRaises(HTTPException) as ctx:
+                rename_fn(RenamePersonRequest(old_name="_UNKNOWN_", new_name="Everyone"))
+            self.assertEqual(ctx.exception.status_code, 400)
+
+            # Rename person everywhere & persist across re-scan!
+            res_rename = rename_fn(RenamePersonRequest(old_name="Anjali", new_name="Anjali Akka"))
+            self.assertEqual(res_rename.updated_count, 2)
+            facets = facets_fn()
+            self.assertEqual([p.name for p in facets.persons], ["Anjali Akka"])
+
+            # Re-scan original read-only Photos items: user naming MUST survive!
+            cache.replace_scan(items, source_mode="demo", library_path=None)
+            self.assertEqual(cache.get_photo("N1").persons, ["Anjali Akka"])
+            self.assertEqual(cache.get_photo("N2").persons, ["Anjali Akka"])
+            self.assertEqual(cache.get_photo("N3").persons, [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,6 +12,8 @@ class PeopleFacesView extends StatefulWidget {
   final ValueChanged<bool> onToggleIncludeUnknown;
   final Future<void> Function(String name, String visibility) onSetVisibility;
   final Future<void> Function(String name, bool iosSynced)? onSetIosSynced;
+  final Future<void> Function(String oldName, String newName)? onRenamePerson;
+  final VoidCallback? onOpenLibraryToTag;
   final ValueChanged<String> onOpenBestMoments;
   final ValueChanged<String> onOpenInPhotos;
 
@@ -23,6 +25,8 @@ class PeopleFacesView extends StatefulWidget {
     required this.onToggleIncludeUnknown,
     required this.onSetVisibility,
     this.onSetIosSynced,
+    this.onRenamePerson,
+    this.onOpenLibraryToTag,
     required this.onOpenBestMoments,
     required this.onOpenInPhotos,
     super.key,
@@ -183,19 +187,28 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
                           ),
                           if (_tab == 'visible' && q.isEmpty) ...[
                             Text(
-                              'How to unlock People & Faces:\n'
-                              '1. Open Photos.app → People & Pets\n'
-                              '2. Click a face and type a name (e.g., Mom, Anjali, Kartik)\n'
-                              '3. Return here and click "Scan Apple Photos"',
+                              'How to name people right here (read-only Photos.sqlite):\n'
+                              '1. Open any photo in Library Triage and click "+ Name Person"\n'
+                              '2. Or click "Multi-Select", Shift+Click a group, and click "Name Person"\n'
+                              '3. Named people immediately appear here, in Sidebar PEOPLE, Best Moments & "<Person> + <Color>" search',
                               style: typography.body.xs,
                             ),
                             Wrap(
                               spacing: 8,
                               runSpacing: 8,
                               children: [
-                                if (!widget.includeUnknown)
+                                if (widget.onOpenLibraryToTag != null)
                                   FButton(
                                     variant: .primary,
+                                    size: .sm,
+                                    mainAxisSize: .min,
+                                    prefix: const Icon(FLucideIcons.userPlus, size: 14),
+                                    onPress: widget.onOpenLibraryToTag,
+                                    child: const Text('Name Photos Now'),
+                                  ),
+                                if (!widget.includeUnknown)
+                                  FButton(
+                                    variant: .outline,
                                     size: .sm,
                                     mainAxisSize: .min,
                                     onPress: () => widget.onToggleIncludeUnknown(true),
@@ -350,7 +363,7 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
                   style: typography.body.sm.copyWith(fontWeight: .w700),
                 ),
                 Text(
-                  '${person.totalCount} items • ${formatBytes(person.totalBytes)}',
+                  '${person.totalCount} ${person.totalCount == 1 ? 'item' : 'items'} • ${formatBytes(person.totalBytes)}',
                   maxLines: 1,
                   overflow: .ellipsis,
                   style: typography.body.xs.copyWith(color: colors.mutedForeground),
@@ -406,6 +419,24 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
                     onPress: () => widget.onOpenBestMoments(person.name),
                     child: const Text('Best'),
                   ),
+                  if (person.name == '_UNKNOWN_' && widget.onOpenLibraryToTag != null)
+                    FButton(
+                      variant: .secondary,
+                      size: .xs,
+                      mainAxisSize: .min,
+                      prefix: const Icon(FLucideIcons.userPlus, size: 11),
+                      onPress: widget.onOpenLibraryToTag,
+                      child: const Text('Name'),
+                    )
+                  else if (person.name != '_UNKNOWN_' && widget.onRenamePerson != null)
+                    FButton(
+                      variant: .secondary,
+                      size: .xs,
+                      mainAxisSize: .min,
+                      prefix: const Icon(FLucideIcons.pencil, size: 11),
+                      onPress: () => _openRenameDialog(context, person),
+                      child: const Text('Rename'),
+                    ),
                   FButton(
                     variant: .outline,
                     size: .xs,
@@ -431,6 +462,63 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
                 ],
               ),
           ],
+        ),
+      ),
+    );
+  }
+
+  void _openRenameDialog(BuildContext context, PersonProfile person) {
+    final ctrl = TextEditingController(text: person.displayName);
+    showFDialog<void>(
+      context: context,
+      builder: (ctx, _, _) => FDialog(
+        constraints: const BoxConstraints(minWidth: 340, maxWidth: 460),
+        builder: (dCtx, _) => Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: .min,
+            crossAxisAlignment: .stretch,
+            spacing: 12,
+            children: [
+              Text(
+                'Rename "${person.displayName}"',
+                style: dCtx.theme.typography.display.sm.copyWith(fontWeight: .w700),
+              ),
+              Text(
+                'Updates all ${person.totalCount} ${person.totalCount == 1 ? 'item' : 'items'} inside dev-osx-photos and persists across Apple Photos re-scans (Photos.sqlite remains read-only).',
+                style: dCtx.theme.typography.body.xs.copyWith(color: dCtx.theme.colors.mutedForeground),
+              ),
+              FTextField(
+                control: .managed(controller: ctrl),
+                hint: 'e.g. Anjali, Mom, Kartik',
+              ),
+              Row(
+                mainAxisAlignment: .end,
+                spacing: 8,
+                children: [
+                  FButton(
+                    variant: .outline,
+                    size: .sm,
+                    mainAxisSize: .min,
+                    onPress: () => Navigator.of(ctx).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                  FButton(
+                    variant: .primary,
+                    size: .sm,
+                    mainAxisSize: .min,
+                    onPress: () async {
+                      final next = ctrl.text.trim();
+                      if (next.isEmpty || next == '_UNKNOWN_') return;
+                      Navigator.of(ctx).pop();
+                      await widget.onRenamePerson!(person.name, next);
+                    },
+                    child: const Text('Save Name'),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

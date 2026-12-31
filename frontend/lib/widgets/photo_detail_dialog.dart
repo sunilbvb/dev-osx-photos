@@ -38,6 +38,9 @@ class PhotoDetailDialog extends StatefulWidget {
   final Future<VideoFrameOutcome> Function(String uuid, double timestampSec)? onGrabVideoFrame;
   final ValueChanged<String>? onFilterAlbum;
   final ValueChanged<String>? onFilterPerson;
+  final List<String> knownPeople;
+  final Future<List<String>> Function(String uuid, String name, bool replaceUnknown)? onTagPerson;
+  final Future<List<String>> Function(String uuid, String name)? onUntagPerson;
   final Future<String> Function(String uuid, String note)? onSaveNote;
   final void Function(PhotoItem item)? onShareClean;
   final Future<String> Function(String uuid, String question)? onAskPhoto;
@@ -71,6 +74,9 @@ class PhotoDetailDialog extends StatefulWidget {
     this.onGrabVideoFrame,
     this.onFilterAlbum,
     this.onFilterPerson,
+    this.knownPeople = const [],
+    this.onTagPerson,
+    this.onUntagPerson,
     this.onSaveNote,
     this.onShareClean,
     this.onAskPhoto,
@@ -891,27 +897,74 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                                 ],
                               ),
                             ],
-                            if (item.persons.isNotEmpty) ...[
-                              Text('People', style: typography.body.sm.copyWith(fontWeight: .w600)),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 6,
+                            if (item.persons.isNotEmpty || widget.onTagPerson != null) ...[
+                              Row(
+                                mainAxisAlignment: .spaceBetween,
                                 children: [
-                                  for (final person in item.persons)
-                                    widget.onFilterPerson != null
-                                        ? FButton(
-                                            variant: .secondary,
-                                            size: .xs,
-                                            mainAxisSize: .min,
-                                            onPress: () {
-                                              Navigator.of(context).pop();
-                                              widget.onFilterPerson!(person);
-                                            },
-                                            child: Text(person),
-                                          )
-                                        : FBadge(variant: .secondary, child: Text(person)),
+                                  Text('People', style: typography.body.sm.copyWith(fontWeight: .w600)),
+                                  if (widget.onTagPerson != null)
+                                    FButton(
+                                      variant: .outline,
+                                      size: .xs,
+                                      mainAxisSize: .min,
+                                      prefix: const Icon(FLucideIcons.userPlus, size: 12),
+                                      onPress: () => _openTagPersonDialog(context, item),
+                                      child: const Text('+ Name Person'),
+                                    ),
                                 ],
                               ),
+                              if (item.persons.isNotEmpty)
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    for (final person in item.persons)
+                                      Row(
+                                        mainAxisSize: .min,
+                                        children: [
+                                          widget.onFilterPerson != null && person != '_UNKNOWN_'
+                                              ? FButton(
+                                                  variant: .secondary,
+                                                  size: .xs,
+                                                  mainAxisSize: .min,
+                                                  onPress: () {
+                                                    Navigator.of(context).pop();
+                                                    widget.onFilterPerson!(person);
+                                                  },
+                                                  child: Text(person),
+                                                )
+                                              : FBadge(
+                                                  variant: person == '_UNKNOWN_' ? .outline : .secondary,
+                                                  child: Text(person == '_UNKNOWN_' ? 'Unnamed Face' : person),
+                                                ),
+                                          if (widget.onUntagPerson != null && person != '_UNKNOWN_')
+                                            FTappable(
+                                              onPress: () async {
+                                                try {
+                                                  final updated = await widget.onUntagPerson!(item.uuid, person);
+                                                  if (!mounted) return;
+                                                  setState(() {
+                                                    widget.items[_index] = widget.items[_index].copyWith(persons: updated);
+                                                  });
+                                                } catch (e) {
+                                                  if (!mounted) return;
+                                                  showFToast(
+                                                    context: this.context,
+                                                    variant: .destructive,
+                                                    title: const Text('Could not remove tag'),
+                                                    description: Text(e.toString()),
+                                                  );
+                                                }
+                                              },
+                                              child: Padding(
+                                                padding: const EdgeInsets.only(left: 2, right: 2),
+                                                child: Icon(FLucideIcons.x, size: 12, color: colors.mutedForeground),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                  ],
+                                ),
                             ],
                             const FDivider(),
                             Row(
@@ -1347,6 +1400,106 @@ class _PhotoDetailDialogState extends State<PhotoDetailDialog> {
                 ],
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openTagPersonDialog(BuildContext context, PhotoItem item) {
+    final ctrl = TextEditingController();
+    var replaceUnknown = true;
+    showFDialog<void>(
+      context: context,
+      builder: (ctx, _, _) => StatefulBuilder(
+        builder: (ctx, setModalState) => FDialog(
+          constraints: const BoxConstraints(minWidth: 360, maxWidth: 480),
+          builder: (dCtx, _) => Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: .min,
+              crossAxisAlignment: .stretch,
+              spacing: 12,
+              children: [
+                Text(
+                  'Name / Tag Person',
+                  style: dCtx.theme.typography.display.sm.copyWith(fontWeight: .w700),
+                ),
+                Text(
+                  'Saved locally & persists across re-scans (Photos.sqlite stays strictly read-only).',
+                  style: dCtx.theme.typography.body.xs.copyWith(color: dCtx.theme.colors.mutedForeground),
+                ),
+                FTextField(
+                  control: .managed(controller: ctrl),
+                  hint: 'e.g. Anjali, Mom, Kartik',
+                ),
+                if (widget.knownPeople.isNotEmpty)
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final p in widget.knownPeople.take(10))
+                        FButton(
+                          variant: .outline,
+                          size: .xs,
+                          mainAxisSize: .min,
+                          onPress: () => setModalState(() => ctrl.text = p),
+                          child: Text(p),
+                        ),
+                    ],
+                  ),
+                if (item.persons.contains('_UNKNOWN_'))
+                  FCheckbox(
+                    label: const Text('Replace "Unnamed Face" (_UNKNOWN_) tag'),
+                    value: replaceUnknown,
+                    onChange: (val) => setModalState(() => replaceUnknown = val),
+                  ),
+                Row(
+                  mainAxisAlignment: .end,
+                  spacing: 8,
+                  children: [
+                    FButton(
+                      variant: .outline,
+                      size: .sm,
+                      mainAxisSize: .min,
+                      onPress: () => Navigator.of(ctx).pop(),
+                      child: const Text('Cancel'),
+                    ),
+                    FButton(
+                      variant: .primary,
+                      size: .sm,
+                      mainAxisSize: .min,
+                      onPress: () async {
+                        final name = ctrl.text.trim();
+                        if (name.isEmpty || name == '_UNKNOWN_') return;
+                        Navigator.of(ctx).pop();
+                        try {
+                          final updated = await widget.onTagPerson!(item.uuid, name, replaceUnknown);
+                          if (!mounted) return;
+                          setState(() {
+                            widget.items[_index] = widget.items[_index].copyWith(persons: updated);
+                          });
+                          showFToast(
+                            context: this.context,
+                            icon: const Icon(FLucideIcons.check),
+                            title: Text('Named "$name" on ${item.filename}'),
+                          );
+                        } catch (e) {
+                          if (!mounted) return;
+                          showFToast(
+                            context: this.context,
+                            variant: .destructive,
+                            title: const Text('Could not name person'),
+                            description: Text(e.toString()),
+                          );
+                        }
+                      },
+                      child: const Text('Save Name'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
