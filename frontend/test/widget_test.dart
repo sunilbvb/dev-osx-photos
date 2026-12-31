@@ -577,6 +577,31 @@ void main() {
     expect(ran, 'upload');
   });
 
+  testWidgets('CommandPaletteDialog runs universal Smart Search for free-text queries', (tester) async {
+    String? searched;
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => FTheme(
+          data: FTheme.neutral.dark.desktop,
+          child: child!,
+        ),
+        home: FScaffold(
+          child: CommandPaletteDialog(
+            actions: const [],
+            onSearchQuery: (q) => searched = q,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText).first, 'orange t shirt');
+    await tester.pump();
+    expect(find.textContaining('Search Library: "orange t shirt"'), findsOneWidget);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(searched, 'orange t shirt');
+  });
+
   testWidgets('PhotoCard compact mode and PhotoListRow render cleanly', (tester) async {
     const sample = PhotoItem(
       uuid: 'UI-1',

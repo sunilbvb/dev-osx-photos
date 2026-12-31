@@ -678,6 +678,7 @@ def natural_language_search(
         searchable = " ".join(
             [
                 item.filename,
+                item.date_iso[:10],
                 item.place_name or "",
                 " ".join(item.albums),
                 " ".join(item.persons),
@@ -688,6 +689,7 @@ def natural_language_search(
                 item.ai_caption or "",
                 reason_lower,
                 " ".join(item.cleanup_reasons),
+                item.user_note or "",
                 item.camera_make or "",
                 item.camera_model or "",
             ]
@@ -714,7 +716,49 @@ def natural_language_search(
                 score += 3.5
             if tok in (item.ocr_text or "").lower():
                 score += 3.0
+            if tok in (item.user_note or "").lower():
+                score += 3.0
         matched.append((score, item))
+
+    # Broad fallback: when a multi-word free-text query returns 0 strict AND hits,
+    # surface partial matches ranked by number of matching terms (unless the query
+    # strictly asked for a specific outfit color or blink tag that hasn't been indexed).
+    if not matched and len(tokens) >= 2 and not (want_outfit_colors or want_one_eye_closed or want_eyes_closed):
+        broad: list[tuple[int, float, PhotoItem]] = []
+        for item in items:
+            hay = " ".join(
+                [
+                    item.filename,
+                    item.date_iso[:10],
+                    item.place_name or "",
+                    " ".join(item.albums),
+                    " ".join(item.persons),
+                    " ".join(item.labels),
+                    " ".join(item.visual_tags),
+                    item.ocr_text or "",
+                    item.doc_category or "",
+                    item.ai_caption or "",
+                    item.ai_reason or "",
+                    item.user_note or "",
+                    item.camera_make or "",
+                    item.camera_model or "",
+                ]
+            ).lower()
+            hits = sum(
+                1 for tok in tokens
+                if any(cand in hay for cand in _SITUATION_SYNONYMS.get(tok, (tok,)))
+            )
+            if hits > 0:
+                broad.append((hits, item.roi_score, item))
+        if broad:
+            broad.sort(key=lambda t: (t[0], t[1], t[2].size_bytes), reverse=True)
+            interpreted.append("broad_match:any_term")
+            return NaturalSearchResponse(
+                query=raw,
+                interpreted_filters=interpreted,
+                total=len(broad),
+                items=[it for _, _, it in broad[:limit]],
+            )
 
     matched.sort(key=lambda pair: (pair[0], pair[1].size_bytes), reverse=True)
     result_items = [item for _, item in matched[:limit]]

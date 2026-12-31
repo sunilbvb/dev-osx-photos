@@ -888,52 +888,178 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   void _openCommandPalette() {
+    const outfitColors = <(String, Color)>[
+      ('Orange', Color(0xFFF97316)),
+      ('Red', Color(0xFFEF4444)),
+      ('Yellow', Color(0xFFEAB308)),
+      ('Green', Color(0xFF22C55E)),
+      ('Blue', Color(0xFF3B82F6)),
+      ('Pink', Color(0xFFEC4899)),
+      ('Purple', Color(0xFFA855F7)),
+      ('Black', Color(0xFF1F2937)),
+      ('White', Color(0xFFF8FAFC)),
+      ('Brown', Color(0xFF92400E)),
+      ('Grey', Color(0xFF6B7280)),
+    ];
+
+    void runSmartSearch(String query) {
+      final q = query.trim();
+      if (q.isEmpty) return;
+      _runRecipeQuery(q);
+    }
+
     final actions = <CommandAction>[
+      // Core views & workflows
+      CommandAction(
+        label: 'Easy Wins (Home)',
+        subtitle: 'Health score, space savers & birthdays',
+        icon: FLucideIcons.sparkles,
+        keywords: 'home health score cleanup easy wins',
+        onRun: () => _switchSection('home'),
+      ),
+      CommandAction(
+        label: 'Quick Clean Deck',
+        subtitle: 'Card-by-card fast Keep / Trash / Protect triage',
+        icon: Icons.bolt,
+        keywords: 'deck swipe triage fast clean',
+        onRun: () => _switchSection('quick_clean'),
+      ),
+      CommandAction(
+        label: 'Album Suggestions',
+        subtitle: 'Review & create smart albums from un-albumed photos',
+        icon: FLucideIcons.folderPlus,
+        keywords: 'organize smart album proposal suggest',
+        onRun: () => _switchSection('album_suggestions'),
+      ),
+      CommandAction(
+        label: 'Library Triage',
+        subtitle: 'Browse all photos & videos with smart filters',
+        icon: FLucideIcons.image,
+        keywords: 'all photos videos grid filter',
+        onRun: () => _switchSection('triage'),
+      ),
+      CommandAction(
+        label: 'People & Faces Gallery',
+        subtitle: 'Name, rename, tag or hide people inside dev-osx-photos',
+        icon: FLucideIcons.user,
+        keywords: 'people faces name rename tag hide person',
+        onRun: () => _switchSection('people'),
+      ),
       CommandAction(
         label: 'Best Moments & Status Picks',
         subtitle: 'Find sharpest smiling photos for any person',
         icon: FLucideIcons.sparkles,
+        keywords: 'birthday whatsapp status profile best photos',
         onRun: () => _switchSection('best'),
+      ),
+      CommandAction(
+        label: 'Storage Rescue & Date Fix',
+        subtitle: 'iCloud tier plan, batch shrink, Live -> Still, PNG -> HEIC, WhatsApp dates',
+        icon: Icons.bolt,
+        keywords: 'shrink compress video heic live still whatsapp timezone date rescue history',
+        onRun: () => _switchSection('storage_rescue'),
       ),
       CommandAction(
         label: 'Upload to iCloud Photos',
         subtitle: 'Import local folders safely with duplicate check',
         icon: FLucideIcons.upload,
+        keywords: 'import upload icloud folder duplicate',
         onRun: () => _switchSection('upload'),
       ),
       CommandAction(
         label: 'Duplicates & Bursts',
         subtitle: 'Cluster similar photos and duplicate videos',
         icon: FLucideIcons.layers,
+        keywords: 'duplicate similar burst cluster video',
         onRun: () => _switchSection('clusters'),
       ),
       CommandAction(
         label: 'Timeline & Storage Rescue Goal',
         subtitle: 'Disk usage breakdown, rules, indexer & recipes',
         icon: FLucideIcons.hardDrive,
+        keywords: 'analytics chart disk space goal rules',
         onRun: () => _switchSection('analytics'),
+      ),
+      CommandAction(
+        label: 'Discover & Backup',
+        subtitle: 'On This Day, places map, forecast & SSD backup',
+        icon: FLucideIcons.compass,
+        keywords: 'on this day map places vault backup',
+        onRun: () => _switchSection('discover'),
+      ),
+      CommandAction(
+        label: 'Studio & Tools',
+        subtitle: 'Together view, memory stories & cache tools',
+        icon: FLucideIcons.wandSparkles,
+        keywords: 'studio story together cache',
+        onRun: () => _switchSection('studio'),
+      ),
+      CommandAction(
+        label: 'Power Hub (Phase 15)',
+        subtitle: 'Year Wrapped, Receipts, Moods & Cloud Backup',
+        icon: FLucideIcons.sparkles,
+        keywords: 'wrapped receipts expenses mood cloud backup',
+        onRun: () => _switchSection('power_hub'),
+      ),
+      CommandAction(
+        label: 'Index All Photos (Visual & Outfit Colors)',
+        subtitle: 'Tag blinks, expressions, lighting & shirt colors locally',
+        icon: Icons.visibility_outlined,
+        keywords: 'index all scan vision eye closed outfit shirt color',
+        onRun: () => _startIndexJob(50000),
+      ),
+      CommandAction(
+        label: 'AI / Local LM Studio Settings',
+        subtitle: 'Configure LM Studio, Ollama, MLX or cloud vision models',
+        icon: FLucideIcons.slidersHorizontal,
+        keywords: 'ai model lmstudio lm studio ollama gemini openai settings',
+        onRun: _openAiSettingsDialog,
       ),
       CommandAction(
         label: 'Undo Last Triage',
         subtitle: 'Restore previous status of last triaged item(s)',
         icon: FLucideIcons.rotateCcw,
+        keywords: 'undo revert restore',
         onRun: _undoLastTriage,
       ),
-      for (final p in _facets.persons.take(15))
+      // Outfit & Shirt Color quick searches
+      for (final (colorLabel, swatch) in outfitColors)
+        CommandAction(
+          label: 'Outfit Color: $colorLabel Shirt / T-Shirt',
+          subtitle: _selectedPerson != 'all' && _selectedPerson != '_UNKNOWN_'
+              ? 'Search "$_selectedPerson ${colorLabel.toLowerCase()} shirt"'
+              : 'Search "${colorLabel.toLowerCase()} t shirt" across indexed photos',
+          icon: FLucideIcons.shirt,
+          keywords:
+              'outfit shirt tshirt t-shirt tee kurta saree dress top jacket wearing cloth color ${colorLabel.toLowerCase()} ${colorLabel == 'Grey' ? 'gray' : ''}',
+          swatch: swatch,
+          onRun: () {
+            final colorWord = colorLabel.toLowerCase();
+            final q = _selectedPerson != 'all' && _selectedPerson != '_UNKNOWN_'
+                ? '$_selectedPerson $colorWord shirt'
+                : '$colorWord shirt';
+            runSmartSearch(q);
+          },
+        ),
+      // All named people (no 15-item cap)
+      for (final p in _facets.persons.where((x) => x.name != '_UNKNOWN_'))
         CommandAction(
           label: 'Best Photos of ${p.name}',
-          subtitle: '${p.totalCount} photo(s) recognized',
+          subtitle: '${p.totalCount} photo(s) recognized • also try "${p.name} orange shirt"',
           icon: FLucideIcons.user,
+          keywords: 'person face ${p.name} outfit shirt color birthday status',
           onRun: () {
             _switchSection('best');
             _fetchBestPhotos(p.name);
           },
         ),
-      for (final a in _albums.take(12))
+      // All albums (no 12-item cap)
+      for (final a in _albums)
         CommandAction(
           label: 'Album: ${a.name}',
-          subtitle: '${a.totalCount} item(s) • ${formatBytes(a.totalBytes)}',
+          subtitle: '${a.totalCount} item(s) • ${formatBytes(a.totalBytes)} (serial order)',
           icon: FLucideIcons.folder,
+          keywords: 'album folder ${a.name}',
           onRun: () => _selectFilter(album: a.name, bucket: 'all'),
         ),
       for (final r in _recipes)
@@ -941,12 +1067,19 @@ class _DashboardPageState extends State<DashboardPage> {
           label: 'Recipe: ${r.name}',
           subtitle: r.query,
           icon: FLucideIcons.search,
+          keywords: 'recipe filter ${r.query}',
           onRun: () => _runRecipeQuery(r.query),
         ),
     ];
     showFDialog<void>(
       context: context,
-      builder: (ctx, _, _) => CommandPaletteDialog(actions: actions),
+      builder: (ctx, _, _) => CommandPaletteDialog(
+        actions: actions,
+        onSearchQuery: runSmartSearch,
+        searchLoader: (q) => _api.searchNaturalLanguage(q, limit: 8),
+        thumbnailUrlBuilder: _api.thumbnailUrl,
+        onOpenPhoto: (items, idx) => _openDetailForList(items, idx),
+      ),
     );
   }
 

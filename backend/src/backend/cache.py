@@ -2045,7 +2045,9 @@ class LibraryCache:
     def list_all_photos(self) -> list[PhotoItem]:
         """Load all cached photos ordered chronologically."""
         with self._connect() as conn:
-            rows = conn.execute("SELECT * FROM photos ORDER BY date_iso ASC").fetchall()
+            rows = conn.execute(
+                "SELECT photos.*, COALESCE(user_notes.note, '') AS user_note FROM photos LEFT JOIN user_notes ON user_notes.uuid = photos.uuid ORDER BY photos.date_iso ASC, photos.filename ASC"
+            ).fetchall()
         return [self._row_to_item(r) for r in rows]
 
     def record_deletion_audit(

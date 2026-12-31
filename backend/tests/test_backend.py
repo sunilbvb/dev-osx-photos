@@ -2071,6 +2071,33 @@ class ApiAndCacheTests(unittest.TestCase):
             goa = next(s for s in sugs if "Goa" in s.title)
             self.assertEqual(goa.uuids, ["O1", "O2"])
 
+    def test_nl_search_notes_dates_and_broad_fallback(self) -> None:
+        from backend.nl_search import natural_language_search
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = LibraryCache(Path(tmp) / "nl_broad.db")
+            items = [
+                PhotoItem(
+                    uuid="B1",
+                    filename="PIC_101.JPG",
+                    media_type="photo",
+                    date_iso="2025-08-15T10:00:00+00:00",
+                    size_bytes=2_000_000,
+                    place_name="Mysuru",
+                ),
+            ]
+            cache.replace_scan(items, source_mode="demo", library_path=None)
+            cache.set_photo_note("B1", "Independence day parade")
+
+            # Matches user_note
+            r_note = natural_language_search(cache, "parade", limit=10)
+            self.assertEqual([i.uuid for i in r_note.items], ["B1"])
+
+            # Broad multi-word fallback still surfaces matching results instead of empty
+            r_broad = natural_language_search(cache, "mysuru nonexistentword", limit=10)
+            self.assertEqual([i.uuid for i in r_broad.items], ["B1"])
+            self.assertIn("broad_match:any_term", r_broad.interpreted_filters)
+
 
 if __name__ == "__main__":
     unittest.main()
