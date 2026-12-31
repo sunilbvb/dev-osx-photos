@@ -176,7 +176,7 @@ Released under the [MIT License](LICENSE).
 <!-- dev-mcp:start -->
 ## MCP Server Integration
 
-This project exposes **153 enabled capabilities** over the **Model Context Protocol (MCP)** via [`dev-mcp-server`](https://github.com/sunilbvb/dev-mcp-server) using 3 lazy discovery tools (`search_tools`, `get_tool_schema`, `invoke_tool`).
+This project exposes **165 enabled capabilities** over the **Model Context Protocol (MCP)** via [`dev-mcp-server`](https://github.com/sunilbvb/dev-mcp-server) using 3 lazy discovery tools (`search_tools`, `get_tool_schema`, `invoke_tool`).
 
 - **Full guide, tool catalog & IDE configs:** [docs/MCP.md](docs/MCP.md)
 - **Regenerate & verify:** `dev-mcp generate . --enable-all-http --lazy-tools --write-docs`

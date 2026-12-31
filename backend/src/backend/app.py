@@ -1658,6 +1658,99 @@ def create_app(
             "video_shrinks": [j.model_dump() for j in shrink_jobs],
         }
 
+    @app.get("/api/logs/recent")
+    def get_recent_logs(
+        lines: int = Query(default=100, ge=1, le=500),
+        query: str | None = Query(default=None),
+    ) -> dict[str, object]:
+        """Return recent lines from the backend runtime log (.run/backend.log), optionally filtered."""
+        log_path = Path(__file__).resolve().parents[3] / ".run" / "backend.log"
+        if not log_path.is_file():
+            return {"log_path": ".run/backend.log", "exists": False, "line_count": 0, "lines": []}
+        try:
+            raw_lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Could not read log file: {exc}") from exc
+        if query and query.strip():
+            needle = query.strip().lower()
+            raw_lines = [ln for ln in raw_lines if needle in ln.lower()]
+        tail = raw_lines[-lines:]
+        return {
+            "log_path": ".run/backend.log",
+            "exists": True,
+            "query": query,
+            "line_count": len(tail),
+            "lines": tail,
+        }
+
+    @app.get("/api/library/diagnostics")
+    def library_diagnostics() -> dict[str, object]:
+        """Single read-only diagnostic snapshot: missing previews, indexing %, face clusters, shrink stats & active jobs."""
+        summary = cache.get_summary()
+        visual = cache.get_visual_stats()
+        clusters = cache.list_face_clusters(include_named=False, include_skipped=False, limit=1)
+        shrink_hist = get_shrink_history(cache, limit=5)
+        idx_status = indexer.status()
+        batch_status = batch_shrink_manager.get_status()
+        shrink_jobs = shrink_manager.list_jobs()
+        active_shrinks = sum(
+            1
+            for j in shrink_jobs
+            if j.state in {"queued", "downloading", "compressing", "awaiting_verify", "replacing"}
+        )
+
+        with cache._connect() as conn:
+            miss_prev_row = conn.execute(
+                "SELECT COUNT(*) FROM photos WHERE preview_path IS NULL OR preview_path = ''"
+            ).fetchone()
+            miss_orig_row = conn.execute(
+                "SELECT COUNT(*) FROM photos WHERE original_path IS NULL OR original_path = ''"
+            ).fetchone()
+            sample_rows = conn.execute(
+                "SELECT uuid, filename, albums_json, date_iso FROM photos WHERE preview_path IS NULL OR preview_path = '' LIMIT 20"
+            ).fetchall()
+
+        missing_samples = [
+            {
+                "uuid": str(r["uuid"]),
+                "filename": str(r["filename"]),
+                "albums": json.loads(r["albums_json"] or "[]"),
+                "date_iso": str(r["date_iso"] or ""),
+            }
+            for r in sample_rows
+        ]
+        return {
+            "source_mode": summary.source_mode,
+            "last_scanned_at": summary.last_scanned_at,
+            "total_items": summary.total_items,
+            "total_bytes": summary.total_bytes,
+            "missing_preview_count": int(miss_prev_row[0]) if miss_prev_row else 0,
+            "missing_preview_samples": missing_samples,
+            "missing_original_count": int(miss_orig_row[0]) if miss_orig_row else 0,
+            "visual_indexing": {
+                "indexed_photos": visual.indexed_photos,
+                "total_photos": visual.total_photos,
+                "indexed_percent": visual.indexed_percent,
+            },
+            "face_clusters": {
+                "total_clusters": clusters["total_clusters"],
+                "unnamed_count": clusters["unnamed_count"],
+                "named_count": clusters["named_count"],
+                "skipped_count": clusters["skipped_count"],
+            },
+            "shrink_summary": {
+                "count": shrink_hist.count,
+                "total_original_bytes": shrink_hist.total_original_bytes,
+                "total_saved_bytes": shrink_hist.total_saved_bytes,
+                "recent_entries": [e.model_dump() for e in shrink_hist.entries],
+            },
+            "active_jobs_count": (
+                (1 if idx_status.running else 0)
+                + (1 if batch_status.running else 0)
+                + active_shrinks
+            ),
+        }
+
     @app.post("/api/ai/index-job/stop", response_model=VisualIndexJobStatus)
     def stop_index_job() -> VisualIndexJobStatus:
         return indexer.stop()

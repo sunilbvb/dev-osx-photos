@@ -2235,6 +2235,43 @@ class ApiAndCacheTests(unittest.TestCase):
                 full = photos_adapter.get_full_image_jpeg(item, "photos", download=False)
                 self.assertEqual(full, fake_jpeg)
 
+    def test_recent_logs_and_library_diagnostics_endpoints(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "diag.db"
+            app = create_app(cache_path=db_path)
+            cache = LibraryCache(db_path)
+            cache.replace_scan(
+                [
+                    PhotoItem(
+                        uuid="D1",
+                        filename="DSC_0001.JPG",
+                        media_type="photo",
+                        date_iso="2025-01-01T00:00:00+00:00",
+                        size_bytes=4_000_000,
+                        albums=["Marriage"],
+                        preview_path=None,
+                        original_path=None,
+                    ),
+                ],
+                source_mode="demo",
+                library_path=None,
+            )
+
+            diag_fn = _route_endpoint(app, "/api/library/diagnostics", "GET")
+            logs_fn = _route_endpoint(app, "/api/logs/recent", "GET")
+
+            diag = diag_fn()
+            self.assertEqual(diag["total_items"], 1)
+            self.assertEqual(diag["missing_preview_count"], 1)
+            self.assertEqual(diag["missing_preview_samples"][0]["filename"], "DSC_0001.JPG")
+            self.assertIn("shrink_summary", diag)
+            self.assertIn("face_clusters", diag)
+            self.assertIn("visual_indexing", diag)
+
+            logs = logs_fn(lines=20, query="shrink")
+            self.assertIn("lines", logs)
+            self.assertIsInstance(logs["lines"], list)
+
 
 if __name__ == "__main__":
     unittest.main()
