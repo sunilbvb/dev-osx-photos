@@ -22,6 +22,7 @@ class PeopleFacesView extends StatefulWidget {
   final Future<void> Function(String clusterId, String name)? onNameCluster;
   final Future<void> Function(String clusterId)? onSkipCluster;
   final VoidCallback? onOpenLibraryToTag;
+  final ValueChanged<String>? onOpenAllPhotos;
   final ValueChanged<String> onOpenBestMoments;
   final ValueChanged<String> onOpenInPhotos;
 
@@ -43,6 +44,7 @@ class PeopleFacesView extends StatefulWidget {
     this.onNameCluster,
     this.onSkipCluster,
     this.onOpenLibraryToTag,
+    this.onOpenAllPhotos,
     required this.onOpenBestMoments,
     required this.onOpenInPhotos,
     super.key,
@@ -459,6 +461,14 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
   Widget _buildPersonCard(BuildContext context, PersonProfile person) {
     final colors = context.theme.colors;
     final typography = context.theme.typography;
+    final avatarUrl = (person.clusterId != null &&
+            person.clusterId!.isNotEmpty &&
+            widget.clusterAvatarUrlBuilder != null)
+        ? widget.clusterAvatarUrlBuilder!(person.clusterId!)
+        : (person.sampleUuid != null ? widget.faceUrlBuilder(person.sampleUuid!) : null);
+    final openPerson = (person.name != '_UNKNOWN_' && widget.onOpenAllPhotos != null)
+        ? () => widget.onOpenAllPhotos!(person.name)
+        : () => widget.onOpenBestMoments(person.name);
 
     return FCard(
       child: Padding(
@@ -468,48 +478,56 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
           crossAxisAlignment: .center,
           spacing: 8,
           children: [
-            ClipOval(
-              child: SizedBox(
-                width: 88,
-                height: 88,
-                child: person.sampleUuid != null
-                    ? Image.network(
-                        widget.faceUrlBuilder(person.sampleUuid!),
-                        fit: .cover,
-                        errorBuilder: (_, _, _) => ColoredBox(
-                          color: colors.muted,
-                          child: const Icon(FLucideIcons.user, size: 32),
-                        ),
-                      )
-                    : ColoredBox(
-                        color: colors.muted,
-                        child: const Icon(FLucideIcons.user, size: 32),
-                      ),
-              ),
-            ),
-            Column(
-              spacing: 2,
-              children: [
-                Text(
-                  person.displayName == '_UNKNOWN_' ? 'Unnamed Faces' : person.displayName,
-                  maxLines: 1,
-                  overflow: .ellipsis,
-                  style: typography.body.sm.copyWith(fontWeight: .w700),
-                ),
-                if (person.aliases.isNotEmpty)
-                  Text(
-                    'Also: ${person.aliases.join(', ')}',
-                    maxLines: 1,
-                    overflow: .ellipsis,
-                    style: typography.body.xs.copyWith(color: colors.primary),
+            FTappable(
+              onPress: openPerson,
+              child: Column(
+                spacing: 8,
+                children: [
+                  ClipOval(
+                    child: SizedBox(
+                      width: 96,
+                      height: 96,
+                      child: avatarUrl != null
+                          ? Image.network(
+                              avatarUrl,
+                              fit: .cover,
+                              errorBuilder: (_, _, _) => ColoredBox(
+                                color: colors.muted,
+                                child: const Icon(FLucideIcons.user, size: 32),
+                              ),
+                            )
+                          : ColoredBox(
+                              color: colors.muted,
+                              child: const Icon(FLucideIcons.user, size: 32),
+                            ),
+                    ),
                   ),
-                Text(
-                  '${person.totalCount} ${person.totalCount == 1 ? 'item' : 'items'} • ${formatBytes(person.totalBytes)}',
-                  maxLines: 1,
-                  overflow: .ellipsis,
-                  style: typography.body.xs.copyWith(color: colors.mutedForeground),
-                ),
-              ],
+                  Column(
+                    spacing: 2,
+                    children: [
+                      Text(
+                        person.displayName == '_UNKNOWN_' ? 'Unnamed Faces' : person.displayName,
+                        maxLines: 1,
+                        overflow: .ellipsis,
+                        style: typography.body.sm.copyWith(fontWeight: .w700),
+                      ),
+                      if (person.aliases.isNotEmpty)
+                        Text(
+                          'Also: ${person.aliases.join(', ')}',
+                          maxLines: 1,
+                          overflow: .ellipsis,
+                          style: typography.body.xs.copyWith(color: colors.primary),
+                        ),
+                      Text(
+                        '${person.totalCount} ${person.totalCount == 1 ? 'item' : 'items'} • ${formatBytes(person.totalBytes)}',
+                        maxLines: 1,
+                        overflow: .ellipsis,
+                        style: typography.body.xs.copyWith(color: colors.mutedForeground),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
             Wrap(
               spacing: 4,
@@ -553,8 +571,18 @@ class _PeopleFacesViewState extends State<PeopleFacesView> {
                 runSpacing: 4,
                 alignment: .center,
                 children: [
+                  if (person.name != '_UNKNOWN_' && widget.onOpenAllPhotos != null)
+                    FButton(
+                      variant: .primary,
+                      size: .xs,
+                      mainAxisSize: .min,
+                      onPress: () => widget.onOpenAllPhotos!(person.name),
+                      child: const Text('Photos'),
+                    ),
                   FButton(
-                    variant: .primary,
+                    variant: (person.name != '_UNKNOWN_' && widget.onOpenAllPhotos != null)
+                        ? .outline
+                        : .primary,
                     size: .xs,
                     mainAxisSize: .min,
                     onPress: () => widget.onOpenBestMoments(person.name),

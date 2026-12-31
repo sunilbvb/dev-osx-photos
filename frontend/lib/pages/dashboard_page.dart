@@ -2511,8 +2511,15 @@ class _DashboardPageState extends State<DashboardPage> {
       }
       if (person != null) {
         _selectedPerson = person;
-        if (person != 'all' && bucket == null) {
-          _bucket = 'all';
+        if (person != 'all') {
+          _searchQuery = '';
+          _searchController.text = '';
+          _selectedAlbum = 'all';
+          _selectedYear = 'all';
+          _qualityTier = 'all';
+          _sort = 'oldest';
+          if (bucket == null) _bucket = 'all';
+          if (mediaType == null) _mediaType = 'all';
         }
       }
       if (triageFilter != null) _triageFilter = triageFilter;
@@ -3490,6 +3497,8 @@ class _DashboardPageState extends State<DashboardPage> {
             description: const Text('Tick items and click "Name Person" — or open any photo and click "+ Name Person".'),
           );
         },
+        onOpenAllPhotos: (name) =>
+            _selectFilter(person: name, bucket: 'all', mediaType: 'all'),
         onOpenBestMoments: (name) {
           setState(() => _activeSection = 'best');
           _fetchBestPhotos(name);

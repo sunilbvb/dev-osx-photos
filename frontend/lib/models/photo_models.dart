@@ -1684,6 +1684,7 @@ class PersonProfile {
   final int bestCount;
   final int worstCount;
   final String? sampleUuid;
+  final String? clusterId;
 
   const PersonProfile({
     required this.name,
@@ -1696,6 +1697,7 @@ class PersonProfile {
     this.bestCount = 0,
     this.worstCount = 0,
     this.sampleUuid,
+    this.clusterId,
   });
 
   bool get isHidden => visibility != 'visible';
@@ -1712,6 +1714,7 @@ class PersonProfile {
     bestCount: (json['best_count'] as num?)?.toInt() ?? 0,
     worstCount: (json['worst_count'] as num?)?.toInt() ?? 0,
     sampleUuid: json['sample_uuid'] as String?,
+    clusterId: json['cluster_id'] as String?,
   );
 }
 

@@ -1925,6 +1925,14 @@ class LibraryCache:
             photo_rows = conn.execute(
                 "SELECT uuid, persons_json, size_bytes, quality_tier, scores_json, is_favorite FROM photos WHERE persons_json != '[]'"
             ).fetchall()
+            cluster_rows = conn.execute(
+                "SELECT cluster_id, assigned_name, original_name, photo_count FROM detected_face_clusters ORDER BY photo_count DESC"
+            ).fetchall()
+        cluster_by_name: dict[str, str] = {}
+        for cr in cluster_rows:
+            eff = str(cr["assigned_name"] or cr["original_name"] or "").strip().lower()
+            if eff and eff != "_unknown_" and eff not in cluster_by_name:
+                cluster_by_name[eff] = str(cr["cluster_id"])
 
         agg: dict[str, dict[str, object]] = {}
         for row in photo_rows:
@@ -1989,6 +1997,7 @@ class LibraryCache:
                     best_count=int(entry["best_count"]),
                     worst_count=int(entry["worst_count"]),
                     sample_uuid=str(entry["sample_uuid"]) if entry["sample_uuid"] else None,
+                    cluster_id=cluster_by_name.get(name.lower()),
                 )
             )
         profiles.sort(key=lambda p: (p.visibility != "visible", -p.total_count, p.display_name.lower()))

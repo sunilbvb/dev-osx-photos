@@ -1096,6 +1096,7 @@ class PersonProfile(BaseModel):
     best_count: int = 0
     worst_count: int = 0
     sample_uuid: str | None = None
+    cluster_id: str | None = None
 
 
 class PeopleGalleryResponse(BaseModel):
